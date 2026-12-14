@@ -220,6 +220,7 @@ func TestFocusIgnoresAServerReplacedWhileSubscribing(t *testing.T) {
 	h.focus("w1:p0")
 	normal := h.serve(22)
 	swap, swapped := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(swapped) })
 	var first sync.Once
 	h.h = func(r herdrtest.Request) herdrtest.Reply {
 		if r.Method != "events.subscribe" {
@@ -238,6 +239,7 @@ func TestFocusIgnoresAServerReplacedWhileSubscribing(t *testing.T) {
 	o := opts(t, dir, h)
 	o.Poll = time.Hour // the poll never runs: only the collector can react
 	r := serving(t, o, h)
+	t.Cleanup(release)
 
 	select {
 	case <-swap:
@@ -249,7 +251,7 @@ func TestFocusIgnoresAServerReplacedWhileSubscribing(t *testing.T) {
 	replacement.focus("w2:replacement")
 	replacement.h = replacement.serve(22)
 	replacement.srv = herdrtest.StartAt(t, replacement.path, replacement.h)
-	close(swapped)
+	release()
 
 	time.Sleep(time.Second)
 	assert.Empty(t, query(t, paths(t, dir, h).DB, "SELECT pane_id FROM focus"),
@@ -280,6 +282,7 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 			h.focus("w1:listed")
 			normal := h.serve(22)
 			swap, swapped := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(swapped) })
 			var lists atomic.Int32
 			h.h = func(r herdrtest.Request) herdrtest.Reply {
 				if r.Method == "pane.list" && int(lists.Add(1)) == tc.swapAt {
@@ -294,6 +297,7 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 			o := opts(t, dir, h)
 			o.Poll = time.Hour // the poll never runs: only the collector can react
 			r := serving(t, o, h)
+			t.Cleanup(release)
 
 			s := h.nextStream(t)
 			if tc.swapAt == 2 {
@@ -312,7 +316,7 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 			replacement.focus("w2:replacement")
 			replacement.h = replacement.serve(22)
 			replacement.srv = herdrtest.StartAt(t, replacement.path, replacement.h)
-			close(swapped)
+			release()
 			s.lines <- herdrtest.PaneFocused("w9:after", "w9") // on the original's open stream
 
 			time.Sleep(time.Second)
@@ -336,6 +340,7 @@ func TestFocusNeverDialsAReplacement(t *testing.T) {
 	h.focus("w1:p0")
 	normal := h.serve(22)
 	swap, swapped := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(swapped) })
 	var first sync.Once
 	h.h = func(r herdrtest.Request) herdrtest.Reply {
 		if r.Method == "ping" {
@@ -353,6 +358,7 @@ func TestFocusNeverDialsAReplacement(t *testing.T) {
 	o.Poll = time.Hour // the poll never runs: only the collector can react
 	o.Logger = zerolog.New(&logs)
 	r := run(t, o)
+	t.Cleanup(release)
 
 	select {
 	case <-swap:
@@ -364,7 +370,7 @@ func TestFocusNeverDialsAReplacement(t *testing.T) {
 	replacement.focus("w2:replacement")
 	replacement.h = replacement.serve(22)
 	replacement.srv = herdrtest.StartAt(t, replacement.path, replacement.h)
-	close(swapped)
+	release()
 	// The swap held its start's ping; the rest of its start comes first, then
 	// the collector's stop, each within ready (QA #77, F-5).
 	r.healthy(t, dir, h)
