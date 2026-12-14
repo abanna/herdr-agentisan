@@ -40,7 +40,7 @@ and then says one of three things (ADR-001 A48):
 
 herdr gives a shell in one of its panes no `HERDR_PLUGIN_STATE_DIR`. From
 there the commands that ask a running daemon (`send`, `team status`,
-`team up`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
+`team up`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
 `daemon stop`) find it under herdr's own state directory for the plugin,
 from `XDG_STATE_HOME` or `HOME` as herdr works it out (ADR-001 A51).
 `daemon start`, `run` and `restart` never guess: run them from herdr, or
@@ -178,6 +178,12 @@ not: the last value stays until the TTL runs out or the next Codex in the
 pane reports. The daemon ignores it meanwhile: the sidebar, the dashboard
 and `team status` read `ctx` only from a pane where herdr detects an agent.
 ADR-001 A22 and A27 have the details.
+
+Run `herdr-agentisan worker ctx` from the worker pane. An unknown `ctx` gives
+null for both `ctx` and `age_s`. A measured zero is valid. The age counts whole
+seconds since the report and is null for a missing, invalid or future timestamp.
+The daemon loads `soft`, `hard` and `ceiling` at startup. Restart it to pick up
+threshold changes. A sandbox that blocks the sockets can prevent this read.
 
 ## Report `$item` and `$stage` from agentisan
 
@@ -621,6 +627,7 @@ drives them.
 
 | Command | What it does |
 | --- | --- |
+| `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
