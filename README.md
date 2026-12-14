@@ -624,7 +624,7 @@ drives them.
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
-| `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
+| `worker retire <id> [--after-handoff \| --close-restored t]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
 | `handoff ready [<id>] [--clear]` | Marks a worker ready to be replaced, once it has written its handoff: the daemon sets the `handoff` token on its agent pane, by logical id, tab label or pane id, or this pane with none; `--clear` takes it off (ADR-001 A33) |
 | `handoff ack [<pane>]` | Completes a rotation from its replacement, by pane id or this pane with none: once the replacement reports the old pane's item and stage, the worker's herdr name and inbox move to it. Refused with `stage_mismatch`, naming both pairs, until they match, and with `no_handoff` on a pane that is no replacement (ADR-001 A33) |
 
@@ -636,6 +636,17 @@ the daemon does, and a team added to the configuration since gets them
 after a `daemon-restart`. A worker whose row no pane is bound to, such as one
 lost after a herdr live handoff, is listed under `unbound` (ADR-001 A35).
 Just after the daemon starts, the command waits for its first poll.
+After a herdr restart, a lost worker's tab can come back with only a shell:
+`team status` lists the worker under `unbound` and the shell as an
+unrecorded member of its group, with its `terminal_id`. `worker retire <id>
+--close-restored <terminal_id>` closes that tab and retires the row, only
+while it is the worker's own one-pane tab running a bare shell with no agent,
+live row or handoff on it; anything else is refused and closes nothing. A bare
+shell is a shell by name with no arguments, alone at its foreground, with no child process in
+any state, which only Linux can read: elsewhere the flag always refuses. Then
+spawn or `team up` refills the group. A plain retire of a lost row closes no
+tab and says so. After a partial result (`herdr_failed`, `store_failed`, or a
+tab left open), run `team status` again before retrying.
 
 Each command resolves the project's profile with its repo's committed
 `.herdr-agentisan.toml`. So that file sets only `color`, `github`, a

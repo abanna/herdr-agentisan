@@ -130,6 +130,8 @@ type Service struct {
 	// worker's shell on a pane as the poll's re-key does (A35). nil proves
 	// nothing, as the poll re-keys nothing without one.
 	StartTime func(pid int) (uint64, error)
+	// HasChildren reports a child in any state; nil refuses --close-restored.
+	HasChildren func(pid int) (bool, error)
 	// Preflight is the check a spawn's repo must pass before any pane opens
 	// (A34); nil means preflight.HostCheck.
 	Preflight preflight.Check

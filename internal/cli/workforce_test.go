@@ -83,7 +83,7 @@ func TestWorkforceHelpMeetsTheWrapper(t *testing.T) {
 		"team status":   {"--project", "--state-dir"},
 		"team up":       {"--project", "--state-dir"},
 		"worker spawn":  {"--group", "--count", "--model", "--effort", "--task-file", "--provider", "--project", "--state-dir"},
-		"worker retire": {"--after-handoff", "--state-dir"},
+		"worker retire": {"--after-handoff", "--close-restored", "--state-dir"},
 		"handoff ready": {"--clear", "--state-dir"},
 	}
 	e := newDaemonEnv(t)
@@ -367,4 +367,37 @@ func TestDaemonRunNamesThePluginsDashboard(t *testing.T) {
 	turned, err = o.Team.CodexTurnHooks()
 	require.NoError(t, err)
 	assert.True(t, turned)
+}
+
+// TestWorkerRetireRestoredOptionAndUnboundMessage (GitHub #217): a selected
+// terminal reaches the daemon's worker.retire op, an explicitly empty one too,
+// for the daemon to refuse, and none is sent when the flag is absent; each
+// reply, its message included, is printed as the daemon gave it.
+func TestWorkerRetireRestoredOptionAndUnboundMessage(t *testing.T) {
+	t.Parallel()
+	const closed = `{"ok":true,"data":{"id":"ha-coder-1","pane_id":"w1:pFJ","changed":true,"outcome":"retired","message":"Worker row retired. Restored tab closed."}}`
+	const unbound = `{"ok":true,"data":{"id":"ha-coder-1","changed":true,"outcome":"unbound","message":"Worker row retired. No tab was closed."}}`
+	const refused = `{"ok":false,"error":{"code":"bad_request","message":"bad request: Use --close-restored with a current terminal ID from team status and without --after-handoff."}}`
+	const sent = `{"v":1,"op":"worker.retire","args":{"target":"ha-coder-1"ARGS}}`
+	for name, tc := range map[string]struct{ flags, reply, args string }{
+		"a selected terminal": {"term_restarted", closed, `,"close_restored":"term_restarted"`},
+		"an empty one":        {"", refused, `,"close_restored":""`},
+		"none":                {"-", unbound, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, paneHerdr("w14:p1", "w9:p9"))
+			got := fakeDaemon(t, e, tc.reply)
+			args := []string{"worker", "retire", "ha-coder-1", "--close-restored", tc.flags}
+			if tc.flags == "-" {
+				args = args[:3]
+			}
+			out, _, err := runOut(t, e.lookup(map[string]string{"HERDR_PANE_ID": "w14:p1"}), args...)
+			assert.Equal(t, tc.reply != refused, err == nil, "a refusal exits 1")
+			assert.JSONEq(t, tc.reply, out)
+			oneJSONObject(t, out)
+			require.Len(t, got, 1, "one ask of the daemon")
+			assert.JSONEq(t, strings.Replace(sent, "ARGS", tc.args, 1), <-got)
+		})
+	}
 }

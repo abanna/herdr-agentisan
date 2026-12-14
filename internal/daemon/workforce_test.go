@@ -113,6 +113,7 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 		"retire with no name":         {op: daemon.OpWorkerRetire, args: map[string]any{}, code: "bad_request"},
 		"retire the boss":             {op: daemon.OpWorkerRetire, args: map[string]any{"target": "w14:p1"}, code: "not_a_worker"},
 		"retire nobody":               {op: daemon.OpWorkerRetire, args: map[string]any{"target": "ha-coder-9"}, code: "unknown_worker"},
+		"retire with a null selector": {op: daemon.OpWorkerRetire, args: json.RawMessage(`{"target":"ha-coder-1","close_restored":null}`), code: "bad_request"},
 		"ack with no pane":            {op: daemon.OpHandoffAck, args: map[string]any{}, code: "bad_request"},
 		"ack a pane herdr lacks":      {op: daemon.OpHandoffAck, args: map[string]any{"target": "w14:p99"}, code: "unknown_worker"},
 		"ack no replacement":          {op: daemon.OpHandoffAck, args: map[string]any{"target": "w14:p2"}, code: "no_handoff"},
@@ -127,6 +128,10 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 			assert.NotEmpty(t, re.Message)
 		})
 	}
+	data, err = daemon.Workforce(t.Context(), sock, daemon.OpTeamStatus, workforce.StatusRequest{Selector: workforce.Selector{Project: "ha"}})
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &st))
+	assert.Len(t, st.Groups[0].Members, 1, "a null selector closed nothing: ha-coder-1 is still there")
 	assert.True(t, r.alive())
 }
 

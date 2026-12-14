@@ -1,7 +1,10 @@
 package workforce_test
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -146,7 +149,7 @@ func TestRetireARowBoundToNoPane(t *testing.T) {
 	for id, after := range map[string]bool{lost.ID: false, "ha-coder-2": false, "ha-qa-1": false, "ha-qa-2": true} {
 		res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: id, AfterHandoff: after})
 		require.NoError(t, err)
-		assert.Equal(t, workforce.RetireResult{ID: id, Changed: true, Outcome: workforce.OutcomeUnbound}, res, "%s, after its handoff: %t, with no pane to wait on", id, after)
+		assert.Equal(t, workforce.RetireResult{ID: id, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed."}, res, "%s, after its handoff: %t, with no pane to wait on", id, after)
 		assert.Equal(t, store.StatusRetired, f.row(t, id).Status)
 	}
 	assert.Empty(t, f.h.params("pane.close"))
@@ -799,4 +802,240 @@ func TestRetireRereadsTheRowUnderTheLock(t *testing.T) {
 			assert.NotEqual(t, []any{row.Generation, row.TerminalID}, []any{now.Generation, now.TerminalID}, "bound anew")
 		})
 	}
+}
+
+// restored is a lost ha-coder-1 whose tab herdr restored after a restart, as
+// GitHub #217 saw it: the tab's only pane a bare shell on a new terminal.
+func restored(t *testing.T) (*fixture, worker) {
+	t.Helper()
+	f := newFixture(t, teamConfig)
+	w := f.worker(t, "ha-coder-1", "coder")
+	f.h.mu.Lock()
+	restart(f.h, w.PaneID)
+	p := f.h.pane(w.PaneID)
+	p.agent, p.name, p.status = "", "", "unknown"
+	f.h.mu.Unlock()
+	f.markLost(t, w.ID)
+	return f, w
+}
+
+func closeRestored(id, terminal string) workforce.RetireRequest {
+	raw, err := json.Marshal(terminal)
+	if err != nil {
+		panic(err)
+	}
+	return workforce.RetireRequest{Target: id, CloseRestored: raw}
+}
+
+// TestRetireSelectedRestoredTabThenReuseID (GitHub #217): team status shows
+// the restored shell's terminal, retire with it closes that tab and ends the
+// lost row, a repeat closes nothing, and a spawn then takes the id again at
+// the next generation, in one tab.
+func TestRetireSelectedRestoredTabThenReuseID(t *testing.T) {
+	t.Parallel()
+	f, w := restored(t)
+	f.h.setPane(w.PaneID, func(p *fakePane) { p.argv = []string{"-zsh"} }) // a login shell is a bare shell
+	sel := workforce.Selector{Project: "herdr-agentisan"}
+	coders := func() ([]workforce.Member, []workforce.UnboundWorker) {
+		st, err := f.svc.Status(t.Context(), workforce.StatusRequest{Selector: sel})
+		require.NoError(t, err)
+		i := slices.IndexFunc(st.Groups, func(g workforce.GroupStatus) bool { return g.Name == "coder" })
+		return st.Groups[i].Members, st.Unbound
+	}
+	members, _ := coders()
+	require.Len(t, members, 1)
+	assert.Equal(t, workforce.Member{ID: w.ID, PaneID: w.PaneID, TerminalID: "term_restarted", Status: "unknown"}, members[0])
+	gen := f.row(t, w.ID).Generation
+
+	res, err := f.svc.Retire(t.Context(), closeRestored(w.ID, members[0].TerminalID))
+	require.NoError(t, err)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, PaneID: w.PaneID, Changed: true, Outcome: workforce.OutcomeRetired, Message: "Worker row retired. Restored tab closed."}, res)
+	res, err = f.svc.Retire(t.Context(), closeRestored(w.ID, "term_restarted"))
+	require.NoError(t, err)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, PaneID: w.PaneID, Outcome: workforce.OutcomeAlreadyRetired, Message: "Worker was already retired. No tab was closed by this request."}, res)
+	assert.Len(t, f.h.params("pane.close"), 1, "a repeat closes nothing")
+	assert.Nil(t, f.h.tabByLabel(w.ID))
+
+	_, err = f.svc.Spawn(t.Context(), workforce.SpawnRequest{Selector: sel, Group: "coder", Count: 1})
+	require.NoError(t, err)
+	assert.Equal(t, gen+1, f.row(t, w.ID).Generation, "the id again, at the next generation")
+	members, unbound := coders()
+	require.Len(t, members, 1)
+	assert.True(t, members[0].Recorded)
+	assert.Empty(t, unbound)
+}
+
+// TestRetireRestoredRefusesUnprovenOrProtectedShell (GitHub #217): a
+// selected terminal that is not the only pane, a bare shell, of the lost
+// worker's one restored tab, or that a live row, an agent or a handoff may
+// hold, closes nothing and leaves the row live; a plain retire still ends a
+// row the check refused, closing nothing.
+func TestRetireRestoredRefusesUnprovenOrProtectedShell(t *testing.T) {
+	t.Parallel()
+	pane := func(f *fixture, id string, change func(*fakePane)) { f.h.setPane(id, change) }
+	for name, tc := range map[string]struct {
+		set  func(t *testing.T, f *fixture, w worker) string
+		want error
+	}{
+		"a terminal herdr lists nowhere": {func(*testing.T, *fixture, worker) string { return "term_gone" }, workforce.ErrPaneChanged},
+		"a tab in another workspace": {func(_ *testing.T, f *fixture, _ worker) string {
+			return f.h.pane(f.h.addTab(f.h.addWorkspace("elsewhere"), "ha-coder-1", "", "unknown")).terminal
+		}, workforce.ErrPaneChanged},
+		"a second tab with its label": {func(_ *testing.T, f *fixture, _ worker) string {
+			f.h.addTab(f.ws, "ha-coder-1", "", "unknown")
+			return ""
+		}, workforce.ErrPaneChanged},
+		"an empty foreground job": {func(t *testing.T, f *fixture, _ worker) string {
+			wrapHerdr(t, f, func(r herdrtest.Request, next func() herdrtest.Reply) herdrtest.Reply {
+				reply := next()
+				if r.Method == "pane.process_info" {
+					reply.Result.(map[string]any)["process_info"].(map[string]any)["foreground_processes"] = []any{}
+				}
+				return reply
+			})
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a program exec'd in place of its shell": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.program = "python3" })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a suspended job": {func(_ *testing.T, f *fixture, _ worker) string {
+			f.svc.HasChildren = func(int) (bool, error) { return true, nil }
+			return ""
+		}, workforce.ErrPaneChanged},
+		"children unreadable": {func(_ *testing.T, f *fixture, _ worker) string {
+			f.svc.HasChildren = func(int) (bool, error) { return false, errors.ErrUnsupported }
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a script its shell runs": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.program, p.argv = "bash", []string{"bash", "./import.sh"} })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a shell running a command": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.program, p.argv = "bash", []string{"bash", "-c", "while read l; do :; done"} })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a shell with options": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.argv = []string{"zsh", "-l"} })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"an agent starting before the final check": {func(_ *testing.T, f *fixture, w worker) string {
+			f.h.mu.Lock()
+			defer f.h.mu.Unlock()
+			f.h.onCall = func(method string) { // under the fake's lock
+				if method == "pane.get" {
+					f.h.pane(w.PaneID).agent = "codex"
+				}
+			}
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a program starting before the final check": {func(_ *testing.T, f *fixture, w worker) string {
+			f.h.mu.Lock()
+			defer f.h.mu.Unlock()
+			f.h.onCall = func(method string) { // under the fake's lock
+				if method == "pane.get" {
+					f.h.pane(w.PaneID).program = "codex"
+				}
+			}
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a split": {func(_ *testing.T, f *fixture, w worker) string { f.h.addPane(w.PaneID, "", "unknown"); return "" }, workforce.ErrPaneChanged},
+		"a foreground program": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.fg = true })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a detected agent": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.agent = "codex" })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"an agent registration": {func(_ *testing.T, f *fixture, w worker) string {
+			pane(f, w.PaneID, func(p *fakePane) { p.name = "helper" })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"the worker's agent name elsewhere": {func(_ *testing.T, f *fixture, _ worker) string {
+			pane(f, f.h.addTab(f.ws, "notes", "claude", "idle"), func(p *fakePane) { p.name = "ha-coder-1" })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"unreadable processes": {func(_ *testing.T, f *fixture, _ worker) string {
+			f.h.mu.Lock()
+			f.h.fail["pane.process_info"] = "internal"
+			f.h.mu.Unlock()
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a live row's recorded shell": {func(t *testing.T, f *fixture, _ worker) string {
+			f.exec(t, "UPDATE workers SET shell_pid = 300, shell_start = 1 WHERE logical_id = 'ha-coder-1'")
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a live row bound to it": {func(t *testing.T, f *fixture, w worker) string {
+			f.bindRow(t, "ha-coder-2", "coder", w.PaneID)
+			return ""
+		}, workforce.ErrPaneChanged},
+		"its old terminal still listed": {func(t *testing.T, f *fixture, w worker) string {
+			old := f.row(t, w.ID).TerminalID
+			pane(f, f.h.addTab(f.ws, "notes", "", "unknown"), func(p *fakePane) { p.terminal = old })
+			return ""
+		}, workforce.ErrPaneChanged},
+		"a row not lost": {func(t *testing.T, f *fixture, w worker) string {
+			f.exec(t, "UPDATE workers SET status = 'active'")
+			return ""
+		}, workforce.ErrPaneChanged},
+		"its handoff pending": {func(t *testing.T, f *fixture, w worker) string {
+			f.exec(t, "UPDATE workers SET status = 'active'")
+			_, err := f.st.BeginHandoff(t.Context(), w.ID, "w10:p98", "term_next", time.Now())
+			require.NoError(t, err)
+			f.markLost(t, w.ID)
+			return ""
+		}, workforce.ErrHandoffPending},
+		"a handoff's replacement": {func(t *testing.T, f *fixture, w worker) string {
+			_, err := f.st.BeginHandoff(t.Context(), f.worker(t, "ha-coder-2", "coder").ID, w.PaneID, "term_restarted", time.Now())
+			require.NoError(t, err)
+			return ""
+		}, workforce.ErrHandoffPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, w := restored(t)
+			term := cmp.Or(tc.set(t, f, w), "term_restarted")
+			_, err := f.svc.Retire(t.Context(), closeRestored(w.ID, term))
+			require.ErrorIs(t, err, tc.want)
+			assert.Empty(t, f.h.params("pane.close"))
+			assert.True(t, f.row(t, w.ID).RetiredAt.IsZero(), "the row stays live")
+			if tc.want == workforce.ErrPaneChanged {
+				res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
+				require.NoError(t, err)
+				assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed."}, res)
+				assert.Empty(t, f.h.params("pane.close"))
+			}
+		})
+	}
+	f, w := restored(t)
+	for _, req := range []workforce.RetireRequest{closeRestored(w.ID, ""), {Target: w.ID, CloseRestored: json.RawMessage(`"term_restarted"`), AfterHandoff: true}} {
+		_, err := f.svc.Retire(t.Context(), req)
+		require.ErrorIs(t, err, workforce.ErrBadRequest)
+	}
+	assert.Equal(t, store.StatusLost, f.row(t, w.ID).Status)
+}
+
+// TestRetireRestoredLeavesRowLostWhenTabSurvivesClose (GitHub #217): a split
+// arriving between the check and the close keeps the tab open; the reply says
+// so and the row stays lost, and a retry with the stale terminal closes
+// nothing more.
+func TestRetireRestoredLeavesRowLostWhenTabSurvivesClose(t *testing.T) {
+	t.Parallel()
+	f, w := restored(t)
+	var split string
+	f.h.mu.Lock()
+	f.h.onCall = func(method string) {
+		if method == "pane.close" && split == "" {
+			split = f.h.newPane(f.ws, f.h.pane(w.PaneID).tab).id
+		}
+	}
+	f.h.mu.Unlock()
+	for range 2 {
+		_, err := f.svc.Retire(t.Context(), closeRestored(w.ID, "term_restarted"))
+		require.ErrorIs(t, err, workforce.ErrPaneChanged)
+	}
+	assert.Len(t, f.h.params("pane.close"), 1)
+	assert.NotNil(t, f.h.tabByLabel(w.ID), "the tab stays, with the split")
+	assert.Equal(t, store.StatusLost, f.row(t, w.ID).Status)
 }

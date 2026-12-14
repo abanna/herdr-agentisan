@@ -2,6 +2,7 @@ package workforce
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,6 +19,10 @@ import (
 type RetireRequest struct {
 	Target       string `json:"target"`
 	AfterHandoff bool   `json:"after_handoff,omitempty"`
+	// CloseRestored is the current terminal of a lost worker's restored
+	// shell, a JSON string, which retire closes with its tab (GitHub #217):
+	// absent for none; null and "" are refused, never read as none.
+	CloseRestored json.RawMessage `json:"close_restored,omitempty"`
 }
 
 // Retire outcomes.
@@ -50,6 +55,8 @@ type RetireResult struct {
 	// rotation is abandoned, and the worker stays on its own pane with its
 	// inbox released (A33 part 2a).
 	HandoffFailed string `json:"handoff_failed,omitempty"`
+	// Message says, for the boss, whether a tab was closed.
+	Message string `json:"message,omitempty"`
 }
 
 // target is a resolved retire target: a pane, the terminal it showed, and
@@ -86,6 +93,9 @@ type target struct {
 func (s *Service) Retire(ctx context.Context, req RetireRequest) (RetireResult, error) {
 	if strings.TrimSpace(req.Target) == "" {
 		return RetireResult{}, fmt.Errorf("%w: retire needs a logical id or a pane id", ErrBadRequest)
+	}
+	if req.CloseRestored != nil {
+		return s.retireRestored(ctx, req)
 	}
 	tg, done, err := s.resolveTarget(ctx, req.Target)
 	if err != nil || done != nil {
@@ -159,7 +169,7 @@ func (s *Service) retireTarget(ctx context.Context, tg target, gone, replaced bo
 		if err := s.endRow(ctx, tg.row, store.StatusRetired); err != nil {
 			return RetireResult{}, err
 		}
-		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound}, nil
+		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound, Message: msgNoTabClosed}, nil
 	case tg.unlisted || gone:
 		return s.markGone(ctx, tg)
 	case tg.row == nil && !replaced:

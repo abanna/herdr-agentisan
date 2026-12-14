@@ -44,6 +44,10 @@ func sysctlProcArgs2(pid int) ([]byte, error) {
 	return raw, nil
 }
 
+// systemHasChildren is unsupported on darwin, so --close-restored refuses
+// there (GitHub #217).
+func systemHasChildren(int) (bool, error) { return false, ErrProcStat }
+
 // systemStartedAt puts kinfo_proc's starts, already microseconds since the
 // epoch, on the wall clock.
 func systemStartedAt() StartedAtFunc {

@@ -289,26 +289,35 @@ func readTask(stdin io.Reader, path string) (*routing.Task, error) {
 
 func newWorkerRetireCmd() *cobra.Command {
 	var (
-		f            opFlags
-		afterHandoff bool
+		f             opFlags
+		afterHandoff  bool
+		closeRestored string
 	)
 	c := &cobra.Command{
 		Use:   "retire <id>",
 		Short: "Close a worker's pane, by logical id or pane id",
 		Long: "Closes the worker's pane and records it retired. With --after-handoff it\n" +
 			"first waits until the worker has written its handoff; ask the worker to\n" +
-			"write it before you run this.",
+			"write it before you run this. For a lost worker whose tab herdr restored\n" +
+			"with a bare shell, --close-restored with that shell's terminal_id from\n" +
+			"team status closes the tab once it proves eligible, then retires the row.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {
 				return badRequest(cmd, fmt.Errorf("%s takes one logical id or pane id, got %d arguments", cmd.CommandPath(), len(args)))
 			}
 			return f.runOp(cmd, nil, daemon.OpWorkerRetire, func() (any, error) {
-				return workforce.RetireRequest{Target: args[0], AfterHandoff: afterHandoff}, nil
+				req := workforce.RetireRequest{Target: args[0], AfterHandoff: afterHandoff}
+				var err error
+				if cmd.Flags().Changed("close-restored") {
+					req.CloseRestored, err = json.Marshal(closeRestored)
+				}
+				return req, err //nolint:wrapcheck // json.Marshal of a string never fails
 			})
 		},
 	}
 	f.add(c, false)
 	c.Flags().BoolVar(&afterHandoff, "after-handoff", false, "close the pane only once the worker's handoff is written")
+	c.Flags().StringVar(&closeRestored, "close-restored", "", "a lost worker's restored shell to close, by its terminal_id in team status")
 	return c
 }
