@@ -621,7 +621,7 @@ drives them.
 
 | Command | What it does |
 | --- | --- |
-| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records |
+| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records; `warnings` when the daemon holds the boss's messages because no agent bears its name (#216) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
 | `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |

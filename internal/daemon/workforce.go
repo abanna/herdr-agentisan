@@ -297,7 +297,8 @@ func decodeArgs(args json.RawMessage, out any) error {
 // is off: every herdr call it makes proves the server's identity first (A3).
 // A debugger it spawns may read serverDir, the daemon's own directory
 // (A32). A spawn asks Jev with one key cache for the daemon's life (A57).
-func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleClock, starts *team.StartClock, serverDir string) *workforce.Service {
+// Its unnamed-boss warning follows in's delivery (A74, #216).
+func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleClock, starts *team.StartClock, in *inbox, serverDir string) *workforce.Service {
 	if o.Team == nil {
 		return nil
 	}
@@ -307,6 +308,7 @@ func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleCl
 		ConfigDir:      o.Team.ConfigDir,
 		Idle:           idle,
 		Starts:         starts,
+		Delivery:       in.delivery,
 		Now:            o.Now,
 		StartTime:      o.Hooks.StartTime,
 		Preflight:      o.Hooks.Preflight,

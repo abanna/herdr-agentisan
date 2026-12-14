@@ -58,6 +58,8 @@ type SendResult struct {
 	State string `json:"state"`
 	To    Party  `json:"to"`
 	From  Party  `json:"from"`
+	// Warnings are set when the recipient is a boss nothing reaches (#216).
+	Warnings []string `json:"warnings,omitempty"`
 	// Queued is when the message was queued, its row's created time: its
 	// queued event's time, not part of the answer.
 	Queued time.Time `json:"-"`
@@ -87,7 +89,8 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendResult, error)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("read workers: %w", err)
 	}
-	from, home, err := sender(req, teamsIn(teams, l, rows), l, rows)
+	placedTeams := teamsIn(teams, l, rows)
+	from, home, err := sender(req, placedTeams, l, rows)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -102,7 +105,12 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendResult, error)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("queue the message: %w", err)
 	}
-	return SendResult{ID: m.ID, State: m.State, To: Party(m.To), From: Party(m.From), Queued: m.CreatedAt}, nil
+	res := SendResult{ID: m.ID, State: m.State, To: Party(m.To), From: Party(m.From), Queued: m.CreatedAt}
+	// Read after the queue, so the count includes this message.
+	if i := slices.IndexFunc(placedTeams, func(p placed) bool { return tabsOf(p.Team).BossTab() == to.ID }); to.Kind == store.KindBoss && i >= 0 {
+		res.Warnings = s.bossUnnamed(ctx, placedTeams[i].Team, placedTeams[i].pr)
+	}
+	return res, nil
 }
 
 // placed is a configured team and its project in the model one read builds.

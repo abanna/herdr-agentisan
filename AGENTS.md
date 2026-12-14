@@ -268,6 +268,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `team status`, `team up`, `worker spawn` and `worker retire`, and `send`'s
   sender and recipient (A30): each group's counts and members, with idle
   times from the daemon's clock and the rows no pane is bound to (A35);
+  one warning, in status, up, spawn and a send to the boss, when agents
+  run in the boss place and none bears the boss's name (`bossname.go`, #216);
   opening a tab per worker and waiting for its agent,
   of the provider `--provider` or the packet's preference asks for, else the
   type's default (`provider.go`, A66), a Claude one launched with A42's turn

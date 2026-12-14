@@ -183,7 +183,7 @@ func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, err
 	for i := range workers {
 		routedResult(&workers[i], d)
 	}
-	return SpawnResult{Project: st.team.Project, Workers: workers, Warnings: s.warnings(pending)}, err
+	return SpawnResult{Project: st.team.Project, Workers: workers, Warnings: append(s.warnings(pending), s.bossUnnamed(ctx, st.team, st.model)...)}, err
 }
 
 // route asks routing for the spawn's model and effort (A50), on the profile
