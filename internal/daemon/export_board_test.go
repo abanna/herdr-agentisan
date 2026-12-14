@@ -25,8 +25,8 @@ type BoardCaller = boardCaller
 // ServeBoard serves the board ops alone on st, each caller placed with
 // place, on a socket of its own in dir. stop ends it as a daemon stops:
 // the ops' context first, then the server, once every op has answered.
-// waiting reports whether a board wait from pane is in force.
-func ServeBoard(t testing.TB, dir string, st *store.Store, place func(context.Context, Peer) (BoardCaller, error)) (socket string, stop func(), waiting func(pane string) bool) {
+// waiting reports how many board waits are in force.
+func ServeBoard(t testing.TB, dir string, st *store.Store, place func(context.Context, Peer) (BoardCaller, error)) (socket string, stop func(), waiting func() int) {
 	t.Helper()
 	opsCtx, stopOps := context.WithCancel(context.Background())
 	socket = filepath.Join(dir, "d.sock")
@@ -39,11 +39,13 @@ func ServeBoard(t testing.TB, dir string, st *store.Store, place func(context.Co
 	var once sync.Once
 	stop = func() { once.Do(func() { stopOps(); srv.close() }) }
 	t.Cleanup(stop)
-	waiting = func(pane string) bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		_, ok := b.waits[pane]
-		return ok
+	waiting = func() int {
+		n := 0
+		b.waits.Range(func(_, _ any) bool {
+			n++
+			return true
+		})
+		return n
 	}
 	return socket, stop, waiting
 }

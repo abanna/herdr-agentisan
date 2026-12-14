@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,7 +194,7 @@ func TestBoardWait(t *testing.T) {
 	t.Parallel()
 	st := boardStore(t)
 	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
-	inForce := func() bool { return waiting(theBoss.Pane) }
+	inForce := func() bool { return waiting() == 1 }
 
 	type answer struct {
 		res daemon.BoardStateResult
@@ -277,7 +279,7 @@ func TestBoardWaitEndsWhenTheDaemonStops(t *testing.T) {
 		_, err := daemon.Workforce(context.Background(), socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: daemon.MaxBoardWait})
 		done <- err
 	}()
-	require.Eventually(t, func() bool { return waiting(theBoss.Pane) }, 10*time.Second, 5*time.Millisecond, "the wait is in force before the stop")
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond, "the wait is in force before the stop")
 	stopped := make(chan struct{})
 	go func() { stop(); close(stopped) }()
 	select {
@@ -437,6 +439,65 @@ func TestPlaceBoardCaller(t *testing.T) {
 	require.ErrorIs(t, err, daemon.ErrCannotPlace, "herdr failing is not a refusal of the caller")
 }
 
+// Start each call only after placing its predecessor, so pane order is fixed.
+func boardWaiters(t *testing.T) (*store.Store, func(daemon.BoardCaller) <-chan error, func() int) {
+	t.Helper()
+	st := boardStore(t)
+	callers := make(chan daemon.BoardCaller, 1)
+	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
+		return <-callers, nil
+	})
+	return st, func(who daemon.BoardCaller) <-chan error {
+		callers <- who
+		done := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			_, err := daemon.Workforce(ctx, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Minute})
+			done <- err
+		}()
+		return done
+	}, waiting
+}
+
+func TestBoardWaitSupersedesBossAcrossSplits(t *testing.T) {
+	t.Parallel()
+	st, wait, waiting := boardWaiters(t)
+	first := wait(theBoss)
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond)
+	split := theBoss
+	split.Pane = "w1:pS"
+	second := wait(split)
+	select {
+	case err := <-first:
+		require.Equal(t, "superseded", refusedWith(t, err))
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first boss wait survived a wait from its split")
+	}
+	require.Equal(t, 1, waiting(), "the first wait must leave its replacement registered")
+	boardPost(t, st, theBoss.Project, "wake the split")
+	require.NoError(t, <-second)
+}
+
+func TestBoardWaitKeepsUserAndOtherProjectsIndependent(t *testing.T) {
+	t.Parallel()
+	st, wait, waiting := boardWaiters(t)
+	var results []<-chan error
+	for _, who := range []daemon.BoardCaller{
+		theBoss, theUser,
+		{Project: "ha", Reader: store.ReaderUser, Pane: "w1:pE"},
+		{Project: "web", Reader: store.ReaderBoss, Pane: "w9:p1"},
+	} {
+		results = append(results, wait(who))
+		require.Eventually(t, func() bool { return waiting() == len(results) }, 10*time.Second, 5*time.Millisecond)
+	}
+	boardPost(t, st, "ha", "ha only")
+	boardPost(t, st, "web", "web only")
+	for _, result := range results {
+		require.NoError(t, <-result)
+	}
+}
+
 // TestBoardWaitsNeverStack (A60, QA #133 F3): each later wait from the same
 // pane ends the one in force, however many times: a superseded wait leaving
 // never forgets the wait that replaced it.
@@ -460,11 +521,11 @@ func TestBoardWaitsNeverStack(t *testing.T) {
 		}
 	}
 	a := ask()
-	require.Eventually(t, func() bool { return waiting(theBoss.Pane) }, 10*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond)
 	b := ask()
 	superseded(a, "B ends A")
 	// A has left; B must still be the wait in force, so C ends it.
-	require.Eventually(t, func() bool { return waiting(theBoss.Pane) }, 10*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond)
 	c := ask()
 	superseded(b, "C ends B")
 	d := ask()
@@ -506,7 +567,7 @@ func TestBoardWaitIsOnTheCallersTeam(t *testing.T) {
 		r, _ := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Minute})
 		done <- r
 	}()
-	require.Eventually(t, func() bool { return waiting(web.Pane) }, 10*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond)
 	boardPost(t, st, "ha", "not web's")
 	select {
 	case r := <-done:
@@ -573,4 +634,83 @@ func TestPlaceBoardCallerEdges(t *testing.T) {
 	assert.Equal(t, daemon.BoardCaller{Project: "ha", Reader: store.ReaderUser, Pane: "w1:pD"}, got)
 	_, err = daemon.PlaceBoardCaller(bossIn(""), edgeHerdr(t, "", dashboard), boardStat, uid)(t.Context(), me)
 	require.ErrorIs(t, err, daemon.ErrNotAllowed, "a boss that shows no tab matches no pane by tab")
+}
+
+func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	p := boardPost(t, st, "ha", "keep")
+	model := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
+		{Pane: team.Pane{ID: "w1:pB", TabID: "t1"}},
+		{Pane: team.Pane{ID: "w1:pE", TabID: "t1"}},
+	}}}}
+	view := func() (*team.Model, map[string]string) { return model, nil }
+	place := daemon.PlaceBoardCaller(view, placeHerdr(t, false), boardStat, 42)
+	var pid atomic.Int32
+	pid.Store(101)
+	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, func(ctx context.Context, _ daemon.Peer) (daemon.BoardCaller, error) {
+		return place(ctx, daemon.Peer{Known: true, UID: 42, PID: int(pid.Load())})
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardWait, daemon.BoardWaitRequest{After: &p.Seq})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return waiting("w1:pB") }, 5*time.Second, time.Millisecond)
+	for id, reader := range map[int32]string{101: store.ReaderBoss, 501: store.ReaderBoss, 200: store.ReaderUser} {
+		pid.Store(id)
+		got, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0})
+		require.NoError(t, err)
+		assert.Equal(t, reader, got.Reader)
+		assert.Equal(t, "ha", got.Project)
+		require.Len(t, got.Posts, 1)
+		assert.Equal(t, p.Seq, got.Posts[0].Seq)
+		assert.True(t, waiting("w1:pB"))
+	}
+	pid.Store(301)
+	_, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0})
+	assert.Equal(t, "not_allowed", refusedWith(t, err))
+	pid.Store(101)
+	for _, bad := range []string{`{}`, `{"after":null}`, `{"after":-1}`, `{"after":0,"limit":0}`, `{"after":0,"limit":201}`, `{"after":0,"reader":"boss"}`} {
+		_, err := daemon.Workforce(t.Context(), socket, "board.peek", json.RawMessage(bad))
+		assert.Equal(t, "bad_request", refusedWith(t, err), bad)
+	}
+	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	require.NoError(t, err)
+	require.Len(t, read.Posts, 1)
+	assert.Equal(t, p.Seq, read.Posts[0].Seq)
+	user, err := st.BoardStatus(t.Context(), "ha", store.ReaderUser)
+	require.NoError(t, err)
+	assert.Zero(t, user.Mark)
+	boardPost(t, st, "ha", "wake")
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("peek disturbed the wait")
+	}
+}
+
+func TestBoardPeekLargeEscapedReply(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	body := strings.Repeat("<", 8192)
+	for range 200 {
+		boardPost(t, st, "ha", body)
+	}
+	assert.Equal(t, daemon.BoardBudget, daemon.OpBudget("board.peek", nil))
+	page, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0})
+	require.NoError(t, err)
+	require.Len(t, page.Posts, 50)
+	all, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0, "limit": 200})
+	require.NoError(t, err)
+	require.Len(t, all.Posts, 200)
+	assert.Equal(t, body, all.Posts[199].Body)
+	next, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &page.Posts[49].Seq, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, all.Posts[50:51], next.Posts)
+	empty, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &all.Posts[199].Seq, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []daemon.BoardPostView{}, empty.Posts)
 }

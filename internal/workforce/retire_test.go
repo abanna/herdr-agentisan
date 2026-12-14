@@ -108,6 +108,25 @@ func TestRetire(t *testing.T) {
 	f.h.mu.Unlock()
 }
 
+func TestRetireTwiceLeavesShellSplit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	w := f.worker(t, "ha-coder-1", "coder")
+	shell := f.h.addPane(w.PaneID, "", "unknown")
+	req := workforce.RetireRequest{Target: w.ID}
+	first, err := f.svc.Retire(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, workforce.RetireResult{ID: w.ID, PaneID: w.PaneID, Changed: true, Outcome: workforce.OutcomeRetired}, first)
+
+	again, err := f.svc.Retire(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, PaneID: w.PaneID, Outcome: workforce.OutcomeAlreadyRetired}, again)
+	assert.Equal(t, []map[string]any{{"pane_id": w.PaneID}}, f.h.params("pane.close"))
+	f.h.mu.Lock()
+	assert.NotNil(t, f.h.pane(shell), "the shell split stays")
+	f.h.mu.Unlock()
+}
+
 // TestRetireTrustsTheRowOverTheTab: a live row decides which pane is its
 // worker's, whatever tab is labelled with its id.
 func TestRetireTrustsTheRowOverTheTab(t *testing.T) {

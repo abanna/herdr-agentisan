@@ -98,6 +98,10 @@ your item and stage, read from your own words by the turn hooks
 turn that states neither reports nothing, so your stage ages. Claude and Codex
 follow the same rule.
 
+Workers, run `herdr-agentisan worker ctx` in your pane for measured context,
+report age in seconds and rotation thresholds. If the reading is unknown or
+the command is unavailable, tell the boss instead of estimating.
+
 - **Stage:** end the final message of every turn with a line that opens with
   `BOSS:` (you report to a boss) or `STATUS:` (no boss above you), in
   capitals, followed by what you are doing or what you need. It must be the
@@ -205,7 +209,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the `notices.*` ops (`noticeops.go`). It serves each team's board
   to its boss and the user's dashboard alone (`boardops.go`, A60), each
   caller placed by the kernel's peer credentials (`peer_linux.go`,
-  `peer_darwin.go`) and its process ancestry; `board.seen` moves only the
+  `peer_darwin.go`) and its process ancestry. `board peek --after N`
+  (`board.peek`) pages forward without moving either mark or replacing a
+  wait. `board.seen` moves only the
   caller's own read mark, forward and never past the newest post, and each
   snapshot carries the user's unread count, when there is one. It keeps
   herdr's agent view on the focused team, which focus events and the poll
@@ -227,7 +233,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `daemon start` spawns a detached `daemon run` and waits for its health or
   its exit (A48); herdr's `[[startup]]` hook runs it, and the
   `daemon-restart` action covers linking. Tests run daemons in process
-  against herdrtest and a scratch state dir, never the real ones.
+  against herdrtest and a scratch state dir, never the real ones, each
+  state.db copied from one TestMain migrates (#230).
 - `internal/team/` — the team domain model (ADR-001 D5, A17): project → group
   → logical worker → current pane, built from `pane.list`, `workspace.list`,
   `tab.list`, `agent.list` and `state.db`'s `workers` rows, joined by
@@ -265,7 +272,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `TestBoardAttentionHasNoProductionCaller` keeps both packages dormant
   until the daemon poll wires the alerts in 3b-ii.
 - `internal/workforce/` — the boss's team commands (ADR-001 D11, A23),
-  `team status`, `team up`, `worker spawn` and `worker retire`, and `send`'s
+  `team status`, `team up`, `worker spawn`, `worker retire` and `worker ctx`
+  (the confirmed worker pane's measured context through the status gate,
+  report age and the notice watcher's startup thresholds), and `send`'s
   sender and recipient (A30): each group's counts and members, with idle
   times from the daemon's clock and the rows no pane is bound to (A35);
   opening a tab per worker and waiting for its agent,
@@ -289,7 +298,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the plugin's dashboard pane and the Codex hooks check `internal/cli`
   gives it; `internal/cli` only asks it, and asks herdr only to confirm its
   own pane (`FindCallerPane`), when no `--project` names the team, for
-  `send`'s sender and for `handoff ready` and `handoff ack` with no target;
+  `worker ctx`, for `send`'s sender and for `handoff ready` and `handoff ack` with no target;
   under Codex, only from the pane's own Codex, else no pane and no
   `HERDR_AGENTISAN_WORKER` (`FindCaller`, `caller_unverified`, A64).
   A keyed spawn's refusal is a `RefusalError` with its key's state, and
@@ -383,8 +392,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with its post at the prune, and of the messages waiting in a boss's
   inbox, one record per project and boss that a later one replaces
   (`boardack.go`, migration 0012, A74), dormant until PR 3c: nothing writes
-  either table, and `ReadBoard` and `LatestPosts` read one primary-key
-  lookup per post they return, which `board.read` does not serve. On a
+  either table, and `ReadBoard`, `PeekBoard` and `LatestPosts` make one primary-key
+  lookup per post. Neither `board.read` nor `board.peek` serves that field. On a
   write to a boss's inbox, the queue writers read `board_held_acks` to stamp
   the row past that boss's latest held cutoff across projects. Every
   post wakes each `board wait`; `BoardPending` counts what a boss has left

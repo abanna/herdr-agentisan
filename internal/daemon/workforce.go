@@ -26,6 +26,7 @@ import (
 const (
 	OpTeamStatus   = "team.status"
 	OpTeamUp       = "team.up"
+	OpWorkerCtx    = "worker.ctx"
 	OpWorkerSpawn  = "worker.spawn"
 	OpWorkerRetire = "worker.retire"
 	// OpSend queues a message (A30).
@@ -69,6 +70,7 @@ const NotReadyWindow = 10 * time.Second
 var opBudgets = map[string]func(json.RawMessage) time.Duration{
 	OpTeamStatus:   fixed(StatusBudget),
 	OpTeamUp:       fixed(SpawnBudget),
+	OpWorkerCtx:    fixed(StatusBudget),
 	OpWorkerSpawn:  fixed(SpawnBudget),
 	OpWorkerRetire: retireBudget,
 	OpSend:         fixed(SendBudget),
@@ -79,6 +81,7 @@ var opBudgets = map[string]func(json.RawMessage) time.Duration{
 	OpNoticesUnmute: fixed(NoticesBudget),
 	OpNoticesList:   fixed(NoticesBudget),
 	// The board ops (A60).
+	OpBoardPeek: fixed(BoardBudget),
 	OpBoardRead: fixed(BoardBudget),
 	OpBoardSeen: fixed(BoardBudget),
 	OpBoardWait: boardWaitBudget,
@@ -173,6 +176,15 @@ func workforceOps(svc *workforce.Service, ready *atomic.Bool, queued func(contex
 				return nil, err
 			}
 			return svc.Status(ctx, req)
+		}},
+		OpWorkerCtx: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			var req struct {
+				CallerPane string `json:"caller_pane"`
+			}
+			if err := decodeArgs(args, &req); err != nil {
+				return nil, err
+			}
+			return svc.WorkerCtx(ctx, req.CallerPane)
 		}},
 		OpTeamUp: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var req workforce.UpRequest

@@ -390,7 +390,7 @@ func callWith(ctx context.Context, socket, op string, args json.RawMessage, time
 		return nil, exchangeFailed(ctx, op, err)
 	}
 	limit := maxMessage
-	if op == OpBoardRead {
+	if op == OpBoardRead || op == OpBoardPeek {
 		limit = maxBoardReply
 	}
 	line, err := readMessage(conn, limit)
