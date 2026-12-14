@@ -64,6 +64,8 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 	th := newTeamHerdr(t)
 	withTeam(th)
 	stateDir := shortDir(t)
+	seedRow(t, stateDir, th, "ha-coder-1", "w14:p2", "term_w14:p2", 0, 0)
+	seedRow(t, stateDir, th, "ha-coder-2", "w14:p3", "term_gone", 0, 0)
 	r := run(t, teamOpts(t, stateDir, th, workforceConfig(t)))
 	healthy(t, stateDir, th.fakeHerdr)
 	sock := socketPath(t, stateDir, th.path)
@@ -78,6 +80,14 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 	assert.Equal(t, 1, st.Groups[0].Occupied)
 	require.Len(t, st.Groups[0].Members, 1)
 	assert.Equal(t, "ha-coder-1", st.Groups[0].Members[0].ID)
+	var wire struct {
+		Groups  []struct{ Members []map[string]json.RawMessage }
+		Unbound []map[string]json.RawMessage
+	}
+	require.NoError(t, json.Unmarshal(data, &wire))
+	assert.Equal(t, "0", string(wire.Groups[0].Members[0]["generation"]))
+	require.Len(t, wire.Unbound, 1)
+	assert.Equal(t, "0", string(wire.Unbound[0]["generation"]))
 	require.NotNil(t, st.Groups[0].Members[0].Ctx)
 	assert.Equal(t, 31, *st.Groups[0].Members[0].Ctx)
 	require.Eventually(t, func() bool {

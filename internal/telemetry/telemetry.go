@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 // Config is the subset of runtime configuration telemetry needs.
@@ -85,14 +85,10 @@ func SetupTracing(ctx context.Context, cfg Config) (func(context.Context) error,
 // newResource is the resource traces and workflow events both carry: one
 // builder, so the two can never disagree on the schema URL.
 //
-// resource.Merge REFUSES two different schema URLs, so this semconv import
-// must track the schema resource.Default() declares for the SDK version in
-// go.mod. Drifting them does not fail the build — it fails at startup, the
-// moment an OTLP endpoint is configured, which is the worst place to find
-// out. TestSetupTracingExportsSpansOverOTLP and TestSetupEventsExportsOverOTLP
-// are what turn that into a test failure instead; if they start reporting
-// "conflicting Schema URL", bump this import to match the SDK rather than
-// dropping the schema.
+// SDK 1.48.0 uses schema 1.45.0 for resource.Default(). Keep the semconv
+// import in sync when upgrading the SDK. Otherwise resource.Merge fails
+// at OTLP startup with "conflicting Schema URL", as covered by
+// TestSetupTracingExportsSpansOverOTLP and TestSetupEventsExportsOverOTLP.
 func newResource(cfg Config) (*resource.Resource, error) {
 	res, err := resource.Merge(resource.Default(), resource.NewWithAttributes(
 		semconv.SchemaURL,
