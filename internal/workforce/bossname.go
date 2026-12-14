@@ -10,8 +10,8 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/team"
 )
 
-// unnamedPane stands for the boss's pane when its place runs several
-// agents: the warning never guesses which one is the boss.
+// unnamedPane stands for the boss's pane in the rename: the warning never
+// guesses which pane is the boss's.
 const unnamedPane = "<the boss's pane>"
 
 // bossUnnamed is the one warning for a team whose boss nothing reaches
@@ -20,7 +20,9 @@ const unnamedPane = "<the boss's pane>"
 // the board; on a held board team once a pane bearing the boss's name shows
 // an agent, as the daemon's remember needs; typed, once a pane bears the
 // name; and when the place runs no agent. A held boss that bears its name
-// waits for its agent: no rename is advised. It never fails its command: a
+// waits for its agent: no rename is advised. It names no pane: nothing the
+// daemon holds tells the boss's from a worker's left there, and the rename
+// would hand that worker the boss's mail. It never fails its command: a
 // count it cannot read is said as unknown.
 func (s *Service) bossUnnamed(ctx context.Context, t settings.Team, pr team.Project) []string {
 	boss, delivery := tabsOf(t).BossTab(), notice.DeliverTyped
@@ -32,29 +34,29 @@ func (s *Service) bossUnnamed(ctx context.Context, t settings.Team, pr team.Proj
 		return nil
 	}
 	held := func() string {
-		if p, err := s.Store.BoardPending(ctx, t.Project, boss, notice.CeilingMark); err == nil {
-			return strconv.Itoa(p.Held)
+		p, err := s.Store.BoardPending(ctx, t.Project, boss, notice.CeilingMark)
+		switch {
+		case err != nil:
+			return "an unknown number of messages wait"
+		case p.Held == 1:
+			return "1 message waits"
 		}
-		return "an unknown number of"
+		return strconv.Itoa(p.Held) + " messages wait"
 	}
-	var agents []string
+	agents := false
 	for _, w := range pr.Boss {
 		if w.Pane.Name == boss {
 			if delivery == notice.DeliverTyped {
 				return nil
 			}
-			return []string{fmt.Sprintf("%s is named on pane %s, but herdr detects no agent there, so nothing reaches it: %s messages wait until its agent is seen.", boss, w.Pane.ID, held())}
+			return []string{fmt.Sprintf("%s is named on pane %s, but herdr detects no agent there, so nothing reaches it: %s until its agent is seen.", boss, w.Pane.ID, held())}
 		}
-		if w.Pane.IsAgent() {
-			agents = append(agents, w.Pane.ID)
+		if w.Pane.IsAgent() && !w.Bound {
+			agents = true
 		}
 	}
-	if len(agents) == 0 {
+	if !agents {
 		return nil
 	}
-	pane := unnamedPane
-	if len(agents) == 1 {
-		pane = agents[0]
-	}
-	return []string{fmt.Sprintf("%s has no agent name, so nothing reaches it: %s messages wait for it. Run: herdr agent rename %s %s", boss, held(), pane, boss)}
+	return []string{fmt.Sprintf("%s has no agent name, so nothing reaches it: %s for it. Run: herdr agent rename %s %s", boss, held(), unnamedPane, boss)}
 }

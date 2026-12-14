@@ -27,8 +27,8 @@ The command prints one JSON object, such as
 `to` and `from` say whom the daemon took the message to be to and from. To
 a boss the daemon holds messages for (A74), it adds `warnings`: nothing
 reaches that boss and how many messages wait for it (#216). When no agent in
-its boss place bears its name, the warning gives the `herdr agent rename`
-that names it; when a pane bears the name but herdr detects no agent there,
+its boss place bears its name, the warning gives `herdr agent rename <the boss's pane> <boss>`
+and names no pane, since nothing tells the boss's pane from a worker's; when a pane bears the name but herdr detects no agent there,
 it gives no command, since the messages wait until that agent is seen. A
 refusal exits 1:
 

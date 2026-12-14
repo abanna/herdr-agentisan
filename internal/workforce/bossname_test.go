@@ -3,6 +3,7 @@ package workforce_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestEveryBossCommandWarnsOfAnUnnamedBoss(t *testing.T) {
 	f := newFixture(t, teamConfig)
 	f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
 	want := func(n int) string {
-		return fmt.Sprintf("ha-boss has no agent name, so nothing reaches it: %d messages wait for it. Run: herdr agent rename %s ha-boss", n, f.boss)
+		return fmt.Sprintf("ha-boss has no agent name, so nothing reaches it: %d messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss", n)
 	}
 	for _, body := range []string{"one", "two"} {
 		_, err := f.st.Send(t.Context(), store.Address{Kind: store.KindBoss, ID: "ha-boss"}, store.Address{Kind: store.KindPane, ID: "term_elsewhere"}, body, time.Now())
@@ -90,6 +91,127 @@ func TestUnnamedBossWithTwoAgentsNamesNoPane(t *testing.T) {
 			assert.Equal(t, []string{"ha-boss has no agent name, so nothing reaches it: 0 messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss"}, got)
 		})
 	}
+}
+
+// TestUnnamedBossNeverNamesABoundWorker: a worker bound in the boss place
+// is no agent of the boss's, so with the boss gone nothing is warned.
+func TestUnnamedBossNeverNamesABoundWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = "", "" })
+	worker := f.h.addPane(f.boss, "claude", "idle")
+	f.h.setPane(worker, func(p *fakePane) { p.name = "ha-coder-7" })
+	f.bindRow(t, "ha-coder-7", "coder", worker)
+	sent, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "boss", Body: "hello", CallerPane: worker})
+	require.NoError(t, err)
+	got, has := warningsOf(t, sent)
+	assert.False(t, has, "warnings: %v", got)
+}
+
+// TestUnnamedBossNeverNamesAPaneBearingAnotherName: with the boss gone, an
+// agent in its place bearing another name, a leftover or another team's
+// boss, still leaves the boss warned, and its pane is not named.
+func TestUnnamedBossNeverNamesAPaneBearingAnotherName(t *testing.T) {
+	t.Parallel()
+	for name, agent := range map[string]string{
+		"a leftover with no live row":    "ha-coder-8",
+		"another team's boss moved here": "as-boss",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = "", "" })
+			f.h.setPane(f.h.addPane(f.boss, "claude", "idle"), func(p *fakePane) { p.name = agent })
+			status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+			require.NoError(t, err)
+			got, _ := warningsOf(t, status)
+			assert.Equal(t, []string{"ha-boss has no agent name, so nothing reaches it: 0 messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss"}, got)
+		})
+	}
+}
+
+// TestUnnamedBossNeverNamesAPane: the rename names no pane, one agent in
+// the boss place included, since nothing the daemon holds tells the boss's
+// pane from a worker's left there (three P1s of one kind).
+func TestUnnamedBossNeverNamesAPane(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		boss, other string // the boss's agent, the other pane's agent name
+		row         string // "bound", "lost" or none
+	}{
+		"an unnamed boss alone":                 {"claude", "", ""},
+		"the boss beside a bound worker":        {"claude", "ha-coder-7", "bound"},
+		"a resumed worker named, the boss gone": {"", "ha-coder-7", "lost"},
+		"a resumed worker unnamed, boss gone":   {"", "", "lost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = "", tc.boss })
+			if tc.row != "" {
+				other := f.h.addPane(f.boss, "claude", "idle")
+				f.h.setPane(other, func(p *fakePane) { p.name = tc.other })
+				f.bindRow(t, "ha-coder-7", "coder", other)
+				if tc.row == "lost" {
+					f.markLost(t, "ha-coder-7")
+				}
+			}
+			status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+			require.NoError(t, err)
+			got, _ := warningsOf(t, status)
+			assert.Equal(t, []string{fmt.Sprintf("ha-boss has no agent name, so nothing reaches it: %d messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss", 0)}, got)
+		})
+	}
+}
+
+// TestUnnamedBossSaysTheCount: the held count reads as English, one
+// message included, in both texts, and one the store cannot read is said as
+// unknown, never as a number.
+func TestUnnamedBossSaysTheCount(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		delivery          notice.Delivery
+		name, agent, want string // want: %s for the boss's pane
+		unreadable        bool
+	}{
+		"one held, unnamed":             {notice.DeliverTyped, "", "claude", "ha-boss has no agent name, so nothing reaches it: 1 message waits for it. Run: herdr agent rename <the boss's pane> ha-boss", false},
+		"one held, named with no agent": {notice.DeliverHeld, "ha-boss", "", "ha-boss is named on pane %s, but herdr detects no agent there, so nothing reaches it: 1 message waits until its agent is seen.", false},
+		"a count the store cannot read": {notice.DeliverTyped, "", "claude", "ha-boss has no agent name, so nothing reaches it: an unknown number of messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.svc.Delivery = func(string) notice.Delivery { return tc.delivery }
+			f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = tc.name, tc.agent })
+			_, err := f.st.Send(t.Context(), store.Address{Kind: store.KindBoss, ID: "ha-boss"}, store.Address{Kind: store.KindPane, ID: "term_elsewhere"}, "one", time.Now())
+			require.NoError(t, err)
+			if tc.unreadable {
+				f.exec(t, "DROP TABLE board_marks") // BoardPending reads it; status does not
+			}
+			status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+			require.NoError(t, err)
+			got, _ := warningsOf(t, status)
+			assert.Equal(t, []string{strings.ReplaceAll(tc.want, "%s", f.boss)}, got)
+		})
+	}
+}
+
+// TestSendWarnsOfTheRecipientsBoss: with two teams, a send warns of the boss
+// it is to, never of the other team's.
+func TestSendWarnsOfTheRecipientsBoss(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, sendConfig)
+	f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
+	asBoss := f.h.addTab(f.h.addWorkspace("assay"), "as-boss", "claude", "idle")
+	f.h.setPane(asBoss, func(p *fakePane) { p.name = "as-boss" })
+	toThem, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "as-boss", Body: "hi", CallerPane: f.boss})
+	require.NoError(t, err)
+	_, has := warningsOf(t, toThem)
+	assert.False(t, has, "a named boss: no warnings, whatever the sender's own boss")
+	toUs, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "ha-boss", Body: "hi", CallerPane: asBoss})
+	require.NoError(t, err)
+	got, _ := warningsOf(t, toUs)
+	assert.Equal(t, []string{"ha-boss has no agent name, so nothing reaches it: 1 message waits for it. Run: herdr agent rename <the boss's pane> ha-boss"}, got)
 }
 
 // TestBossUnnamedFollowsTheDaemonsDelivery: the warning follows the delivery
