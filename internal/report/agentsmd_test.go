@@ -28,6 +28,7 @@ func TestAgentsReportingSection(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "AGENTS.md"))
 	require.NoError(t, err)
 	section := sectionOf(t, string(raw), reportingHeading)
+	assert.Contains(t, section, "`herdr-agentisan worker ctx`")
 	for _, p := range append([]string{report.ItemPrefix}, report.StatusPrefixes...) {
 		assert.Contains(t, section, "`"+p+"`", "the section names %s", p)
 	}

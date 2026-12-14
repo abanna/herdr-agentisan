@@ -39,6 +39,8 @@ func TestACallerOnTheSharedAppServer(t *testing.T) {
 		workerReads int32
 	}{
 		"send":                                 {args: []string{"send", "boss", "hi"}, lineage: shared},
+		"worker ctx":                           {args: []string{"worker", "ctx"}, lineage: shared},
+		"worker ctx, its own":                  {args: []string{"worker", "ctx"}, lineage: own, sent: `{"v":1,"op":"worker.ctx","args":{"caller_pane":"w14:p1"}}`},
 		"handoff ack":                          {args: []string{"handoff", "ack"}, lineage: shared},
 		"handoff ready":                        {args: []string{"handoff", "ready"}, lineage: shared},
 		"send, the starting TUI gone":          {args: []string{"send", "boss", "hi"}, lineage: appServerAlone},
@@ -112,6 +114,7 @@ func TestACallerInTheSandboxNamespace(t *testing.T) {
 		sent    string
 	}{
 		"send":                        {args: []string{"send", "boss", "hi"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
+		"worker ctx":                  {args: []string{"worker", "ctx"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
 		"handoff ack":                 {args: []string{"handoff", "ack"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
 		"handoff ack, shared server":  {args: []string{"handoff", "ack"}, env: inside, lineage: codexLineage(true), code: "caller_unverified"},
 		"handoff ack, outside":        {args: []string{"handoff", "ack"}, env: outside, lineage: sandboxNamespace, code: "caller_unverified"},

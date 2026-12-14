@@ -99,7 +99,20 @@ func newTeamCmd() *cobra.Command {
 }
 
 func newWorkerCmd() *cobra.Command {
-	return workforceGroup("worker", "Add and remove the team's workers (the herdr-workforce skill)", newWorkerSpawnCmd(), newWorkerRetireCmd())
+	return workforceGroup("worker", "Inspect, add and remove workers (the herdr-workforce skill)", newWorkerCtxCmd(), newWorkerSpawnCmd(), newWorkerRetireCmd())
+}
+
+func newWorkerCtxCmd() *cobra.Command {
+	var f opFlags
+	c := &cobra.Command{Use: "ctx", Short: "Read your measured context, report age and rotation thresholds", Args: cobra.ArbitraryArgs}
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		return f.runOp(cmd, args, daemon.OpWorkerCtx, func() (any, error) {
+			pane, err := callerPane(cmd)
+			return map[string]string{"caller_pane": pane}, err
+		})
+	}
+	f.add(c, false)
+	return c
 }
 
 // opFlags are the flags every workforce command takes.

@@ -880,6 +880,7 @@ func TestOpBudgets(t *testing.T) {
 		want time.Duration
 	}{
 		{daemon.OpTeamStatus, ``, 10 * time.Second},
+		{"worker.ctx", ``, 10 * time.Second},
 		{daemon.OpWorkerSpawn, `{"group":"coder","count":1}`, 100 * time.Second},
 		{daemon.OpTeamUp, ``, daemon.OpBudget(daemon.OpWorkerSpawn, nil)},
 		{daemon.OpWorkerRetire, `{"target":"x"}`, 10 * time.Second},
@@ -894,7 +895,7 @@ func TestOpBudgets(t *testing.T) {
 		assert.Equal(t, tc.want, daemon.ServedBudget(tc.op, args), "the budget the daemon enforces: %s %s", tc.op, tc.args)
 	}
 	assert.Zero(t, daemon.OpBudget("health", nil))
-	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, daemon.OpSend, daemon.OpTeamStatus, daemon.OpTeamUp, daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
+	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, daemon.OpSend, daemon.OpTeamStatus, daemon.OpTeamUp, "worker.ctx", daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
 	for _, op := range daemon.WorkforceOpNames() {
 		assert.Positive(t, daemon.ServedBudget(op, nil), "%s has a budget in the table, not a nil one", op)
 		assert.Equal(t, daemon.ServedBudget(op, nil), daemon.OpBudget(op, nil), "%s: the client waits the budget the daemon enforces", op)

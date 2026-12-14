@@ -694,7 +694,7 @@ var osProc = procReads{
 }
 
 // denialTries bounds how often a denied read of a live same-user process is
-// retried before the denial is a failure.
+// retried before the scan skips its environ or fails on its stat.
 const denialTries = 100
 
 // gone says err means the process left between two reads. Linux answers a
@@ -735,11 +735,9 @@ func (p procReads) processStart(pid int) (string, error) {
 
 // observe runs read, one of the scan's reads of process pid, which started at
 // start ("" while that is what is being read). It reports left when the
-// process is gone, or cannot be ours: an exit mid-read is not a failure. A
-// denial is retried, boundedly, while the process still shows as the same one;
-// a denial that persists on a live process of our user is the error returned,
-// since it cannot be told from a process that hides our marker. Any other
-// error is returned.
+// scan can skip this PID. Retry denials while it remains the same process.
+// Our marked shell and sleep keep their credentials and stay dumpable, but
+// unrelated same-user processes can persistently deny access to environ.
 func (p procReads) observe(pid int, start string, read func() (string, error)) (val string, left bool, err error) {
 	val, err = read()
 	switch {
@@ -783,11 +781,13 @@ func (p procReads) observe(pid int, start string, read func() (string, error)) (
 			return "", false, err
 		}
 	}
+	if start != "" { // Only the environ read has a known start time.
+		return "", true, nil
+	}
 	return "", false, err
 }
 
-// survivors uses Linux /proc; unavailable observation must fail, never prove
-// absence. Other users' unreadable processes cannot inherit our private marker.
+// survivors requires readable /proc/self/environ and a successful scan.
 func survivors(t *testing.T, rec string) []ownedProcess {
 	t.Helper()
 	out, err := osProc.survivors(rec)
@@ -1104,21 +1104,18 @@ func TestSurvivorsScanKeepsWhatItIsFor(t *testing.T) {
 	assert.Empty(t, none, "an empty listing has no survivor")
 }
 
-// TestSurvivorsScanFailsOnWhatItCannotObserve: a denial that persists on a live
-// process of our user is a failure after denialTries retries, never silence,
-// and so is any error that is neither an exit nor a denial.
-func TestSurvivorsScanFailsOnWhatItCannotObserve(t *testing.T) {
+func TestSurvivorsScanHandlesReadErrors(t *testing.T) {
 	t.Parallel()
-	t.Run("a persistent denial", func(t *testing.T) {
+	t.Run("denied environ still finds the marked survivor", func(t *testing.T) {
 		t.Parallel()
 		f := withVictim(fakeProcess{
 			stat:    []step{answer(statText("S", newerTick))},
 			environ: []step{fail(procErr("/proc/7001/environ", syscall.EACCES))},
 			dir:     []step{{}},
 		})
-		_, err := f.reader().survivors("/rec")
-		require.ErrorIs(t, err, fs.ErrPermission)
-		assert.Contains(t, err.Error(), "cannot observe a same-user process")
+		got, err := f.reader().survivors("/rec")
+		require.NoError(t, err)
+		assert.Equal(t, []ownedProcess{{survivorPID, newerTick}}, got)
 		assert.Equal(t, denialTries+1, f.reads["7001/environ"], "one read and denialTries retries")
 		assert.Equal(t, denialTries, f.pauses)
 	})

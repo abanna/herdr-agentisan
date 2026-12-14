@@ -16,9 +16,9 @@ govulncheck, modernize) are pinned in `go.mod` under the `tool` directive and
 resolve through `go tool` — there is nothing to install globally and no
 version to keep in sync by hand. `task tools` lists what is pinned.
 
-Requires Go 1.26.11+ (pinned by the `toolchain` directive in `go.mod`; earlier
+Requires Go 1.26.12+ (pinned by the `toolchain` directive in `go.mod`; earlier
 1.26 patches carry reachable stdlib advisories that `govulncheck` fails on,
-most recently GO-2026-6859 in `net/http`, fixed in 1.26.11)
+most recently GO-2026-7049 in `net/http`, fixed in 1.26.12)
 and [Task](https://taskfile.dev). `task --list` shows
 everything.
 
@@ -97,6 +97,10 @@ your item and stage, read from your own words by the turn hooks
 (`herdr-agentisan report turn`, ADR-001 A42). Nothing else reads them, and a
 turn that states neither reports nothing, so your stage ages. Claude and Codex
 follow the same rule.
+
+Workers, run `herdr-agentisan worker ctx` in your pane for measured context,
+report age in seconds and rotation thresholds. If the reading is unknown or
+the command is unavailable, tell the boss instead of estimating.
 
 - **Stage:** end the final message of every turn with a line that opens with
   `BOSS:` (you report to a boss) or `STATUS:` (no boss above you), in
@@ -227,7 +231,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `daemon start` spawns a detached `daemon run` and waits for its health or
   its exit (A48); herdr's `[[startup]]` hook runs it, and the
   `daemon-restart` action covers linking. Tests run daemons in process
-  against herdrtest and a scratch state dir, never the real ones.
+  against herdrtest and a scratch state dir, never the real ones, each
+  state.db copied from one TestMain migrates (#230).
 - `internal/team/` — the team domain model (ADR-001 D5, A17): project → group
   → logical worker → current pane, built from `pane.list`, `workspace.list`,
   `tab.list`, `agent.list` and `state.db`'s `workers` rows, joined by
@@ -265,7 +270,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `TestBoardAttentionHasNoProductionCaller` keeps both packages dormant
   until the daemon poll wires the alerts in 3b-ii.
 - `internal/workforce/` — the boss's team commands (ADR-001 D11, A23),
-  `team status`, `team up`, `worker spawn` and `worker retire`, and `send`'s
+  `team status`, `team up`, `worker spawn`, `worker retire` and `worker ctx`
+  (the confirmed worker pane's measured context through the status gate,
+  report age and the notice watcher's startup thresholds), and `send`'s
   sender and recipient (A30): each group's counts and members, with idle
   times from the daemon's clock and the rows no pane is bound to (A35);
   opening a tab per worker and waiting for its agent,
@@ -289,7 +296,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the plugin's dashboard pane and the Codex hooks check `internal/cli`
   gives it; `internal/cli` only asks it, and asks herdr only to confirm its
   own pane (`FindCallerPane`), when no `--project` names the team, for
-  `send`'s sender and for `handoff ready` and `handoff ack` with no target;
+  `worker ctx`, for `send`'s sender and for `handoff ready` and `handoff ack` with no target;
   under Codex, only from the pane's own Codex, else no pane and no
   `HERDR_AGENTISAN_WORKER` (`FindCaller`, `caller_unverified`, A64).
   A keyed spawn's refusal is a `RefusalError` with its key's state, and
@@ -529,7 +536,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `internal/settings/reviewrole_test.go` pins the section's hash and commit,
   the guards and the read-only default, and
   `internal/routing/reviewrole_test.go` routing's `findings_require`.
-- `.devcontainer/` — the reproducible dev environment: Go 1.26.11 plus the
+- `.devcontainer/` — the reproducible dev environment: Go 1.26.12 plus the
   two tools `go tool` does not resolve (Task, uv).
 - `docs/architecture.md` — why the pieces are shaped this way, and the
   deliberate limits.

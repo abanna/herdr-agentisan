@@ -21,6 +21,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/herdr"
+	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/testtmp"
 )
 
@@ -32,7 +33,7 @@ func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
 	case "":
 		testtmp.Use()
-		os.Exit(m.Run())
+		os.Exit(runTests(m))
 	case "identity":
 		helperIdentity()
 	case "exit3":
@@ -47,6 +48,27 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "unknown helper", os.Getenv(helperEnv))
 		os.Exit(2)
 	}
+}
+
+// runTests runs m with template, the state.db run gives each in-process
+// daemon (seedStore), migrated once for the binary, and removes it after.
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "tpl")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "template state.db:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // the binary's own temp dir
+	template = filepath.Join(dir, "state.db")
+	st, err := store.Open(context.Background(), template)
+	if err == nil {
+		err = st.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "template state.db:", err)
+		return 1
+	}
+	return m.Run()
 }
 
 // helperIdentity writes what the spawned process sees of itself to the file
