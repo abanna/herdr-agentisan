@@ -421,51 +421,6 @@ func (c Client) RenamePane(ctx context.Context, paneID, label string) error {
 	return nil
 }
 
-// PaneSplit splits a pane in two, never focusing the new one: a worker's
-// replacement must not pull the user away from what they are looking at.
-type PaneSplit struct {
-	TargetPaneID string
-	// Direction is "right" or "down".
-	Direction string
-	// Ratio is the target's share of the split; 0 sends none, so herdr's
-	// 0.5 applies.
-	Ratio float64
-	// Cwd is the new pane's working directory; "" leaves it to herdr, which
-	// follows the target's.
-	Cwd string
-	// Env is set in the new pane's shell.
-	Env map[string]string
-}
-
-// SplitPane opens a pane beside s.TargetPaneID and returns it with its
-// terminal: pane.split, answered with pane_info {pane}, the pane pane.get
-// reads (0.9.5 src/app/api/panes.rs:133-140). A target herdr does not have is
-// ErrPaneNotFound.
-func (c Client) SplitPane(ctx context.Context, s PaneSplit) (PaneInfo, error) {
-	params := struct {
-		TargetPaneID string            `json:"target_pane_id"`
-		Direction    string            `json:"direction"`
-		Ratio        float64           `json:"ratio,omitempty"`
-		Cwd          string            `json:"cwd,omitempty"`
-		Focus        bool              `json:"focus"`
-		Env          map[string]string `json:"env,omitempty"`
-	}{TargetPaneID: s.TargetPaneID, Direction: s.Direction, Ratio: s.Ratio, Cwd: s.Cwd, Env: s.Env}
-	var out struct {
-		Type string    `json:"type"`
-		Pane *PaneInfo `json:"pane"`
-	}
-	if err := c.Call(ctx, "pane.split", params, &out); err != nil {
-		return PaneInfo{}, err
-	}
-	if out.Type != typePaneInfo {
-		return PaneInfo{}, fmt.Errorf("%w: pane.split: result type %q, want \"pane_info\"", ErrProtocol, out.Type)
-	}
-	if out.Pane == nil || out.Pane.PaneID == "" || out.Pane.TerminalID == "" {
-		return PaneInfo{}, fmt.Errorf("%w: pane.split: result has no pane.pane_id or pane.terminal_id", ErrProtocol)
-	}
-	return *out.Pane, nil
-}
-
 // RenameAgent gives the agent herdr knows as target, its pane id or its
 // name but never its terminal, the name name, or clears its name when name is
 // "": agent.rename, answered with agent_info. herdr reads a missing name as
