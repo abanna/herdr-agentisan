@@ -50,9 +50,8 @@ var (
 	// ErrNotAllowed means a board op's caller is neither a team's boss nor
 	// the user's dashboard in its boss's place or tab: workers may only post.
 	ErrNotAllowed = errors.New("only a team's boss and the user's dashboard read the board; workers may only post")
-	// ErrSuperseded means a later board wait from the same pane took this
-	// one's place, so restarted waits never stack.
-	ErrSuperseded = errors.New("a later board wait from the same pane took this one's place")
+	// ErrSuperseded means a later wait replaced this boss's or dashboard's wait.
+	ErrSuperseded = errors.New("a later board wait took this one's place")
 	// ErrStopping means the daemon stopped while a board wait waited.
 	ErrStopping = errors.New("the daemon is stopping")
 	// ErrCannotPlace means herdr could not be asked where a caller runs, so
@@ -143,14 +142,12 @@ type placer func(ctx context.Context, p Peer) (boardCaller, error)
 type board struct {
 	st    *store.Store
 	place placer
-	mu    sync.Mutex
-	// waits holds each pane's board wait: a later one closes the earlier's.
-	waits map[string]chan struct{}
+	waits sync.Map // boardCaller (boss by project, dashboard by pane) to chan struct{}
 }
 
 // newBoard serves the board ops on st, each caller placed with place.
 func newBoard(st *store.Store, place placer) *board {
-	return &board{st: st, place: place, waits: map[string]chan struct{}{}}
+	return &board{st: st, place: place}
 }
 
 // boardOps are the board ops on st, each caller placed with place.
@@ -277,7 +274,7 @@ func (b *board) state(ctx context.Context, who boardCaller) (BoardStateResult, e
 // wait answers once a post past req.After is on the caller's board, at
 // once if one is there already, or once req's timeout passes, counted from
 // the op's start, so a slow placement still ends inside the op's budget. A
-// later wait from the same pane ends it (ErrSuperseded), and so does the
+// later wait for the same boss or dashboard ends it (ErrSuperseded), and so does the
 // daemon stopping (ErrStopping): the server closes only once every op
 // answered.
 func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResult, error) {
@@ -297,8 +294,15 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 	if err != nil {
 		return BoardStateResult{}, err
 	}
-	gone := b.join(who.Pane)
-	defer b.leave(who.Pane, gone)
+	key := boardCaller{Reader: who.Reader, Pane: who.Pane}
+	if who.Reader == store.ReaderBoss {
+		key = boardCaller{Reader: who.Reader, Project: who.Project}
+	}
+	gone := make(chan struct{})
+	if old, ok := b.waits.Swap(key, gone); ok {
+		close(old.(chan struct{}))
+	}
+	defer b.waits.CompareAndDelete(key, gone)
 	for {
 		changed := b.st.BoardChanged()
 		st, err := b.state(ctx, who)
@@ -313,6 +317,9 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		if req.After != nil {
 			after = *req.After
 		}
+		if current, _ := b.waits.Load(key); current != gone {
+			return BoardStateResult{}, ErrSuperseded
+		}
 		if st.Newest > after {
 			return st, nil
 		}
@@ -326,27 +333,6 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		case <-ctx.Done():
 			return BoardStateResult{}, fmt.Errorf("%w: %w", ErrStopping, ctx.Err())
 		}
-	}
-}
-
-// join makes pane's wait the one in force, ending the one before it.
-func (b *board) join(pane string) chan struct{} {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if old, ok := b.waits[pane]; ok {
-		close(old)
-	}
-	ch := make(chan struct{})
-	b.waits[pane] = ch
-	return ch
-}
-
-// leave forgets pane's wait, if it is still ch.
-func (b *board) leave(pane string, ch chan struct{}) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.waits[pane] == ch {
-		delete(b.waits, pane)
 	}
 }
 

@@ -76,8 +76,8 @@ func newBoardWaitCmd() *cobra.Command {
 		Long: "Answers once a post past --after is on your team's board, at once if one is\n" +
 			"there already. --after is your read mark when not given, so a post made between\n" +
 			"a read and the next wait is never missed. It exits 3 when --timeout passes with\n" +
-			"none: start it again. A later wait from the same pane ends this one\n" +
-			"(superseded), and a daemon that stops ends it (daemon_gone).",
+			"none: start it again. A later wait for the same boss across panes or the same\n" +
+			"dashboard pane ends this one (superseded). A daemon stop ends it (daemon_gone).",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := daemon.BoardWaitRequest{Timeout: timeout}
