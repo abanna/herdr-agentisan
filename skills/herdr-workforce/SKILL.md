@@ -73,13 +73,15 @@ to 25 minutes for the worker's handoff: run the native command through one
 supported host wait/poll adapter and retain its exact handle, output location
 and deadline as described in [boss-loop.md](references/boss-loop.md), with the
 deadline past the command's own budget. Backgrounding alone does not arrange
-completion delivery. If the command is interrupted or times out, the outcome
-is unknown: reconcile with `team status` before anything else. The workforce
-commands are:
+completion delivery. If the command is interrupted, or ends without a JSON
+answer, the outcome is unknown: the daemon runs the request to its end even
+when your command is gone. Follow
+[After an unknown outcome](#after-an-unknown-outcome) before anything else.
+The workforce commands are:
 
 | Command | Use |
 | --- | --- |
-| `team up [--project <p>]` | Fill each group up to its default count from the project profile. It only fills empty slots, so running it twice leaves the same team |
+| `team up [--project <p>]` | Fill each group up to its default count from the project profile. It fills only the slots still empty when it takes the team's lock, so a second `team up` adds nothing the first one added |
 | `team status [--project <p>]` | Every worker's group, status, ctx, item, stage and idle time, plus open slots |
 | `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` wins over the task packet's preference and the group's default; `--effort` is subject to the configured routing constraints |
 | `worker retire <id> [--after-handoff]` | Close a worker's pane, after its handoff with `--after-handoff` |
@@ -99,7 +101,7 @@ shell's command-not-found error is not such an object.
 | `ok` true | The daemon ran the command | Act on `data` |
 | `bad_request` | The command line was refused before the daemon was asked: an unknown verb or flag, or a bad argument. Nothing ran | Review the command and flag against the table above and its `--help`; a verb or flag the installed build lacks is unavailable |
 | `daemon_unavailable` | No daemon could be reached. Nothing ran | Restore plugin and daemon access (the `daemon-restart` action), or tell the user, quoting `error.message` |
-| `daemon_no_answer`, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have run it | Run `team status` and reconcile before any retry |
+| `daemon_no_answer`, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome) |
 | any other `error.code` | The daemon refused or failed | Read `error.message`; see Refusals. Do not resend it unchanged |
 
 When a command is unavailable, never report a team change, never describe the
@@ -109,15 +111,35 @@ process and say so. An unknown-flag `bad_request` can also be your own typo.
 Compare the flag with the table above before reporting the command as
 unavailable.
 
-## Retries
+## After an unknown outcome
 
-Each command is idempotent on the logical worker ID (D11). `team up` fills
-empty slots only, so a retry of it is safe; reconcile with `team status` after
-an ambiguous result all the same. Before retrying `worker retire <id>`,
-confirm the worker's identity and state with `team status`.
-`worker spawn --count <n>` names no ID: a blind retry after an unknown outcome
-can add another n workers, so run `team status` first and spawn only the
-missing seats.
+The daemon runs each request to its end even when your command is gone:
+interrupted, killed, or ended with `daemon_no_answer`. `team status`
+cannot show a request still running, so a status read alone never proves
+that a request did nothing. A request has settled once this long has passed
+since you started the command (up to 10 s of re-asks while the daemon is
+not ready, the op's budget, 5 s of exchange):
+
+| Command | Settled after |
+| --- | --- |
+| `team status`, `worker retire`, `send` | 25 s |
+| `team up`, `worker spawn` | 2 min |
+| `worker retire --after-handoff` | 26 min |
+
+Until then repeat nothing, and run nothing else that changes the same group
+or worker. Then:
+
+- `worker spawn`: read each group's workers with `team status` before
+  every spawn. After an unknown outcome, once it has settled, run
+  `team status` twice at least 5 s apart (the daemon checks herdr every
+  3 s). When both agree, compare the group, its `unbound` rows included,
+  with your read from before the spawn: what is new is the first spawn's.
+  Spawn only seats still missing, within your authority.
+- `team up`: repeat `team up`, never `worker spawn`: it fills only
+  the slots still empty, so a repeat adds nothing the first one added.
+- `worker retire <id>`: repeat the same command. Retiring a worker
+  already retired answers `already_retired` and changes nothing.
+- `send`: see [Message a worker or a boss](#message-a-worker-or-a-boss).
 
 ## Refusals
 
@@ -142,9 +164,13 @@ message and types it once into the recipient's agent pane, prefixed
 `[msg <id> from <sender>]`; `delivered` means the input took the text, not that
 the recipient acted. A boss in board mode reads its messages on the board,
 not in its pane: see [Board loop](#board-loop-board-mode-boss). After sending to an idle worker, read its pane to confirm
-a turn started. After `daemon_no_answer` or another ambiguous result, check
-delivery before any retry, and never resend with `herdr agent prompt`: the
-message may already be queued. The direct command, its receipt and its
+a turn started. After an unknown outcome the message may be queued already,
+and `send` has no key: a second `send` is a second message. Wait 25 s from
+the first, then look for its body in the recipient's pane (or on its board)
+in two reads at least 5 s apart. If it is there, do not resend. If not, it
+may still wait for a recipient that is busy or held: resend once, opening
+the body with `Possible repeat of a message sent at <time>; ignore it if you
+have it.` Never resend with `herdr agent prompt`. The direct command, its receipt and its
 failures: [messaging.md](references/messaging.md).
 
 ## Board loop (board-mode boss)

@@ -68,8 +68,10 @@ process match. Report the missing capability and preserve known handles.
    as a reason to inspect evidence, not as authorization or success itself.
 4. Dedupe by the bound evidence/transition, not just message text. Read back an
    effect's acknowledgement before marking it consumed. If an earlier effect
-   has an unknown outcome, reconcile it before retrying; a duplicate event must
-   not spawn another worker, resend a review request or repeat a transition.
+   has an unknown outcome, wait until it has settled
+   ([SKILL.md](../SKILL.md#after-an-unknown-outcome)) and reconcile it before
+   retrying; a duplicate event must not spawn another worker, resend a review
+   request or repeat a transition.
 5. A replacement session, new attempt or source head invalidates stale work
    bindings. Retire only your own superseded observer through its supported
    handle; bind fresh identities and re-read before deciding whether to rearm.
@@ -181,7 +183,7 @@ semantics, not proof that a host delivered a notification or resumed a turn.
 | S06 | Same completion delivered twice | Dedupe acknowledged transition; no duplicate spawn, review request or status change |
 | S07 | Logical worker replaced or attempt/head changed | Recheck current identities and reject stale evidence for new work. Retire only the owned observer before replacing it |
 | S08 | Poll times out but handle still running | Poll same handle within remaining bounds, never register a second observer |
-| S09 | Observer exits nonzero or times out with unknown command outcome | Read status/evidence first; at most remaining rearm budget, otherwise named blocker; no blind replay |
+| S09 | Observer exits nonzero or times out with unknown command outcome | Wait until the command has settled, then read status/evidence; at most remaining rearm budget, otherwise named blocker; no blind replay |
 | S10 | Empty/duplicate events exhaust budget | No busy loop/reset; reconcile once, explicit blocker/resume condition or authorized handoff |
 | S11 | Adapter missing or exact handle cannot be verified/retired | Name precise unavailable capability/uncertainty; no fabricated success, broad kill or provider-wide assumption |
 | S12 | User pauses while completion arrives | Preserve event, protect paused scope, no resumed action without user authorization |

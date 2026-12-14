@@ -58,9 +58,10 @@ does not show that.
 ## Failures
 
 - After `daemon_no_answer`, or a result that is not a JSON object, the message
-  may already be queued: check the receipt (the recipient's pane, or the
-  board) before any resend, and never resend with `herdr agent prompt`, which
-  would type a second copy.
+  may be queued already, and a second `send` is a second message: follow
+  [After an unknown outcome](../SKILL.md#after-an-unknown-outcome) and the send
+  rule in SKILL.md before any resend. Never resend with `herdr agent prompt`,
+  which would type another copy.
 - Do not message a role through `herdr agent prompt` at all; `send`, through
   the daemon, is the way to message.
 - The refusal codes are listed in this plugin's `docs/messaging.md`.
@@ -68,5 +69,5 @@ does not show that.
 ## From a script
 
 From a script use `herdr-agentisan send -- <logical-id> '<body>'`, or pass `-`
-and supply the body on stdin. On an ambiguous result check the receipt before
+and supply the body on stdin. On an unknown outcome follow the same rule before
 any resend.
