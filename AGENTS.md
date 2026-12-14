@@ -98,6 +98,10 @@ your item and stage, read from your own words by the turn hooks
 turn that states neither reports nothing, so your stage ages. Claude and Codex
 follow the same rule.
 
+Workers, run `herdr-agentisan worker ctx` in your pane for measured context,
+report age in seconds and rotation thresholds. If the reading is unknown or
+the command is unavailable, tell the boss instead of estimating.
+
 - **Stage:** end the final message of every turn with a line that opens with
   `BOSS:` (you report to a boss) or `STATUS:` (no boss above you), in
   capitals, followed by what you are doing or what you need. It must be the
@@ -265,7 +269,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `TestBoardAttentionHasNoProductionCaller` keeps both packages dormant
   until the daemon poll wires the alerts in 3b-ii.
 - `internal/workforce/` — the boss's team commands (ADR-001 D11, A23),
-  `team status`, `team up`, `worker spawn` and `worker retire`, and `send`'s
+  `team status`, `team up`, `worker spawn`, `worker retire` and `worker ctx`
+  (the confirmed worker pane's measured context through the status gate,
+  report age and the notice watcher's startup thresholds), and `send`'s
   sender and recipient (A30): each group's counts and members, with idle
   times from the daemon's clock and the rows no pane is bound to (A35);
   opening a tab per worker and waiting for its agent,
@@ -289,7 +295,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the plugin's dashboard pane and the Codex hooks check `internal/cli`
   gives it; `internal/cli` only asks it, and asks herdr only to confirm its
   own pane (`FindCallerPane`), when no `--project` names the team, for
-  `send`'s sender and for `handoff ready` and `handoff ack` with no target;
+  `worker ctx`, for `send`'s sender and for `handoff ready` and `handoff ack` with no target;
   under Codex, only from the pane's own Codex, else no pane and no
   `HERDR_AGENTISAN_WORKER` (`FindCaller`, `caller_unverified`, A64).
   A keyed spawn's refusal is a `RefusalError` with its key's state, and

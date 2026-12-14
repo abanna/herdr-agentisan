@@ -140,6 +140,8 @@ func TestWorkforceCommandsAlwaysAnswerInJSON(t *testing.T) {
 		"retire takes no project":    {args: []string{"worker", "retire", "ha-coder-1", "--project", "ha"}, code: "bad_request"},
 		"an unknown worker verb":     {args: []string{"worker", "adopt"}, code: "bad_request"},
 		"spawn with no daemon":       {args: []string{"worker", "spawn", "--group", "coder"}, code: "daemon_unavailable"},
+		"worker ctx target":          {args: []string{"worker", "ctx", "ha-coder-1"}, code: "bad_request"},
+		"worker ctx project":         {args: []string{"worker", "ctx", "--project", "ha"}, code: "bad_request"},
 		"a task file not there":      {args: []string{"worker", "spawn", "--group", "coder", "--task-file", "/nonexistent/packet.json"}, code: "bad_request"},
 		"retire with no daemon":      {args: []string{"worker", "retire", "ha-coder-1"}, code: "daemon_unavailable"},
 		"no daemon":                  {args: []string{"team", "status"}, code: "daemon_unavailable"},
@@ -367,4 +369,18 @@ func TestDaemonRunNamesThePluginsDashboard(t *testing.T) {
 	turned, err = o.Team.CodexTurnHooks()
 	require.NoError(t, err)
 	assert.True(t, turned)
+}
+
+func TestWorkerCtxAsksOnlyForTheConfirmedPane(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnvWith(t, paneHerdr("w14:p1", "w9:p9"))
+	const reply = `{"ok":true,"data":{"ctx":31,"age_s":12,"soft":55,"hard":65,"ceiling":75}}`
+	sent := fakeDaemon(t, e, reply)
+	env := map[string]string{"HERDR_PANE_ID": "w9:p9", "HERDR_AGENTISAN_WORKER": "another"}
+	out, _, err := runOut(t, e.lookup(env), "worker", "ctx")
+	require.NoError(t, err)
+	oneJSONObject(t, out)
+	assert.JSONEq(t, reply, out)
+	require.Len(t, sent, 1)
+	assert.JSONEq(t, `{"v":1,"op":"worker.ctx","args":{"caller_pane":"w14:p1"}}`, <-sent)
 }
