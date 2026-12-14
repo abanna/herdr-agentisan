@@ -648,6 +648,9 @@ When there is no unambiguous team, pass `--project`. A worker's logical id,
 the daemon does, and a team added to the configuration since gets them
 after a `daemon-restart`. A worker whose row no pane is bound to, such as one
 lost after a herdr live handoff, is listed under `unbound` (ADR-001 A35).
+Compare `id` and `generation` with the spawn receipt to spot a reused id.
+`team status` includes `generation` even at zero for recorded members and
+every `unbound` row. Boss panes and unrecorded members omit it.
 Just after the daemon starts, the command waits for its first poll.
 
 Each command resolves the project's profile with its repo's committed

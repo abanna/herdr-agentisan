@@ -47,7 +47,7 @@ func TestStatus(t *testing.T) {
 	require.Len(t, got.Groups, 4)
 	assert.Equal(t, workforce.GroupStatus{
 		Name: "coder", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
-		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, PaneID: coder, Agent: "claude", Status: "idle", Ctx: &ctx42, Item: "NERD-5254", Stage: "build_test", IdleS: &idle90}},
+		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: coder, Agent: "claude", Status: "idle", Ctx: &ctx42, Item: "NERD-5254", Stage: "build_test", IdleS: &idle90}},
 	}, got.Groups[0])
 	assert.Equal(t, workforce.GroupStatus{Name: "qa", Workers: 1, Slots: 1, Open: 1, Configured: true, Targets: []string{}, Members: []workforce.Member{}}, got.Groups[1])
 	assert.Equal(t, "review", got.Groups[2].Name)
@@ -64,6 +64,60 @@ func TestStatus(t *testing.T) {
 	got, err = f.svc.Status(t.Context(), workforce.StatusRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), *got.Groups[0].Members[0].IdleS, "a clock stepped back reports no rest, not a negative one")
+}
+
+func statusFields(t *testing.T, v any) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	return fields
+}
+
+func TestStatusReportsGenerationZeroAndReuse(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	w := f.worker(t, "ha-coder-1", "coder")
+	check := func(want string) {
+		t.Helper()
+		got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+		require.NoError(t, err)
+		require.Len(t, got.Groups[0].Members, 1)
+		m := got.Groups[0].Members[0]
+		assert.Equal(t, w.ID, m.ID)
+		assert.Equal(t, want, string(statusFields(t, m)["generation"]))
+	}
+	check("0")
+
+	row := f.row(t, w.ID).Worker
+	f.markLost(t, w.ID)
+	row.TerminalID, row.Provider = "new-terminal", "claude"
+	f.h.setPane(w.PaneID, func(p *fakePane) { p.terminal = row.TerminalID })
+	gen, err := f.st.BindWorker(t.Context(), row, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), gen)
+	check("1")
+}
+
+func TestStatusNeverBorrowsALostGenerationByLabel(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	const id = "ha-coder-1"
+	f.bindRow(t, id, "coder", "w10:p99")
+	f.markLost(t, id)
+	pane := f.h.addTab(f.ws, id, "claude", "idle")
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	require.Len(t, got.Groups[0].Members, 1)
+	m := got.Groups[0].Members[0]
+	assert.Equal(t, workforce.Member{ID: id, PaneID: pane, Agent: "claude", Status: "idle"}, m)
+	assert.NotContains(t, statusFields(t, m), "generation")
+	assert.NotContains(t, statusFields(t, got.Boss[0]), "generation")
+	require.Len(t, got.Unbound, 1)
+	assert.Equal(t, id, got.Unbound[0].ID)
+	assert.Equal(t, "0", string(statusFields(t, got.Unbound[0])["generation"]))
 }
 
 // TestStatusShowsACodexWorker (NERD-5507): a Codex worker's member shows its
@@ -84,13 +138,13 @@ func TestStatusShowsACodexWorker(t *testing.T) {
 	require.Len(t, got.Groups, 3)
 	assert.Equal(t, workforce.GroupStatus{
 		Name: "coder", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
-		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, PaneID: w.PaneID, Agent: "codex", Status: "working", Ctx: &ctx55}},
+		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: w.PaneID, Agent: "codex", Status: "working", Ctx: &ctx55}},
 	}, got.Groups[0])
 	assert.Equal(t, workforce.GroupStatus{
 		Name: "qa", Workers: 1, Slots: 1, Occupied: 1, Configured: true, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-qa-2", PaneID: hand, Agent: "codex", Status: "done"}},
 	}, got.Groups[1], "a Codex started by hand takes the slot")
-	assert.Equal(t, []workforce.Member{{ID: "ha-review-1", Recorded: true, PaneID: reviewer.PaneID, Agent: "codex", Status: "idle"}}, got.Groups[2].Members, "review's workers are Codex")
+	assert.Equal(t, []workforce.Member{{ID: "ha-review-1", Recorded: true, Generation: new(int64), PaneID: reviewer.PaneID, Agent: "codex", Status: "idle"}}, got.Groups[2].Members, "review's workers are Codex")
 }
 
 // TestStatusLeavesOutTheDashboard is the cutover's F2: the team's dashboard
@@ -190,6 +244,7 @@ func TestStatusCountsEveryTakenSlot(t *testing.T) {
 	f.bindRow(t, "ha-coder-1", "coder", starting)
 	f.h.addTab(f.ws, "ha-coder-2", "", "unknown")  // a shell, bound by nothing
 	f.bindRow(t, "ha-coder-3", "coder", "w10:p99") // its pane is gone
+	f.exec(t, "UPDATE workers SET generation = 7 WHERE logical_id = ?", "ha-coder-3")
 	reissued := f.h.addTab(f.ws, "ha-coder-4", "claude", "idle")
 	f.bindRow(t, "ha-coder-4", "coder", reissued)
 	f.markLost(t, "ha-coder-4")
@@ -203,8 +258,8 @@ func TestStatusCountsEveryTakenSlot(t *testing.T) {
 	require.Len(t, got.Groups[0].Members, 4)
 	assert.False(t, got.Groups[0].Members[3].Recorded, "a lost row binds nothing: %+v", got.Groups[0].Members[3])
 	assert.Equal(t, []workforce.UnboundWorker{
-		{ID: "ha-coder-3", Group: "coder", PaneID: "w10:p99", Status: "active"},
-		{ID: "ha-coder-4", Group: "coder", PaneID: reissued, Status: "lost"},
+		{ID: "ha-coder-3", Group: "coder", PaneID: "w10:p99", Status: "active", Generation: 7},
+		{ID: "ha-coder-4", Group: "coder", PaneID: reissued, Status: "lost", Generation: 0},
 	}, got.Unbound)
 }
 
