@@ -656,7 +656,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 		_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardWait, daemon.BoardWaitRequest{After: &p.Seq})
 		done <- err
 	}()
-	require.Eventually(t, func() bool { return waiting("w1:pB") }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return waiting() == 1 }, 5*time.Second, time.Millisecond)
 	for id, reader := range map[int32]string{101: store.ReaderBoss, 501: store.ReaderBoss, 200: store.ReaderUser} {
 		pid.Store(id)
 		got, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0})
@@ -665,7 +665,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 		assert.Equal(t, "ha", got.Project)
 		require.Len(t, got.Posts, 1)
 		assert.Equal(t, p.Seq, got.Posts[0].Seq)
-		assert.True(t, waiting("w1:pB"))
+		assert.Equal(t, 1, waiting())
 	}
 	pid.Store(301)
 	_, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0})
