@@ -89,7 +89,7 @@ func (s *Service) HandoffReady(ctx context.Context, req HandoffReadyRequest) (Ha
 	if err != nil {
 		return HandoffReadyResult{}, err
 	}
-	res, err := member(pane, teamsIn(teams, l, rows))
+	res, _, err := member(pane, teamsIn(teams, l, rows))
 	if err != nil {
 		return HandoffReadyResult{}, err
 	}
@@ -156,10 +156,10 @@ func rowPane(id string, l layout, rows []store.Worker) (herdr.PaneInfo, error) {
 
 // member is pane as a team's model holds it: a worker in a group, with an
 // agent, else ErrNotAWorker.
-func member(pane herdr.PaneInfo, teams []placed) (HandoffReadyResult, error) {
+func member(pane herdr.PaneInfo, teams []placed) (HandoffReadyResult, team.Worker, error) {
 	for _, t := range teams {
 		if slices.ContainsFunc(t.pr.Boss, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID }) {
-			return HandoffReadyResult{}, fmt.Errorf("%w: %s is in the boss's place; a boss hands off by its own protocol", ErrNotAWorker, pane.PaneID)
+			return HandoffReadyResult{}, team.Worker{}, fmt.Errorf("%w: %s is in the boss's place; a boss hands off by its own protocol", ErrNotAWorker, pane.PaneID)
 		}
 		for _, g := range t.pr.Groups {
 			i := slices.IndexFunc(g.Workers, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID })
@@ -168,12 +168,12 @@ func member(pane herdr.PaneInfo, teams []placed) (HandoffReadyResult, error) {
 			}
 			w := g.Workers[i]
 			if !w.Pane.IsAgent() {
-				return HandoffReadyResult{}, fmt.Errorf("%w: %s is a shell: herdr detects and names no agent in it", ErrNotAWorker, pane.PaneID)
+				return HandoffReadyResult{}, team.Worker{}, fmt.Errorf("%w: %s is a shell: herdr detects and names no agent in it", ErrNotAWorker, pane.PaneID)
 			}
-			return HandoffReadyResult{ID: w.ID, Bound: w.Bound, Project: t.pr.Name, Group: g.Name, PaneID: pane.PaneID}, nil
+			return HandoffReadyResult{ID: w.ID, Bound: w.Bound, Project: t.pr.Name, Group: g.Name, PaneID: pane.PaneID}, w, nil
 		}
 	}
-	return HandoffReadyResult{}, fmt.Errorf("%w: %s is in no team's group", ErrNotAWorker, pane.PaneID)
+	return HandoffReadyResult{}, team.Worker{}, fmt.Errorf("%w: %s is in no team's group", ErrNotAWorker, pane.PaneID)
 }
 
 // provePane is nil once pane.get shows pane still has the terminal it was

@@ -107,13 +107,14 @@ type teamPoll struct {
 // returns stops all four and waits for them, so once it returns nothing more
 // is pushed or typed, the view is cleared unless the server is gone, and no
 // gh is left running.
-func (o Options) startTeam(ctx context.Context, st *store.Store, ident Identity, cache *snapshotCache, idle *team.IdleClock, starts *team.StartClock, views *viewSync, ready *atomic.Bool, in *inbox, mutes *notice.Mutes) (stop func()) {
+func (o Options) startTeam(ctx context.Context, st *store.Store, ident Identity, cache *snapshotCache, idle *team.IdleClock, starts *team.StartClock, views *viewSync, ready *atomic.Bool, in *inbox, mutes *notice.Mutes, svc *workforce.Service) (stop func()) {
 	if o.Team == nil {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	header := newHeaderCache(o.Team.GitHub)
 	n := o.newNotices(st, in, mutes)
+	svc.Rotations = n.rotations // Published to workforce ops by the first reconcile's ready.Store(true).
 	var wg sync.WaitGroup
 	wg.Go(func() { o.collectGitHub(ctx, header, o.newGitHubNotices(st, n)) })
 	wg.Go(func() { o.pollTeam(ctx, st, ident, cache, header, idle, starts, views, ready, in, n) })

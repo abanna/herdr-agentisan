@@ -485,8 +485,7 @@ func (s *Service) resolveTarget(ctx context.Context, name string) (target, *Reti
 		return &rows[i]
 	}
 
-	// A live row's pane comes first; then, for an id no live row has, the
-	// agent pane of the tab labelled with it; then a pane id.
+	// A retired row still outranks the tab label when a shell split remains.
 	if r := liveRow(name); r != nil {
 		tg := target{id: name, row: r}
 		if p, ok := byTerminal(l.Panes, r.TerminalID); ok && bound[r.TerminalID] == name {
@@ -494,15 +493,19 @@ func (s *Service) resolveTarget(ctx context.Context, name string) (target, *Reti
 		}
 		return tg, nil, heldBy(pending, name)
 	}
+	if row, err := s.Store.WorkerRow(ctx, name); err == nil {
+		return target{}, &RetireResult{ID: name, PaneID: row.PaneID, Outcome: OutcomeAlreadyRetired}, nil
+	} else if !errors.Is(err, store.ErrNoWorker) {
+		return target{}, nil, fmt.Errorf("read worker %s: %w", name, err)
+	}
 	pane, byLabel := workerPane(name, teams, l)
 	if !byLabel {
-		var done *RetireResult
-		pane, done, err = s.paneByID(ctx, name, l)
+		pane, err = s.paneByID(ctx, name, l)
 		if errors.Is(err, ErrUnknownWorker) && slices.ContainsFunc(pending, func(h store.Handoff) bool { return h.NewPane == name }) {
 			return target{paneID: name, unlisted: true}, nil, nil
 		}
-		if err != nil || done != nil {
-			return target{}, done, err
+		if err != nil {
+			return target{}, nil, err
 		}
 	}
 	label := l.tabLabel(pane.TabID)
@@ -522,24 +525,17 @@ func (s *Service) resolveTarget(ctx context.Context, name string) (target, *Reti
 	return tg, nil, nil
 }
 
-// paneByID finds the pane name names when no tab is labelled with it: none
-// for a logical id retired before (done), else the pane with that id, or the
-// one herdr resolves a stale id to.
-func (s *Service) paneByID(ctx context.Context, name string, l layout) (herdr.PaneInfo, *RetireResult, error) {
-	if row, err := s.Store.WorkerRow(ctx, name); err == nil {
-		return herdr.PaneInfo{}, &RetireResult{ID: name, PaneID: row.PaneID, Outcome: OutcomeAlreadyRetired}, nil
-	} else if !errors.Is(err, store.ErrNoWorker) {
-		return herdr.PaneInfo{}, nil, fmt.Errorf("read worker %s: %w", name, err)
-	}
+// paneByID finds a pane by its current id or a stale one herdr resolves.
+func (s *Service) paneByID(ctx context.Context, name string, l layout) (herdr.PaneInfo, error) {
 	if p, ok := l.pane(name); ok {
-		return p, nil, nil
+		return p, nil
 	}
 	if info, err := s.Herdr.PaneProcessInfo(ctx, name); err == nil {
 		if p, ok := l.pane(info.PaneID); ok {
-			return p, nil, nil
+			return p, nil
 		}
 	}
-	return herdr.PaneInfo{}, nil, fmt.Errorf("%w: %q is no worker's logical id and no pane herdr lists", ErrUnknownWorker, name)
+	return herdr.PaneInfo{}, fmt.Errorf("%w: %q is no worker's logical id and no pane herdr lists", ErrUnknownWorker, name)
 }
 
 // workerPane is the pane of the worker whose tab is labelled id in a tabs

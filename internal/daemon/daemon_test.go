@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -303,6 +304,13 @@ type running struct {
 
 func run(t *testing.T, o daemon.Options) *running {
 	t.Helper()
+	seedStore(o)
+	return runFresh(t, o)
+}
+
+// runFresh is run without seedStore: the daemon migrates a fresh state.db.
+func runFresh(t *testing.T, o daemon.Options) *running {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	r := &running{cancel: cancel, done: make(chan error, 1), exited: make(chan struct{})}
 	go func() {
@@ -320,6 +328,35 @@ func run(t *testing.T, o daemon.Options) *running {
 	return r
 }
 
+// template is a state.db migrated once for the test binary (runTests).
+var template string
+
+// seedStore copies template to where the daemon of o's herdr server opens
+// its state.db, unless anything is there, as a store a test planted is.
+// Run then finds it migrated: a fresh one's migrations are the most an
+// in-process daemon's start costs (#230). Best effort: on an error it adds
+// nothing, and Run meets what it would have met.
+func seedStore(o daemon.Options) {
+	p, err := daemon.PathsFor(o.StateDir, o.HerdrSocket)
+	if err != nil || template == "" {
+		return
+	}
+	b, err := os.ReadFile(template)
+	if err != nil || os.MkdirAll(p.Dir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(p.Dir, "seed")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone once linked, or never linked
+	_, err = tmp.Write(b)
+	if cerr := tmp.Close(); err != nil || cerr != nil {
+		return
+	}
+	_ = os.Link(tmp.Name(), p.DB) // refused, changing nothing, when anything is there
+}
+
 // serving runs a daemon with o, as run does, and returns once it answers
 // health in o.StateDir for h's herdr: once its start is over. A wait for
 // something it does once serving, such as subscribing to focus or polling,
@@ -332,6 +369,46 @@ func serving(t *testing.T, o daemon.Options, h *fakeHerdr) *running {
 	r := run(t, o)
 	r.healthy(t, o.StateDir, h)
 	return r
+}
+
+// TestRunStartsATestDaemonOnAMigratedStore is #230: run, the start every
+// in-process test daemon takes, gives the daemon a state.db already
+// migrated, so Run skips the migrations. Under -race those cost about 0.4 s
+// a start, and the package's parallel starts wait on each other's: on a
+// busy 20-CPU run, 20 at once ran past ready. The daemon is held in its
+// ping, before it opens its store, so what is on disk is what run left.
+func TestRunStartsATestDaemonOnAMigratedStore(t *testing.T) {
+	t.Parallel()
+	h := newHerdr(t, 22)
+	pinged, release := make(chan struct{}, 1), make(chan struct{})
+	h.mu.Lock()
+	h.before = func(method string) {
+		if method == "ping" {
+			select {
+			case pinged <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+	}
+	h.mu.Unlock()
+	dir := shortDir(t)
+	r := run(t, opts(t, dir, h))
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	select {
+	case <-pinged:
+	case <-time.After(ready):
+		t.Fatalf("the daemon never pinged herdr within %v", ready)
+	}
+
+	db := paths(t, dir, h).DB
+	require.FileExists(t, db, "run left no state.db for the daemon to open")
+	assert.Equal(t, []string{strconv.Itoa(store.SchemaVersion())}, query(t, db, "PRAGMA user_version"),
+		"the state.db run left is migrated")
+	free()
+	assert.Equal(t, store.SchemaVersion(), r.healthy(t, dir, h).StoreVersion)
 }
 
 // wait returns the daemon's exit error, failing the test after d.
