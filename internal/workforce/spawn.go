@@ -767,6 +767,8 @@ const (
 	trustPrompt  = `Trust this folder\?|Do you trust the contents of this directory\?`
 	hookPrompt   = `Hooks need review|Trust all and continue`
 	prompts      = updatePrompt + "|" + trustPrompt + "|" + hookPrompt
+	// codexStep ends every Codex startup stop: the one step past all its prompts (A65).
+	codexStep = "; start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder, then spawn again"
 )
 
 var startupPrompts = map[string]string{"update prompt": updatePrompt, "directory-trust prompt": trustPrompt, "hook review": hookPrompt}
@@ -796,7 +798,7 @@ func (s *Service) watchCodex(ctx context.Context, w opened, pattern string, d ti
 	}
 	for name, p := range startupPrompts {
 		if ok, _ := regexp.MatchString(p, line); ok {
-			return false, fmt.Errorf("Codex is at its %s", name) //nolint:staticcheck // Codex is a proper noun
+			return false, fmt.Errorf("Codex is at its %s"+codexStep, name) //nolint:staticcheck // Codex is a proper noun
 		}
 	}
 	return true, nil
@@ -807,7 +809,7 @@ func (s *Service) watchCodex(ctx context.Context, w opened, pattern string, d ti
 func (s *Service) checkComposer(ctx context.Context, w opened) error {
 	seen, err := s.watchCodex(ctx, w, composer+"|"+prompts, composerWait)
 	if err == nil && !seen {
-		err = errors.New("Codex never showed its composer") //nolint:staticcheck // Codex is a proper noun
+		err = errors.New("Codex never showed its composer" + codexStep) //nolint:staticcheck // Codex is a proper noun
 	}
 	return err
 }
@@ -831,7 +833,7 @@ func (s *Service) blockedCodex(ctx context.Context, w opened) error {
 	if _, err := s.watchCodex(ctx, w, prompts, promptWait); err != nil {
 		return err
 	}
-	return errors.New("Codex is blocked during startup and is not ready for prompts") //nolint:staticcheck // Codex is a proper noun
+	return errors.New("Codex is blocked during startup and is not ready for prompts" + codexStep) //nolint:staticcheck // Codex is a proper noun
 }
 
 // keySender sends the configured keys to a worker's pane at most once, and

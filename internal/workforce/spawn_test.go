@@ -999,6 +999,7 @@ func TestSpawnRunsCodexOffTheDaemon(t *testing.T) {
 // at any read (A65). Nothing is typed, its pane is closed, no screen quoted.
 func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 	t.Parallel()
+	const step = "start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder, then spawn again"
 	const update, hooks, trust = "› 1. Update now\n  3. Skip until next version", "Hooks need review", "Trust this folder?\n› 1. Trust and continue"
 	after := func(screen string) func(*fakeHerdr) { // Codex's startup draft gave way to a prompt
 		return func(h *fakeHerdr) {
@@ -1044,6 +1045,9 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: tc.group, Count: 1})
 			require.ErrorIs(t, err, workforce.ErrSpawnFailed)
 			want := "spawn failed: ha-" + tc.group + "-1: " + tc.says
+			if strings.HasPrefix(tc.says, "Codex ") {
+				want += "; " + step
+			}
 			if tc.herdr {
 				assert.Contains(t, err.Error(), want)
 			} else {
