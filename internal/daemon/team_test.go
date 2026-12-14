@@ -599,6 +599,7 @@ func TestTeamPushIgnoresAServerReplacedMidPoll(t *testing.T) {
 			th := newTeamHerdr(t)
 			original := th.srv
 			swap, swapped := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(swapped) })
 			var first sync.Once
 			th.onCall = func(method string) {
 				if method == during {
@@ -622,6 +623,7 @@ func TestTeamPushIgnoresAServerReplacedMidPoll(t *testing.T) {
 			o := teamOpts(t, dir, th, liveConfig(t, ""))
 			o.Poll = time.Hour // only the poll at start runs
 			r := serving(t, o, th.fakeHerdr)
+			t.Cleanup(release)
 
 			select {
 			case <-swap:
@@ -630,7 +632,7 @@ func TestTeamPushIgnoresAServerReplacedMidPoll(t *testing.T) {
 			}
 			require.NoError(t, os.Remove(th.path))
 			replacement := herdrtest.StartAt(t, th.path, th.serveTeam(th.serve(22)))
-			close(swapped)
+			release()
 
 			time.Sleep(time.Second)
 			assert.Empty(t, pushes(t, original), "nothing is pushed across the swap")
@@ -659,6 +661,7 @@ func TestCtxPushStopsWhenTheServerIsReplaced(t *testing.T) {
 	th := newTeamHerdr(t)
 	original := th.srv
 	swap, swapped := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(swapped) })
 	var first sync.Once
 	th.onCall = func(method string) {
 		if method == "pane.report_metadata" {
@@ -671,6 +674,7 @@ func TestCtxPushStopsWhenTheServerIsReplaced(t *testing.T) {
 	o.Poll = time.Hour // only the poll at start runs
 	o.Logger = zerolog.New(&logs)
 	r := serving(t, o, th.fakeHerdr)
+	t.Cleanup(release)
 
 	select {
 	case <-swap:
@@ -679,7 +683,7 @@ func TestCtxPushStopsWhenTheServerIsReplaced(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(th.path))
 	replacement := herdrtest.StartAt(t, th.path, th.serveTeam(th.serve(22)))
-	close(swapped)
+	release()
 
 	time.Sleep(time.Second)
 	n := 0
