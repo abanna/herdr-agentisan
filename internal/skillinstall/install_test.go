@@ -19,11 +19,11 @@ import (
 func installed(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	got := map[string]string{}
-	require.NoError(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	fsys := os.DirFS(dir)
+	require.NoError(t, fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			raw, rerr := os.ReadFile(p) // #nosec G304 -- the test's own temp tree
-			rel, _ := filepath.Rel(dir, p)
-			got[filepath.ToSlash(rel)], err = string(raw), rerr
+			raw, rerr := fs.ReadFile(fsys, p)
+			got[p], err = string(raw), rerr
 		}
 		return err
 	}))
