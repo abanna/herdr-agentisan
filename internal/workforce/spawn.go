@@ -541,6 +541,9 @@ const (
 // for its ctx; Codex refuses the flag twice, so it is added only when absent.
 const noDaemon = "--no-daemon"
 
+// noUpdateCheck turns off Codex's update picker; the last -c wins (A65).
+const noUpdateCheck = "check_for_update_on_startup=false"
+
 // launch is how one worker's agent is started: herdr's kind, which picks its
 // executable, the arguments after it, and what its tab's shell is given
 // besides the worker's id. ownSettings reports a Claude command that passes
@@ -641,8 +644,8 @@ var effortPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 // which herdr runs from the shell's PATH, and the arguments the command's own,
 // for the debugger type its launch's (dbg, A32), --no-daemon for Codex if
 // absent, its type's sandbox for a Codex whose command chooses none (A59),
-// c's model and effort and, for Claude only, --name with the id (herdr names
-// a Codex), then the turn hooks as --settings, unless the command passes its
+// c's model and effort, for Codex the update check turned off, and, for Claude
+// only, --name with the id (herdr names a Codex), then the turn hooks as --settings, unless the command passes its
 // own; the debugger's go into its launch's one --settings object instead
 // (withTurnHooks). A debugger's tab also gets its launch's environment, and
 // every Claude worker's the two switches above.
@@ -719,6 +722,9 @@ func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger
 		default:
 			args = append(args, "--effort", c.effort)
 		}
+		if kind == codexKind {
+			args = append(args, "-c", noUpdateCheck)
+		}
 		if kind == claudeKind {
 			args = append(args, "--name", id)
 			if !own && !hooked {
@@ -734,7 +740,7 @@ func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger
 // shell prompt when one is configured (herdr only sees which program has the
 // terminal, and a shell asking a question still has it), starts the agent,
 // retrying a busy pane, then waits for herdr to report it ready and, for a
-// Codex, for its screen to show its composer and no hook review (A65).
+// Codex, for its screen to show its composer and no startup prompt (A65).
 func (s *Service) startAndWait(ctx context.Context, cfg settings.Spawn, w opened) error {
 	keys := keySender{s: s, w: w, cfg: cfg, started: time.Now()}
 	if cfg.ShellPrompt != "" {
@@ -751,20 +757,22 @@ func (s *Service) startAndWait(ctx context.Context, cfg settings.Spawn, w opened
 	if err := s.checkComposer(ctx, w); err != nil {
 		return err
 	}
-	return s.checkHookReview(ctx, w)
+	return s.checkPrompts(ctx, w)
 }
 
-// codexStartupHint names the startup screens a new Codex can stop at, and the
-// one step past all three.
-const codexStartupHint = ": Codex may be at its update prompt, its hook review or its directory-trust prompt; start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\" (or update Codex), trust the hooks and the folder, then spawn again"
+// Codex's startup prompts, each told by its question or its choice, never a
+// heading or footer other screens share (A65).
+const (
+	updatePrompt = `Skip until next version`
+	trustPrompt  = `Trust this folder\?|Do you trust the contents of this directory\?`
+	hookPrompt   = `Hooks need review|Trust all and continue`
+	prompts      = updatePrompt + "|" + trustPrompt + "|" + hookPrompt
+)
 
-// hookReview matches Codex's startup hook review, which herdr does not report
-// as blocked: a worker there looks ready, and a prompt typed into it picks a
-// choice.
-const hookReview = `Hooks need review|Trust all and continue`
+var startupPrompts = map[string]string{"update prompt": updatePrompt, "directory-trust prompt": trustPrompt, "hook review": hookPrompt}
 
-// hookReviewWait is how long the screen is read for the hook review.
-const hookReviewWait = 500 * time.Millisecond
+// promptWait is how long the screen is read for a prompt alone.
+const promptWait = 500 * time.Millisecond
 
 // composer matches Codex's empty composer (Codex 0.163.0
 // tui/src/chatwidget.rs:2079), which a Codex at any other startup screen does
@@ -776,38 +784,54 @@ const composer = `Ask Codex to do anything`
 // once.
 const composerWait = 1500 * time.Millisecond
 
-// hookReviewLine is a line of the hook review.
-var hookReviewLine = regexp.MustCompile(hookReview)
-
-// checkComposer fails a Codex worker whose screen does not show its composer
-// in time, or shows the hook review. herdr answers the first matching line
-// from the top, and the review clears the whole screen, so the two are never
-// on it together.
-func (s *Service) checkComposer(ctx context.Context, w opened) error {
-	line, err := s.Herdr.WaitForOutput(ctx, w.paneID, composer+"|"+hookReview, composerWait)
+// watchCodex reads w's screen for pattern for at most d: true when the
+// composer matched, an error naming the prompt when a prompt did, else false.
+func (s *Service) watchCodex(ctx context.Context, w opened, pattern string, d time.Duration) (bool, error) {
+	line, err := s.Herdr.WaitForOutput(ctx, w.paneID, pattern, d)
 	switch {
-	case err == nil && hookReviewLine.MatchString(line):
-		return fmt.Errorf("%s is at Codex's hook review%s", w.id, codexStartupHint)
-	case err == nil:
-		return nil
 	case errors.Is(err, herdr.ErrWaitTimeout):
-		return fmt.Errorf("%s never showed Codex's composer%s", w.id, codexStartupHint)
+		return false, nil
+	case err != nil:
+		return false, callFailed(ctx, "read "+w.id+"'s screen", err)
 	}
-	return callFailed(ctx, "read "+w.id+"'s screen", err)
+	for name, p := range startupPrompts {
+		if ok, _ := regexp.MatchString(p, line); ok {
+			return false, fmt.Errorf("Codex is at its %s", name) //nolint:staticcheck // Codex is a proper noun
+		}
+	}
+	return true, nil
 }
 
-// checkHookReview fails a Codex worker whose screen shows the hook review. It
-// runs after checkComposer, since Codex's startup draft shows the same
-// composer before the review (A65).
-func (s *Service) checkHookReview(ctx context.Context, w opened) error {
-	_, err := s.Herdr.WaitForOutput(ctx, w.paneID, hookReview, hookReviewWait)
-	switch {
-	case err == nil:
-		return fmt.Errorf("%s is at Codex's hook review%s", w.id, codexStartupHint)
-	case errors.Is(err, herdr.ErrWaitTimeout):
-		return nil
+// checkComposer fails a Codex worker whose screen shows a prompt, or no
+// composer in time.
+func (s *Service) checkComposer(ctx context.Context, w opened) error {
+	seen, err := s.watchCodex(ctx, w, composer+"|"+prompts, composerWait)
+	if err == nil && !seen {
+		err = errors.New("Codex never showed its composer") //nolint:staticcheck // Codex is a proper noun
 	}
-	return callFailed(ctx, "read "+w.id+"'s screen", err)
+	return err
+}
+
+// checkPrompts fails a Codex worker whose screen shows a prompt after its
+// startup draft showed the composer (A65).
+func (s *Service) checkPrompts(ctx context.Context, w opened) error {
+	_, err := s.watchCodex(ctx, w, prompts, promptWait)
+	return err
+}
+
+// blockedCodex says what a blocked Codex stopped at, once pane.get proves the
+// pane still holds its terminal: the prompt its screen shows, else nothing.
+func (s *Service) blockedCodex(ctx context.Context, w opened) error {
+	switch p, err := s.Herdr.GetPane(ctx, w.paneID); {
+	case err != nil:
+		return callFailed(ctx, "re-read "+w.id+"'s pane", err)
+	case p.TerminalID != w.terminalID:
+		return fmt.Errorf("%s is no longer %s's pane", w.paneID, w.id)
+	}
+	if _, err := s.watchCodex(ctx, w, prompts, promptWait); err != nil {
+		return err
+	}
+	return errors.New("Codex is blocked during startup and is not ready for prompts") //nolint:staticcheck // Codex is a proper noun
 }
 
 // keySender sends the configured keys to a worker's pane at most once, and
@@ -926,7 +950,7 @@ func (s *Service) waitReady(ctx context.Context, w opened) error {
 		a, err := s.Herdr.GetAgent(ctx, w.id)
 		switch {
 		case err == nil:
-			done, err := ready(w, a)
+			done, err := s.ready(ctx, w, a)
 			if done || err != nil {
 				return err
 			}
@@ -941,7 +965,7 @@ func (s *Service) waitReady(ctx context.Context, w opened) error {
 
 // ready reads one agent.get: done with no error when the agent is up, done
 // with an error when it never will be, not done while it is still starting.
-func ready(w opened, a herdr.Agent) (bool, error) {
+func (s *Service) ready(ctx context.Context, w opened, a herdr.Agent) (bool, error) {
 	switch {
 	case a.TerminalID != w.terminalID, a.Name != w.id:
 		return true, fmt.Errorf("the agent named %s no longer owns its terminal", w.id)
@@ -950,11 +974,10 @@ func ready(w opened, a herdr.Agent) (bool, error) {
 	}
 	switch a.AgentStatus {
 	case "blocked":
-		err := fmt.Errorf("%s is blocked during startup and is not ready for prompts", w.id)
 		if w.launch.kind == codexKind {
-			err = fmt.Errorf("%w%s", err, codexStartupHint)
+			return true, s.blockedCodex(ctx, w)
 		}
-		return true, err
+		return true, fmt.Errorf("%s is blocked during startup and is not ready for prompts", w.id)
 	case "unknown":
 		return w.launch.kind == codexKind && a.InteractiveReady, nil
 	case "idle", "done":

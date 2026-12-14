@@ -103,7 +103,7 @@ func TestSpawnLaunchesWhatRoutingChose(t *testing.T) {
 		"review, on Codex": {
 			group: "review", count: 1, kind: "codex", role: "code_review", binding: "codex_strong", model: "gpt-6.2-sol",
 			args: func(string) []any {
-				return []any{"--no-daemon", "--sandbox", "read-only", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="high"`}
+				return []any{"--no-daemon", "--sandbox", "read-only", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="high"`, "-c", "check_for_update_on_startup=false"}
 			},
 		},
 	}
@@ -304,7 +304,7 @@ func TestSpawnUnderAnOverrideOfTheOtherProvider(t *testing.T) {
 	t.Parallel()
 	codexCoder := strings.Replace(routingOn, "groups.coder]\n", "groups.coder]\nagent = { command = [\"codex\"] }\n", 1)
 	// A coder's Codex starts with full access (A59).
-	codexArgs := []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`}
+	codexArgs := []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`, "-c", "check_for_update_on_startup=false"}
 	tests := map[string]struct {
 		overrides string
 		reason    routing.Reason
@@ -436,7 +436,7 @@ type upRouting struct {
 // upArgs is the launch's args as agent.start gets them, for worker id.
 func (u upRouting) upArgs(id string) []any {
 	if u.kind == "codex" {
-		return []any{"--no-daemon", "--sandbox", "read-only", "--model", u.model, "-c", `model_reasoning_effort="high"`}
+		return []any{"--no-daemon", "--sandbox", "read-only", "--model", u.model, "-c", `model_reasoning_effort="high"`, "-c", "check_for_update_on_startup=false"}
 	}
 	return withHooksAny("--model", u.model, "--effort", "high", "--name", id)
 }
