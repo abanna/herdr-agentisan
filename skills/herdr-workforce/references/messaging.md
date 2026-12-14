@@ -15,7 +15,7 @@ herdr-agentisan send <to> <body|->
 - `boss`: your own team's boss.
 - `<short>-boss`: another team's boss, by that team's short name.
 - A worker's logical id, such as `ha-coder-2`: a worker that `worker spawn`
-  started.
+  or `team up` started.
 
 Per herdr-agentisan's docs, the sender is taken from the pane the command runs
 in: a worker's row, else the team's boss place, else the pane's terminal. A
@@ -38,13 +38,14 @@ message from a plain pane cannot be answered by name.
 the daemon holds the message, which does not mean it arrived. Per
 herdr-agentisan's docs, the daemon then types it once into the recipient's
 agent pane through herdr's `agent.prompt`, prefixed `[msg <id> from <sender>]`.
-That line, with the receipt's id, is the receiver's message. The queue
-survives a handoff.
+That line, with the receipt's id, is the receiver's message. A retired
+worker's undelivered messages return to you; nothing holds messages to a
+boss across a manual shift.
 
 - `delivered` means the recipient's input took the text. It does not mean the
   recipient acted on it.
-- A recipient that is working receives the text at once, in the middle of its
-  turn.
+- A recipient that is working receives the text as soon as its pane takes
+  input, even in the middle of its turn.
 - A boss in board mode (ADR-001 A74) receives its messages as posts on its
   team's board instead, read with `herdr-agentisan board read`. They are held,
   never typed, while the daemon has not seen that boss's agent.
@@ -52,19 +53,19 @@ survives a handoff.
 ## After sending to an idle worker
 
 Look at the worker's pane (`herdr pane read <pane> --source visible`, read
-only) to confirm the text was submitted and a turn started. `delivered` alone
-does not show that.
+only): it shows whether a turn is running, not which message started it.
 
 ## Failures
 
-- After `daemon_no_answer`, or a result that is not a JSON object, the message
-  may be queued already, and no command shows a message still queued: follow
-  [After an unknown outcome](../SKILL.md#after-an-unknown-outcome) and the send
-  rule in SKILL.md, and do not resend. Never use `herdr agent prompt`, which
-  would type another copy.
+- After an unknown outcome (an interrupted command, a result that is not a
+  JSON object, or a code not among send's refusals in
+  [Read the result](../SKILL.md#read-the-result)), the message may be queued
+  already, and no body you see shows which message it belongs to: follow
+  [After an unknown outcome](../SKILL.md#after-an-unknown-outcome) and do not
+  resend. Never use `herdr agent prompt`, which would type another copy.
 - Do not message a role through `herdr agent prompt` at all; `send`, through
   the daemon, is the way to message.
-- The refusal codes are listed in this plugin's `docs/messaging.md`.
+- Which codes are send's refusals: [Read the result](../SKILL.md#read-the-result).
 
 ## From a script
 

@@ -16,8 +16,9 @@ disallowed-tools: Write Edit MultiEdit NotebookEdit
 
 The boss owns the size and makeup of its team. The herdr-agentisan daemon
 executes the boss's commands and never spawns, retires or replaces an agent on
-its own (ADR-001 D1). Nothing about the team changes unless you run one of the
-commands below. Workers never use this skill.
+its own (ADR-001 D1). The user and herdr can still close panes or rename tabs,
+so read `team status` before you act on the team. Workers never use this
+skill.
 
 ## Boss continuation contract
 
@@ -51,7 +52,7 @@ capability and stop that action. Automatic boss handoff (`boss handoff`) and
 replacement spawn (`worker spawn --replaces`) are unavailable in this
 release.
 The board has its own direct commands: their availability note is in
-[Board loop](#board-loop-board-mode-boss).
+[Board loop](#board-loop).
 
 ## Under Codex
 
@@ -73,18 +74,18 @@ to 25 minutes for the worker's handoff: run the native command through one
 supported host wait/poll adapter and retain its exact handle, output location
 and deadline as described in [boss-loop.md](references/boss-loop.md), with the
 deadline past the command's own budget. Backgrounding alone does not arrange
-completion delivery. If the command is interrupted, or ends without a JSON
-answer, the outcome is unknown: the daemon runs the request to its end even
-when your command is gone. Follow
+completion delivery. If the command is interrupted, ends without a JSON
+answer, or answers a code not among its refusals, the outcome is unknown:
+the daemon runs the request to its end even when your command is gone. Follow
 [After an unknown outcome](#after-an-unknown-outcome) before anything else.
 The workforce commands are:
 
 | Command | Use |
 | --- | --- |
-| `team up [--project <p>]` | Fill each group up to its default count from the project profile. It fills only the slots still empty when it takes the team's lock, so a second `team up` adds nothing the first one added |
+| `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (one whose tab was renamed out of the team is not counted) |
 | `team status [--project <p>]` | Every worker's group, status, ctx, item, stage and idle time, plus open slots |
-| `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` wins over the task packet's preference and the group's default; `--effort` is subject to the configured routing constraints |
-| `worker retire <id> [--after-handoff]` | Close a worker's pane, after its handoff with `--after-handoff` |
+| `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` and the task packet's preference must agree (else `provider_mismatch`); either wins over the group's default; `--effort` is subject to the configured routing constraints |
+| `worker retire <id> [--after-handoff]` | Close a worker's pane; with `--after-handoff`, once a handoff mark is on it (see [Shrink the team](#shrink-the-team)) |
 
 `team status`, `team up` and `worker spawn` take `--project <p>` when the
 pane you run them from does not select the team.
@@ -99,63 +100,75 @@ shell's command-not-found error is not such an object.
 | Result | Meaning | What you do |
 | --- | --- | --- |
 | `ok` true | The daemon ran the command | Act on `data` |
-| `bad_request` | The command line was refused before the daemon was asked: an unknown verb or flag, or a bad argument. Nothing ran | Review the command and flag against the table above and its `--help`; a verb or flag the installed build lacks is unavailable |
-| `daemon_unavailable` | No daemon could be reached. Nothing ran | Restore plugin and daemon access (the `daemon-restart` action), or tell the user, quoting `error.message` |
-| `daemon_no_answer`, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome) |
-| any other `error.code` | The daemon refused or failed | Read `error.message`; see Refusals. Do not resend it unchanged |
+| one of the command's refusal codes below | Refused before anything in the team changed | Act on `error.message` (see Refusals), never by `herdr agent prompt`, whatever it says: fix the command (a verb or flag the build lacks is unavailable), shorten a `too_large` body and send again, or for `daemon_unavailable` restore plugin and daemon access (the `daemon-restart` action) or tell the user |
+| any other code, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have changed the team, and may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome). `team status` changes nothing: run it again |
+
+The refusal codes, by command:
+
+- every command: `daemon_unavailable`, `unknown_op`, `unsupported_version`
+- `team up`: `unknown_project`, `config_invalid`, `bypasses_agentisan`,
+  `preflight_failed`, `invalid_id`, `unknown_role`, `override_refused`,
+  `routing_blocked`, `provider_mismatch`
+- `worker spawn`: those of `team up`, and `unknown_group`, `slot_cap`,
+  `provider_refused`
+- `worker retire`: `bad_request`, `config_invalid`, `bypasses_agentisan`,
+  `unknown_worker`, `not_a_worker`, `handoff_timeout`
+- `send`: `bad_request`, `too_large`, `caller_unverified`, `unknown_sender`,
+  `unknown_recipient`, `herdr_failed`, `herdr_gone`, `config_invalid`,
+  `bypasses_agentisan`
+
+Every other code is an unknown outcome, among them `not_ready`, `timeout`,
+`failed`, `daemon_no_answer`, `store_failed`, `pane_changed`, `spawn_failed`,
+`handoff_pending`, `no_handoff`, `handoff_changed`, `stage_mismatch`,
+`worker_starting`, `retry_key_mismatch`, `spawn_unsettled`, and `bad_request`,
+`herdr_failed` or `herdr_gone` from a command whose list lacks it.
 
 When a command is unavailable, never report a team change, never describe the
 team from memory, and never emulate the command with raw herdr pane or agent
 commands. If the user wants the change anyway, use your existing manual
-process and say so. An unknown-flag `bad_request` can also be your own typo.
-Compare the flag with the table above before reporting the command as
-unavailable.
+process and say so. Check each flag against the table above and its `--help`
+before you run `team up` or `worker spawn`: their `bad_request` is an
+unknown outcome.
 
 ## After an unknown outcome
 
-The daemon runs each request to its end even when your command is gone:
-interrupted, killed, or ended with `daemon_no_answer`. No request carries
-a key, so waiting alone never makes a repeat safe: only what you read once
-the request has settled can. Count from the moment your command ended (the
-interrupt, or the answer you lost), never from when you started it: the
-daemon may have taken the request only just before. A request has settled
-this long after that (its budget, plus 15 s):
+The outcome is unknown when your command is interrupted, killed, ends
+without a JSON answer or answers a code not among its refusals above; the
+daemon runs each request to its end even then. No request carries
+a key, and nothing you can read afterwards (`team status`, a pane, the
+board) identifies that one request: a worker's tab can be renamed out of
+the team, a pane id is not a worker id, and the same text can be sent
+twice. So after an unknown outcome of `team up`, `worker spawn`,
+`worker retire` or `send`:
 
-| Command | Settled after |
-| --- | --- |
-| `team status`, `worker retire`, `send`, `board read` | 25 s |
-| `team up`, `worker spawn` | 2 min |
-| `worker retire --after-handoff` | 26 min |
+- never run it again, and draw no conclusion from what you read: its
+  outcome stays unknown;
+- after `team up` or `worker spawn`, run nothing else that changes the
+  group (for `team up`, the groups it fills); after `worker retire` or
+  `send`, nothing else that changes that worker (for `send`, its
+  recipient). The rest of the team goes on as before;
+- tell the user the command, its arguments, when it ended, and what
+  `team status` shows now: in your final message of the turn, and also
+  where your team keeps what waits on the user, if it keeps such a place.
+  Then wait for their decision on that group or worker.
 
-Until then run nothing that changes the same group, worker or board. Then
-read, and act only on what you read:
-
-- `worker retire <id>`: run `team status` and find the members with id
-  `<id>`. Only one with `"recorded": true` is the worker (a live row binds
-  its pane): if there is one, the retire did nothing, and you may run it
-  again. If none has `"recorded": true`, the retire happened, even when a
-  member `<id>` with `"recorded": false` is listed (a pane left in the
-  worker's tab, listed by the tab's label): never run it again, since a
-  repeat closes that pane (#245).
-- `worker spawn`: read the group with `team status` before every spawn.
-  Once the spawn has settled, run `team status` twice at least 5 s apart
-  (the daemon checks herdr every 3 s). When both agree, compare the group's
-  members with `"recorded": true`, and its `unbound` rows, with your read
-  from before: what is new is the first spawn's. Spawn only seats still missing, within your authority.
-  Without a read from before, you cannot tell: stop, and tell the user what
-  the group holds now.
-- `team up`: repeat `team up`, never `worker spawn`: it fills only the
-  slots still empty, so a repeat adds nothing the first one added.
-- `send`: see [Message a worker or a boss](#message-a-worker-or-a-boss).
-- `board read`: see [A lost board read](#a-lost-board-read).
+`team status` and `board wait` change nothing: run them again freely. A
+lost `board read` has its own recovery:
+[A lost board read](#a-lost-board-read).
 
 ## Refusals
 
 - **Slot cap.** A spawn above a group's slot cap is refused, and the error
   names the cap. The cap changes only in the project's herdr-agentisan
   configuration. Retire or rotate a worker first, or ask the user to raise it.
+- **Jev (A57).** A coder `worker spawn` with `--task-file` can send its
+  packet to Jev, a billed request, before it answers `slot_cap`,
+  `unknown_group`, `unknown_project`, `config_invalid`, `bypasses_agentisan`
+  or `preflight_failed`, and no answer shows whether it did. Spawn only into
+  a group `team status` shows with a free slot, and after such a refusal
+  tell the user a request may have been billed.
 - **tdaddy (D12, A10).** In a repo with a `go.mod`, `team up` and
-  `worker spawn` refuse unless `tdaddy` is on PATH and the repo's Taskfile has
+  `worker spawn` refuse unless `tdaddy` is on the daemon's PATH and the repo's Taskfile has
   `tdaddy:index` and `tdaddy:impact` tasks. Pass the error's instructions to
   the user. Do not work around it.
 - **Agentisan.** Every session the daemon launches runs under Agentisan. A
@@ -171,60 +184,62 @@ from stdin; a body that starts with `-` goes after `--`. The daemon queues the
 message and types it once into the recipient's agent pane, prefixed
 `[msg <id> from <sender>]`; `delivered` means the input took the text, not that
 the recipient acted. A boss in board mode reads its messages on the board,
-not in its pane: see [Board loop](#board-loop-board-mode-boss). After sending to an idle worker, read its pane to confirm
-a turn started. After an unknown outcome the message may be queued already:
-`send` has no key, so a second `send` is a second message, and no command
-shows a message still queued. Once it has settled (25 s after your command
-ended), look for its body in the recipient's pane (or on its board). If it is
-there, it arrived. If not, you cannot tell: do not resend; tell the user which
-message, to whom, and when. Never resend with `herdr agent prompt`. The direct command, its receipt and its
+not in its pane: see [Board loop](#board-loop). After sending to an idle
+worker, its pane shows whether a turn is running, not which message started
+it. After an unknown outcome the message may be queued already,
+and `send` has no key: a second `send` is a second message, and no body
+you see shows which message it belongs to. Do not resend: follow
+[After an unknown outcome](#after-an-unknown-outcome). Never use
+`herdr agent prompt` for it. The direct command, its receipt and its
 failures: [messaging.md](references/messaging.md).
 
-## Board loop (board-mode boss)
+## Board loop
 
 In board mode the daemon posts your notices and your team's messages on the
 team's board instead of typing them into your input box (ADR-001 A74). You
 learn of a post only through a `board wait` you keep running in the
 background. Workers never use this section.
 
-Every team is a tabs team. This section applies only when both hold:
+Keep one `board wait` running whatever the configuration says. No answer
+shows which delivery the running daemon uses: `config resolve` reads the
+configuration file, which the daemon reads only at its start, and
+`daemon health` does not say. In typed delivery a wait only waits; in board
+delivery it is how you hear of posts.
 
-| Condition | How you check |
-| --- | --- |
-| Its `notices.delivery` is `board` | `herdr-agentisan config resolve --config-dir <dir> --project <project>` prints `notices.delivery = "board"`. `"typed"` is the default |
-| You run Claude | The daemon delivers on the board only to a boss whose agent it has seen and remembers as a supported board provider, currently Claude (ADR-001 A74). A boss running another agent is typed to, as before |
-
-`<dir>` is herdr's configuration directory for the herdr-agentisan plugin; ask
-the user if you do not know it. A pane shell has no `HERDR_PLUGIN_CONFIG_DIR`,
-so pass it. The daemon reads the key once at start, so a change takes effect
-at its next restart: until then `config resolve` can print `board` while the
-daemon still types to you, and a wait started in that gap only waits.
+The board keeps a post 30 days and at most 2,000 posts a board, read or not:
+a post left unread past that is gone, and no command shows that it was.
 
 ### Availability (board loop)
 
 Check a board command directly with `herdr-agentisan board wait --help` (or
-`board read --help`). `board read` and `board wait` come with ADR-001 A60;
-`notices.delivery` comes with A74.
+`board read --help`). `board read` and `board wait` come with ADR-001 A60.
 
-- In a build without `notices.delivery`, `config resolve` prints no such line.
-  No team is then in board mode, and this section does not apply.
 - If the help check fails, tell the user the command is unavailable and quote
   the error. Never emulate it with raw herdr pane or agent commands.
 
 ### The loop
 
-- When your team's `notices.delivery` is `board`, keep one
-  `herdr-agentisan board wait` running in the background.
+- Keep one `herdr-agentisan board wait` running in the background.
 - When it ends:
   - exit 0: run `herdr-agentisan board read` (again while `more` > 0), act,
     and start the wait again;
   - exit 3: start it again;
-  - `superseded`: another wait of yours took over;
+  - `superseded`: another wait from your pane replaced yours, and no answer
+    shows that it runs for you: start yours again. If it is superseded again,
+    tell the user that another program in your pane takes the board wait,
+    and report `blocked` ([boss-loop.md](references/boss-loop.md));
   - `daemon_gone`, `daemon_unavailable` or `daemon_no_answer`: start it
     again once `herdr-agentisan daemon health` answers. A wait changes
     nothing, so a repeat is safe. Never fall back to `herdr agent prompt`;
-  - `board read` ending in `daemon_no_answer`: follow
-    [A lost board read](#a-lost-board-read) before you read again.
+  - `board read` ending in any `error.code` but `bad_request` or
+    `daemon_unavailable`: follow [A lost board read](#a-lost-board-read)
+    before you read again. A read can move your mark and still fail.
+- Another program in your tab can read the board as you do (ADR-001 A60),
+  and every read moves the one mark you share: a post it takes never
+  reaches you, and no answer shows that it was taken (#232). At each
+  session start, tell the user so, in your final message of the turn and
+  also where your team keeps what waits on the user, if it keeps such a
+  place.
 - Start it after every session start, and again each time it ends, as above.
   A late wait answers at once for every unread post.
 - Each read returns a batch of posts, each a small JSON object: act on the
@@ -251,7 +266,7 @@ herdr-agentisan board wait
 
 | Command | Use |
 | --- | --- |
-| `board wait [--timeout <d>]` | Ends when a post past your read mark is on the board, at once if one is there already. `--timeout` defaults to 30m, at most 6h. Leave `--after` unset: it defaults to your read mark, so no post is missed |
+| `board wait [--timeout <d>]` | Ends when a post past your read mark is on the board, at once if one is there already. `--timeout` defaults to 30m, at most 6h. Leave `--after` unset: it defaults to your read mark |
 | `board read [--limit <n>]` | Your unread posts, oldest first, and moves your read mark past them. `more` is how many are left. `--limit` defaults to 50, from 1 to 200 |
 | `board read --all [--limit <n>]` | The newest posts, newest first, read or not, and your mark as `data.mark`. It moves no mark: use it to look back or to recover a lost read, never as the loop's read |
 | `daemon health` | Answers while the daemon is up |
@@ -265,9 +280,9 @@ stdout is one JSON object: `{"ok":true,"data":…}` or
 | --- | --- | --- |
 | 0 | `ok`, with `data.unread` | `board read`, again while `more` > 0; act on the batch; start the wait again |
 | 3 | `ok`, with `data.timed_out` true | Start it again |
-| 1 | `error.code` is `superseded` | Nothing: a later wait of yours is running |
+| 1 | `error.code` is `superseded` | Another wait from your pane replaced it; no answer shows that it runs for you: start yours again, and if it is superseded again, tell the user and report `blocked` |
 | 1 | `board wait`: `error.code` is `daemon_gone`, `daemon_unavailable` or `daemon_no_answer` | Start it again once `herdr-agentisan daemon health` answers. Poll it within a finite budget ([boss-loop.md](references/boss-loop.md)). Never fall back to `herdr agent prompt` |
-| 1 | `board read`: `error.code` is `daemon_no_answer` | The daemon may have moved your read mark past posts that never reached you. Follow [A lost board read](#a-lost-board-read) |
+| 1 | `board read`: any `error.code` but `bad_request` or `daemon_unavailable` | The daemon may have moved your read mark past posts that never reached you, even with an error: the mark is written before the answer. Follow [A lost board read](#a-lost-board-read) |
 | 1 | any other `error.code` | Do not restart it in a loop. Tell the user, quoting `error.message` |
 
 ### A lost board read
@@ -277,23 +292,24 @@ and `board read` both report it. Call it `L`. A lost read may have taken the
 posts with `seq` above `L`. Seqs are shared with every other team's board,
 so they skip numbers: never judge a gap by the numbers.
 
-1. Wait 25 s from when the lost read ended: until it has settled it may
+1. Tell the user now that posts after `L` may be missing: the board drops
+   posts (see above), and no command shows what a lost read took. Name `L`,
+   in your final message of the turn and also where your team keeps what
+   waits on the user, if it keeps such a place. Keep `L` until step 3 answers.
+2. Wait 25 s from when the lost read ended: until it has settled it may
    still move your mark.
-2. Run `herdr-agentisan board read --all --limit 200`. It moves no mark, so
-   run it again if it too ends without an answer. Its `data.mark` is your
-   mark now; call it `M`.
-3. If `M` equals `L`, the lost read took nothing: go on with the loop.
-4. Otherwise act, oldest first, on each post with `seq` above `L` and at
-   most `M`. Posts above `M` are still unread: the next `board read` brings
-   them, so leave them for it.
-5. That covers every lost post only if the answer holds fewer than 200 posts
-   or its oldest post's `seq` is `L` or lower. If not, the posts between `L`
-   and the oldest one shown were marked read and no board command can show
-   them: tell the user at once, naming `L`, `M` and that oldest `seq`, then
-   go on with the loop.
-6. If you hold no `L` (no board answer reached you since your session
-   started), a gap cannot be ruled out: act on the posts up to `M` that your
-   own record does not show as handled, and tell the user the same way.
+3. Run `herdr-agentisan board read --all --limit 200`. It moves no mark: if
+   it fails, run it again once `herdr-agentisan daemon health` answers,
+   within a finite budget ([boss-loop.md](references/boss-loop.md)). Its
+   `data.mark` is your mark now; call it `M`.
+4. Act, oldest first, on each post the answer shows with `seq` above `L`,
+   and tell the user `M` and the seqs you saw. Record each seq you act on,
+   and skip a post a later `board read` returns again. Then go on with the
+   loop.
+5. If you hold no `L` (no board answer reached you since your session
+   started), a gap cannot be ruled out: act on the posts the answer shows
+   that your own record does not show as handled, record and skip them as
+   in step 4, and tell the user the same way.
 
 ## Context notices (D7)
 
@@ -312,25 +328,45 @@ checkpoint/rotation at 55%; outstanding work does not raise that boundary.
 The same boundary applies to you. See
 [Hand off your own session](#hand-off-your-own-session-d7-a7).
 At any level you may instead reassign the work or retire the worker.
-`team status` shows the load (queued work, idle workers, open slots), so the
-same commands serve rotation and scaling. Until the daemon sends notices,
-check ctx with `team status`.
+`team status` shows the load (each worker's idle time, open slots), so the
+same commands serve rotation and scaling. The configuration can switch off
+every notice but the ceiling's (`notices.skip`), and no answer shows what the
+running daemon sends: never wait for a notice. Read each worker's ctx with
+`team status` at the end of each unit of work, and act on the levels above;
+for a worker with `"ctx": null`, tell the user its context is unknown.
 
 ## Rotate a worker (D7)
 
 Automatic replacement spawn is unavailable in this release. Checkpoint the
 old worker under the team's authorized handoff procedure. If staffing must
-change, use the supported retire/handoff-ready flow only with authority. A
+change, use the flow in [Shrink the team](#shrink-the-team) only with authority. A
 fresh ordinary spawn is a separate operation. It does not promise worker-ID
 continuity or inbox transfer.
 
 ## Shrink the team
 
-`worker retire <id> --after-handoff` closes the pane only after the worker's
-handoff, and returns its undelivered messages to you. The worker writes its
-checkpoint, then marks it written with `herdr-agentisan handoff ready`. Read
-a refusal's code (`handoff_pending`, `pane_changed`, `herdr_failed`,
-`handoff_failed`) before acting on it. Without `--after-handoff` the pane
+`worker retire <id> --after-handoff` closes the pane once a handoff mark is
+on it, and returns its undelivered messages to you. Retire, with or without
+`--after-handoff`, only a member `team status` lists with `"recorded": true`,
+by its `id`: any other member's id can name another worker's pane (one whose
+tab was renamed), so retire nothing and tell the user. A mark can be left
+from an earlier rotation, and no answer shows which checkpoint it stands for, so:
+
+1. Once `team status` shows the worker `idle` or `done`, wait 25 s: a `handoff ready`
+   it ran can still land until then. Then run
+   `herdr-agentisan handoff ready <id> --clear`.
+2. Go on only when it answers `ok` with `"ready": false`. On any other
+   answer, do not use `--after-handoff`: tell the user.
+3. Ask the worker for its checkpoint. It writes it, then marks it written
+   with `herdr-agentisan handoff ready`. A worker that cannot reach the daemon
+   (a sandboxed Codex worker's command answers `daemon_unavailable`) tells
+   you instead: read its checkpoint yourself, then run `herdr-agentisan handoff ready <id>`
+   (ADR-001 A33).
+4. Run `worker retire <id> --after-handoff`. Read its answer as
+   [Read the result](#read-the-result) says: of the handoff codes only
+   `handoff_timeout` is a refusal.
+
+Without `--after-handoff` the pane
 closes at once: use that only for a worker with nothing to hand off.
 
 ## Hand off your own session (D7, A7)
@@ -340,11 +376,23 @@ handoff is unavailable in this release: report `blocked`, name the missing
 capability, and wait for authorization to use the team's manual shift. Never
 type `/compact` into a pane.
 
-1. Write your checkpoint first: team state, open items, standing orders.
+1. Write your checkpoint first: team state, open items, standing orders,
+   each worker's outstanding work, and the last board seq you read. Until
+   the successor acknowledges, add to it each post (by `seq`) or message (by
+   its id) you act on after that, with what you did.
 2. Report `blocked` and wait for the user to authorize the manual shift.
 3. The successor reads your checkpoint and acknowledges. Until it has, you
    stay in charge: require an acknowledged successor and keep one boss in
    charge.
 
-Workers keep running during the handoff, and messages to the boss queue.
-Exactly one boss is in charge at all times.
+Workers keep running during the handoff. Nothing holds messages to the boss
+for your successor: until your pane closes, the daemon types them into it,
+or posts them on the board, where your reads move the mark your successor
+reads from. A message after your checkpoint may reach no one. So the
+successor, after it acknowledges, reads the checkpoint again, then runs `herdr-agentisan board read --all --limit 200`
+and acts on the posts with `seq` above the checkpoint's board seq that the
+checkpoint does not record as handled, recording each and skipping one its
+`board read` returns again, asks each worker
+with outstanding work for its latest result with `send`, and tells the user
+that messages between the checkpoint and its takeover may be lost. Exactly
+one boss is in charge at all times.

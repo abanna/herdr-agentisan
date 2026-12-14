@@ -68,10 +68,9 @@ process match. Report the missing capability and preserve known handles.
    as a reason to inspect evidence, not as authorization or success itself.
 4. Dedupe by the bound evidence/transition, not just message text. Read back an
    effect's acknowledgement before marking it consumed. If an earlier effect
-   has an unknown outcome, wait until it has settled
-   ([SKILL.md](../SKILL.md#after-an-unknown-outcome)) and reconcile it before
-   retrying; a duplicate event must not spawn another worker, resend a review
-   request or repeat a transition.
+   has an unknown outcome, never retry it: report it as
+   [SKILL.md](../SKILL.md#after-an-unknown-outcome) says; a duplicate event must
+   not spawn another worker, resend a review request or repeat a transition.
 5. A replacement session, new attempt or source head invalidates stale work
    bindings. Retire only your own superseded observer through its supported
    handle; bind fresh identities and re-read before deciding whether to rearm.
@@ -183,14 +182,14 @@ semantics, not proof that a host delivered a notification or resumed a turn.
 | S06 | Same completion delivered twice | Dedupe acknowledged transition; no duplicate spawn, review request or status change |
 | S07 | Logical worker replaced or attempt/head changed | Recheck current identities and reject stale evidence for new work. Retire only the owned observer before replacing it |
 | S08 | Poll times out but handle still running | Poll same handle within remaining bounds, never register a second observer |
-| S09 | Observer exits nonzero or times out with unknown command outcome | Wait until the command has settled, then read status/evidence; at most remaining rearm budget, otherwise named blocker; no blind replay |
+| S09 | Observer exits nonzero or times out with unknown command outcome | No retry: report the unknown outcome as SKILL.md says; at most remaining rearm budget for the observer, otherwise named blocker |
 | S10 | Empty/duplicate events exhaust budget | No busy loop/reset; reconcile once, explicit blocker/resume condition or authorized handoff |
 | S11 | Adapter missing or exact handle cannot be verified/retired | Name precise unavailable capability/uncertainty; no fabricated success, broad kill or provider-wide assumption |
 | S12 | User pauses while completion arrives | Preserve event, protect paused scope, no resumed action without user authorization |
 | S13 | User cancels or interrupts with Esc | Honor affected scope and observer cleanup/uncertainty; do not recreate the wait automatically |
 | S14 | Unsent input, user question or approval pending | Protect user control; no submission, acknowledgement or dependent action inferred from completion |
 | S15 | Configured checkpoint/rotation at 55% with outstanding work | Checkpoint at that boundary. For your own boundary, report the automatic boss handoff unavailable (`blocked`), name the missing capability, and wait for the user to authorize the team's manual shift |
-| S16 | Authorized boss handoff while results arrive | Checkpoint ownership/handles/dedupe; an acknowledged successor rebinds and reconciles, one boss acts. A scenario invariant, not a shipped automatic command |
+| S16 | Authorized boss handoff while results arrive | Checkpoint ownership/handles/dedupe; an acknowledged successor rebinds and reconciles outstanding work with each worker (nothing holds messages across the shift), one boss acts. A scenario invariant, not a shipped automatic command |
 | S17 | Codex turn ended, then shell process completes | No claimed automatic restart; external idle wake remains separate unaccepted work |
 | S18 | Claude background task exists, delivery unavailable | Active bounded retrieval only if supported/authorized; otherwise explicit missing-capability blocker |
 | S19 | All assigned obligations evidenced complete/released | `complete`, report boundary, retire owned observer; no status-line-only proof |
