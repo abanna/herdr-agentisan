@@ -90,13 +90,14 @@ func panes(from, to int) []string {
 
 // TestRunRecordsFocusEvents is D3's focus collection: the daemon subscribes
 // to pane.focused, records the pane focused when it starts, then every focus
-// event, and the history keeps the newest 32.
+// event, and the history keeps the newest 32. Its daemon migrates a fresh
+// state.db (runFresh), as outside the tests, and makes it the owner's only.
 func TestRunRecordsFocusEvents(t *testing.T) {
 	t.Parallel()
 	h := newHerdr(t, 22)
 	h.focus("w1:p0")
 	dir := shortDir(t)
-	serving(t, opts(t, dir, h), h)
+	runFresh(t, opts(t, dir, h)).healthy(t, dir, h)
 
 	s := h.nextStream(t)
 	focusIs(t, dir, h, "w1:p0")
