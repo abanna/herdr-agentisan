@@ -14,8 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abanna/herdr-agentisan/internal/cli"
 	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/skillinstall"
+	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/workforce"
 	"github.com/abanna/herdr-agentisan/skills"
 )
@@ -95,8 +97,8 @@ func TestSkillNeverRepeatsAfterAnUnknownOutcome(t *testing.T) {
 
 // TestSkillLostBoardReadClaimsNoCoverage: a board read can move the mark
 // and still answer an error, and the board prunes posts, so every failed
-// read but a refused one goes to the recovery, and the recovery never
-// claims to have shown every post a lost read took.
+// read but a refused one goes to the recovery, which pages every post above
+// L with the binary's own board peek and flags, at most a read's limit a page.
 func TestSkillLostBoardReadClaimsNoCoverage(t *testing.T) {
 	t.Parallel()
 	loop := skillSection(t, "## Board loop")
@@ -108,9 +110,15 @@ func TestSkillLostBoardReadClaimsNoCoverage(t *testing.T) {
 	warn, wait := strings.Index(lost, "Tell the user now that posts after `L` may be missing"), strings.Index(lost, "Wait 25 s")
 	assert.True(t, warn >= 0 && warn < wait, "the warning comes before the recovery, which can itself fail")
 	assert.Contains(t, lost, "within a finite budget")
-	assert.NotContains(t, lost, "Leave posts above")
-	assert.NotContains(t, lost, "up to `M`")
+	assert.NotContains(t, lost, "`M`")
+	assert.NotContains(t, lost, "board read --all")
 	assert.Contains(t, lost, "skip a post a later `board read` returns again")
+	m := regexp.MustCompile("`herdr-agentisan (board peek [^`]*)`").FindStringSubmatch(lost)
+	require.Len(t, m, 2, "the recovery pages with board peek")
+	peek, flags, err := cli.Root().Find(strings.Fields(m[1]))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--after", "L", "--limit", strconv.Itoa(store.MaxBoardRead)}, flags)
+	assert.True(t, peek.Flags().Lookup("after") != nil && peek.Flags().Lookup("limit") != nil)
 }
 
 // TestSkillBoardLoopIgnoresTheConfiguration: no answer shows the running
@@ -147,15 +155,20 @@ func TestSkillRetireClearsAnOldMark(t *testing.T) {
 
 // TestSkillBossShiftHoldsNoMessages: nothing holds a boss's messages across
 // a manual shift, so the skill promises no queue; the successor reconciles
-// from the board and the workers and tells the user.
+// from the board and the workers, paging as the lost read does, and tells
+// the user.
 func TestSkillBossShiftHoldsNoMessages(t *testing.T) {
 	t.Parallel()
 	shift := skillSection(t, "## Hand off your own session (D7, A7)")
 	assert.NotContains(t, shift, "messages to the boss queue")
 	assert.NotContains(t, shift, "brings later ones")
-	for _, step := range []string{"reads the checkpoint again", "does not record as handled", "add to it each post", "Nothing holds messages to the boss", "`herdr-agentisan board read --all --limit 200`", "outstanding work", "tells the user", "returns again"} {
+	for _, step := range []string{"reads the checkpoint again", "does not record as handled", "add to it each post", "Nothing holds messages to the boss", "`herdr-agentisan board peek --after", "only after it acknowledges", "outstanding work", "tells the user", "returns again"} {
 		assert.Contains(t, shift, step)
 	}
+	keep := regexp.MustCompile(`while a page holds (\d+) posts`).FindStringSubmatch(skillSection(t, "### A lost board read"))
+	require.Len(t, keep, 2, "step 3 names no page size to go on at")
+	assert.Equal(t, strconv.Itoa(store.MaxBoardRead), keep[1])
+	assert.Contains(t, shift, "--after <the checkpoint's board seq> --limit "+keep[1]+"`", "the takeover pages at the size step 3 goes on at")
 	msg, err := skills.FS.ReadFile("herdr-workforce/references/messaging.md")
 	require.NoError(t, err)
 	assert.NotContains(t, string(msg), "survives a handoff")
@@ -194,16 +207,17 @@ func TestSkillRetireRuleNamesTheStatusField(t *testing.T) {
 	assert.Contains(t, skillSection(t, "## Shrink the team"), "`\"recorded\": true`")
 }
 
-// TestSkillSupersededIsNoObserver: a wait is superseded by any wait from
-// the same pane, and no answer shows that the other one runs for the boss,
+// TestSkillSupersededIsNoObserver: a boss's wait is superseded by any wait
+// as the same boss, from any pane, and no answer shows that the other one runs for the boss,
 // so the boss starts its own again, and on a second supersede tells the
 // user and reports blocked (boss-loop.md's bounded observer).
 func TestSkillSupersededIsNoObserver(t *testing.T) {
 	t.Parallel()
 	loop := skillSection(t, "## Board loop")
-	for _, gone := range []string{"another wait of yours took over", "a later wait of yours is running"} {
+	for _, gone := range []string{"another wait of yours took over", "a later wait of yours is running", "from your pane", "in your pane"} {
 		assert.NotContains(t, loop, gone)
 	}
 	assert.Contains(t, loop, "no answer shows that it runs for you")
+	assert.Contains(t, loop, "another wait as your team's boss, from any pane,")
 	assert.Contains(t, loop, "superseded again")
 }
