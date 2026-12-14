@@ -227,7 +227,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   `daemon start` spawns a detached `daemon run` and waits for its health or
   its exit (A48); herdr's `[[startup]]` hook runs it, and the
   `daemon-restart` action covers linking. Tests run daemons in process
-  against herdrtest and a scratch state dir, never the real ones.
+  against herdrtest and a scratch state dir, never the real ones, each
+  state.db copied from one TestMain migrates (#230).
 - `internal/team/` — the team domain model (ADR-001 D5, A17): project → group
   → logical worker → current pane, built from `pane.list`, `workspace.list`,
   `tab.list`, `agent.list` and `state.db`'s `workers` rows, joined by
