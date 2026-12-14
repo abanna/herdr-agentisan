@@ -114,32 +114,37 @@ unavailable.
 ## After an unknown outcome
 
 The daemon runs each request to its end even when your command is gone:
-interrupted, killed, or ended with `daemon_no_answer`. `team status`
-cannot show a request still running, so a status read alone never proves
-that a request did nothing. A request has settled once this long has passed
-since you started the command (up to 10 s of re-asks while the daemon is
-not ready, the op's budget, 5 s of exchange):
+interrupted, killed, or ended with `daemon_no_answer`. No request carries
+a key, so waiting alone never makes a repeat safe: only what you read once
+the request has settled can. Count from the moment your command ended (the
+interrupt, or the answer you lost), never from when you started it: the
+daemon may have taken the request only just before. A request has settled
+this long after that (its budget, plus 15 s):
 
 | Command | Settled after |
 | --- | --- |
-| `team status`, `worker retire`, `send` | 25 s |
+| `team status`, `worker retire`, `send`, `board read` | 25 s |
 | `team up`, `worker spawn` | 2 min |
 | `worker retire --after-handoff` | 26 min |
 
-Until then repeat nothing, and run nothing else that changes the same group
-or worker. Then:
+Until then run nothing that changes the same group, worker or board. Then
+read, and act only on what you read:
 
-- `worker spawn`: read each group's workers with `team status` before
-  every spawn. After an unknown outcome, once it has settled, run
-  `team status` twice at least 5 s apart (the daemon checks herdr every
-  3 s). When both agree, compare the group, its `unbound` rows included,
-  with your read from before the spawn: what is new is the first spawn's.
-  Spawn only seats still missing, within your authority.
-- `team up`: repeat `team up`, never `worker spawn`: it fills only
-  the slots still empty, so a repeat adds nothing the first one added.
-- `worker retire <id>`: repeat the same command. Retiring a worker
-  already retired answers `already_retired` and changes nothing.
+- `worker retire <id>`: run `team status`. If it no longer lists `<id>`,
+  the retire happened: never run it again, since a repeat can close another
+  pane left in that worker's tab. If it lists `<id>` with its pane, the
+  retire did nothing, and you may run it again.
+- `worker spawn`: read the group with `team status` before every spawn.
+  Once the spawn has settled, run `team status` twice at least 5 s apart
+  (the daemon checks herdr every 3 s). When both agree, compare the group,
+  its `unbound` rows included, with your read from before: what is new is
+  the first spawn's. Spawn only seats still missing, within your authority.
+  Without a read from before, you cannot tell: stop, and tell the user what
+  the group holds now.
+- `team up`: repeat `team up`, never `worker spawn`: it fills only the
+  slots still empty, so a repeat adds nothing the first one added.
 - `send`: see [Message a worker or a boss](#message-a-worker-or-a-boss).
+- `board read`: see [A lost board read](#a-lost-board-read).
 
 ## Refusals
 
@@ -164,13 +169,12 @@ message and types it once into the recipient's agent pane, prefixed
 `[msg <id> from <sender>]`; `delivered` means the input took the text, not that
 the recipient acted. A boss in board mode reads its messages on the board,
 not in its pane: see [Board loop](#board-loop-board-mode-boss). After sending to an idle worker, read its pane to confirm
-a turn started. After an unknown outcome the message may be queued already,
-and `send` has no key: a second `send` is a second message. Wait 25 s from
-the first, then look for its body in the recipient's pane (or on its board)
-in two reads at least 5 s apart. If it is there, do not resend. If not, it
-may still wait for a recipient that is busy or held: resend once, opening
-the body with `Possible repeat of a message sent at <time>; ignore it if you
-have it.` Never resend with `herdr agent prompt`. The direct command, its receipt and its
+a turn started. After an unknown outcome the message may be queued already:
+`send` has no key, so a second `send` is a second message, and no command
+shows a message still queued. Once it has settled (25 s after your command
+ended), look for its body in the recipient's pane (or on its board). If it is
+there, it arrived. If not, you cannot tell: do not resend; tell the user which
+message, to whom, and when. Never resend with `herdr agent prompt`. The direct command, its receipt and its
 failures: [messaging.md](references/messaging.md).
 
 ## Board loop (board-mode boss)
@@ -270,19 +274,21 @@ and `board read` both report it. Call it `L`. A lost read may have taken the
 posts with `seq` above `L`. Seqs are shared with every other team's board,
 so they skip numbers: never judge a gap by the numbers.
 
-1. Run `herdr-agentisan board read --all --limit 200`. It moves no mark, so
+1. Wait 25 s from when the lost read ended: until it has settled it may
+   still move your mark.
+2. Run `herdr-agentisan board read --all --limit 200`. It moves no mark, so
    run it again if it too ends without an answer. Its `data.mark` is your
    mark now; call it `M`.
-2. If `M` equals `L`, the lost read took nothing: go on with the loop.
-3. Otherwise act, oldest first, on each post with `seq` above `L` and at
+3. If `M` equals `L`, the lost read took nothing: go on with the loop.
+4. Otherwise act, oldest first, on each post with `seq` above `L` and at
    most `M`. Posts above `M` are still unread: the next `board read` brings
    them, so leave them for it.
-4. That covers every lost post only if the answer holds fewer than 200 posts
+5. That covers every lost post only if the answer holds fewer than 200 posts
    or its oldest post's `seq` is `L` or lower. If not, the posts between `L`
    and the oldest one shown were marked read and no board command can show
    them: tell the user at once, naming `L`, `M` and that oldest `seq`, then
    go on with the loop.
-5. If you hold no `L` (no board answer reached you since your session
+6. If you hold no `L` (no board answer reached you since your session
    started), a gap cannot be ruled out: act on the posts up to `M` that your
    own record does not show as handled, and tell the user the same way.
 

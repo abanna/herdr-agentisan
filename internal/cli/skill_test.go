@@ -50,9 +50,9 @@ func TestSkillSettleTimesMatchTheDaemon(t *testing.T) {
 	section, _, _ = strings.Cut(section, "\n## ")
 	const exchange = 5 * time.Second
 	rows := map[string][]string{
-		"| `team status`, `worker retire`, `send` |": {daemon.OpTeamStatus, daemon.OpWorkerRetire, daemon.OpSend},
-		"| `team up`, `worker spawn` |":              {daemon.OpTeamUp, daemon.OpWorkerSpawn},
-		"| `worker retire --after-handoff` |":        {daemon.OpWorkerRetire + " after_handoff"},
+		"| `team status`, `worker retire`, `send`, `board read` |": {daemon.OpTeamStatus, daemon.OpWorkerRetire, daemon.OpSend, daemon.OpBoardRead},
+		"| `team up`, `worker spawn` |":                            {daemon.OpTeamUp, daemon.OpWorkerSpawn},
+		"| `worker retire --after-handoff` |":                      {daemon.OpWorkerRetire + " after_handoff"},
 	}
 	for row, ops := range rows {
 		_, rest, ok := strings.Cut(section, row)
