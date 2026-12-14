@@ -757,6 +757,22 @@ would have chosen. `--task-file
 JSON, at most 64 KiB. Each worker's row keeps the decision it was launched
 with, and each is an `agentisan.worker.routed` event.
 
+## The herdr-workforce skill
+
+The boss's skill for the commands above ships in this repo
+(`skills/herdr-workforce`: `SKILL.md` and two references) and in the binary:
+
+```bash
+herdr-agentisan skill install --project-dir <project>
+```
+
+It writes `<project>/.claude/skills/herdr-workforce` and prints that path. It
+never replaces a folder: when one is there, whoever wrote it, it refuses and
+names it, and the folder's owner must remove it. In a project where the
+Agentisan bundle installed its copy, remove that copy or let the bundle's
+update retire it, then run the install. To take a newer copy, remove the old
+folder and run it again.
+
 ## Messaging
 
 `herdr-agentisan send <to> <body|->` queues a message in the daemon, which
