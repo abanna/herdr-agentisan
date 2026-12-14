@@ -26,6 +26,7 @@ import (
 // caller that is not a team's boss or the dashboard in its boss's place or
 // tab. That is policy, not a boundary: workers run as the same user (A60).
 const (
+	OpBoardPeek = "board.peek"
 	OpBoardRead = "board.read"
 	OpBoardSeen = "board.seen"
 	OpBoardWait = "board.wait"
@@ -65,6 +66,19 @@ const (
 	codeSuperseded = "superseded"
 	codeDaemonGone = "daemon_gone"
 )
+
+// BoardPeekRequest pages from an explicit seq, including zero.
+type BoardPeekRequest struct {
+	After *int64 `json:"after"`
+	Limit int    `json:"limit"`
+}
+
+// BoardPeekResult contains only the placed reader and the requested page.
+type BoardPeekResult struct {
+	Project string          `json:"project"`
+	Reader  string          `json:"reader"`
+	Posts   []BoardPostView `json:"posts"`
+}
 
 // BoardReadRequest is board.read's args: at most Limit posts,
 // DefaultBoardLimit when 0. All reads the newest posts, newest first, and
@@ -155,6 +169,24 @@ func boardOps(st *store.Store, place placer) map[string]op { return newBoard(st,
 
 func (b *board) ops() map[string]op {
 	ops := map[string]op{
+		OpBoardPeek: {run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			req := BoardPeekRequest{Limit: DefaultBoardLimit}
+			if err := decodeArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if req.After == nil {
+				return nil, fmt.Errorf("%w: after is required", workforce.ErrBadRequest)
+			}
+			who, err := b.place(ctx, peerFrom(ctx))
+			if err != nil {
+				return nil, err
+			}
+			posts, err := b.st.PeekBoard(ctx, who.Project, *req.After, req.Limit)
+			if err != nil {
+				return nil, fmt.Errorf("peek at %q's board: %w", who.Project, err)
+			}
+			return BoardPeekResult{Project: who.Project, Reader: who.Reader, Posts: boardPostViews(posts)}, nil
+		}},
 		OpBoardRead: {run: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var req BoardReadRequest
 			if err := decodeArgs(args, &req); err != nil {
@@ -236,14 +268,19 @@ func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult
 		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
 	}
 	res.Mark, res.Newest = st.Mark, st.Newest
-	res.Posts = make([]BoardPostView, 0, len(posts))
+	res.Posts = boardPostViews(posts)
+	return res, nil
+}
+
+func boardPostViews(posts []store.BoardPost) []BoardPostView {
+	views := make([]BoardPostView, 0, len(posts))
 	for _, p := range posts {
-		res.Posts = append(res.Posts, BoardPostView{
+		views = append(views, BoardPostView{
 			Seq: p.Seq, ID: p.ID, Channel: p.Channel, AuthorKind: p.Author.Kind, Author: p.Author.ID,
 			Kind: p.Kind, Subject: p.Subject, Worker: p.Worker, Body: p.Body, At: p.At,
 		})
 	}
-	return res, nil
+	return views
 }
 
 // seen moves the caller's own mark to req.Upto, only forward and never past
