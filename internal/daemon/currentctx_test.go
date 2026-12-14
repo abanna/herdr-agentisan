@@ -1,8 +1,10 @@
 package daemon_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
+	"github.com/abanna/herdr-agentisan/internal/herdr/herdrtest"
 	"github.com/abanna/herdr-agentisan/internal/report"
+	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/workforce"
 )
@@ -129,4 +133,99 @@ func TestTeamStatusGatesALastAgentsCtx(t *testing.T) {
 	got := coderCtx()
 	require.NotNil(t, got, "the agent's own")
 	assert.Equal(t, 70, *got)
+}
+
+func workerCtx(t *testing.T, sock, pane string) string {
+	t.Helper()
+	data, err := daemon.Workforce(t.Context(), sock, "worker.ctx", map[string]string{"caller_pane": pane})
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestWorkerCtxHealthAndFocusWhileRotationStatBlocks(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	withTeam(th)
+	o := teamOpts(t, shortDir(t), th, workforceConfig(t))
+	entered := make(chan struct{})
+	block, release := context.WithCancel(t.Context())
+	defer release()
+	o.Hooks.RotationStat = func(path string) (os.FileInfo, error) {
+		close(entered)
+		<-block.Done()
+		return os.Stat(path)
+	}
+	run(t, o)
+	select {
+	case <-entered:
+	case <-time.After(ready):
+		t.Fatal("rotation settings never checked the repo")
+	}
+	sock := socketPath(t, o.StateDir, th.path)
+	_, err := daemon.Health(t.Context(), sock)
+	require.NoError(t, err, "health must answer while the rotation read is blocked")
+	th.nextStream(t).lines <- herdrtest.PaneFocused("w14:p2", "w14")
+	focusIs(t, o.StateDir, th.fakeHerdr, "w14:p2")
+	_, err = daemon.CallWith(t.Context(), sock, daemon.OpWorkerCtx, json.RawMessage(`{"caller_pane":"w14:p2"}`), ready)
+	require.ErrorIs(t, err, daemon.ErrNotReady)
+	release()
+	assert.JSONEq(t, `{"ctx":31,"age_s":null,"soft":55,"hard":65,"ceiling":75}`, workerCtx(t, sock, "w14:p2"))
+}
+
+func TestWorkerCtxMatchesTeamStatusAcrossRestart(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	withTeam(th)
+	const pane = "w14:p2"
+	th.setProcs(pane, agentProc(1002, "claude"))
+	th.setToken(pane, report.CtxAtKey, report.FormatModelAt(boot.Add(time.Second)))
+	th.setToken(pane, report.ModelKey, "claude-opus-4-6")
+	th.setToken(pane, report.ModelAtKey, report.FormatModelAt(boot.Add(20*time.Second)))
+	o := teamOpts(t, shortDir(t), th, workforceConfig(t))
+	o.Now = func() time.Time { return boot.Add(22900 * time.Millisecond) }
+	o.Hooks.StartTime = (&procs{start: map[int]uint64{os.Getpid(): 77, 1002: 1002}}).startTime
+	run(t, o)
+	healthy(t, o.StateDir, th.fakeHerdr)
+	polled(t, th.srv, 2)
+	sock := socketPath(t, o.StateDir, th.path)
+	statusCtx := func() *int {
+		t.Helper()
+		data, err := daemon.Workforce(t.Context(), sock, daemon.OpTeamStatus, workforce.StatusRequest{})
+		require.NoError(t, err)
+		var st workforce.StatusResult
+		require.NoError(t, json.Unmarshal(data, &st))
+		return st.Groups[0].Members[0].Ctx
+	}
+	assert.Nil(t, statusCtx())
+	assert.JSONEq(t, `{"ctx":null,"age_s":null,"soft":55,"hard":65,"ceiling":75}`, workerCtx(t, sock, pane))
+	th.setToken(pane, report.CtxAtKey, report.FormatModelAt(boot.Add(10020*time.Millisecond)))
+	require.Equal(t, new(31), statusCtx())
+	assert.JSONEq(t, `{"ctx":31,"age_s":12,"soft":55,"hard":65,"ceiling":75}`, workerCtx(t, sock, pane))
+	for _, args := range []string{`{"target":"w14:p2"}`, `{"project":"ha"}`, `{"worker":"ha-coder-1"}`, `{}`} {
+		_, err := daemon.Workforce(t.Context(), sock, "worker.ctx", json.RawMessage(args))
+		var re *daemon.RequestError
+		require.ErrorAs(t, err, &re)
+		assert.Equal(t, "bad_request", re.Code)
+	}
+}
+
+func TestWorkerCtxUsesTheNoticeThresholdsUntilRestart(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	th.setAgents(named("wN:p1", "pee01"))
+	dir, repo := shortDir(t), t.TempDir()
+	cfg := configDir(t, "[projects.agentisan]\nrepo = \""+repo+"\"\nshort = \"ag\"\n[projects.agentisan.rotation]\nthresholds = [35, 50, 70]\n")
+	path := filepath.Join(repo, settings.RepoFileName)
+	require.NoError(t, os.WriteFile(path, []byte("schema_version = 1\n[groups.coder]\nworkers = 1\nslots = 2\nrotation = { thresholds = [20, 40, 60] }\n"), 0o600))
+	var before, after lockedLog
+	first, _ := ctxRun(t, teamOpts(t, dir, th, cfg), &before)
+	waitLine(t, &before, "pee01 is at 40% context (hard: 40%)")
+	require.NoError(t, os.WriteFile(path, []byte("schema_version = 1\nverify = [[\"x\"]]\n"), 0o600))
+	sock := socketPath(t, dir, th.path)
+	assert.JSONEq(t, `{"ctx":40,"age_s":null,"soft":20,"hard":40,"ceiling":60}`, workerCtx(t, sock, "wN:p1"))
+	first.cancel()
+	require.NoError(t, first.wait(t, ready))
+	ctxRun(t, restarted(teamOpts(t, dir, th, cfg)), &after)
+	waitLine(t, &after, "pee01 is at 40% context (soft: 35%)")
+	assert.JSONEq(t, `{"ctx":40,"age_s":null,"soft":35,"hard":50,"ceiling":70}`, workerCtx(t, sock, "wN:p1"))
 }
