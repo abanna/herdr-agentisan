@@ -1067,7 +1067,7 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 // composer is no prompt (A65).
 func TestSpawnSkipsAvailableCodexUpdate(t *testing.T) {
 	t.Parallel()
-	for name, screen := range map[string]string{"no banner": "", "a passive banner": "Update available! 0.177.0 -> 0.177.3\n" + codexComposer} {
+	for name, screen := range map[string]string{"no banner": "", "a passive banner": strings.Join([]string{"Update available! 0.177.0 -> 0.177.3", codexComposer}, "\n")} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, strings.Replace(teamConfig, "groups.review]\n", "groups.review]\nagent = { command = [\"codex\", \"-c\", \"check_for_update_on_startup=true\"] }\n", 1))
