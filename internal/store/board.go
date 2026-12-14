@@ -417,6 +417,22 @@ func (s *Store) ReadBoard(ctx context.Context, project, reader string, limit int
 	return read, nil
 }
 
+// PeekBoard returns retained posts after a caller's cursor, oldest first.
+// It reads neither mark and moves neither.
+func (s *Store) PeekBoard(ctx context.Context, project string, after int64, limit int) ([]BoardPost, error) {
+	if after < 0 {
+		return nil, fmt.Errorf("%w: after %d", ErrInvalid, after)
+	}
+	if err := checkLimit(limit); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, selectUnread, project, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("%w: peek at %q's board: %w", ErrStore, project, err)
+	}
+	return scanPosts(rows)
+}
+
 // LatestPosts is project's newest posts, newest first, at most limit (1 to
 // MaxBoardRead). It moves no mark.
 func (s *Store) LatestPosts(ctx context.Context, project string, limit int) ([]BoardPost, error) {

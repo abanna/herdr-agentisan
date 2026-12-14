@@ -277,3 +277,41 @@ func TestBoardChanged(t *testing.T) {
 	default:
 	}
 }
+
+func TestBoardPeekAcross201PostsKeepsBothMarks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := open(t, dbPath(t))
+	var want []store.BoardPost
+	for i := range 201 {
+		if i == 100 {
+			post(t, s, teamPost("other", "w", "not ours"))
+		}
+		want = append(want, post(t, s, teamPost("ha", "w", "ours")))
+	}
+	_, err := s.MarkSeen(ctx, "ha", store.ReaderUser, want[1].Seq)
+	require.NoError(t, err)
+	page, err := s.PeekBoard(ctx, "ha", 0, 200)
+	require.NoError(t, err)
+	require.Equal(t, want[:200], page)
+	read, err := s.ReadBoard(ctx, "ha", store.ReaderBoss, 1)
+	require.NoError(t, err)
+	assert.Equal(t, want[:1], read.Posts)
+	last, err := s.PeekBoard(ctx, "ha", page[199].Seq, 200)
+	require.NoError(t, err)
+	require.Equal(t, want[200:], last)
+	for reader, mark := range map[string]int64{store.ReaderBoss: want[0].Seq, store.ReaderUser: want[1].Seq} {
+		st, err := s.BoardStatus(ctx, "ha", reader)
+		require.NoError(t, err)
+		assert.Equal(t, mark, st.Mark)
+	}
+	_, err = s.PruneBoard(ctx, boardAt.Add(store.BoardRetention+time.Second))
+	require.NoError(t, err)
+	empty, err := s.PeekBoard(ctx, "ha", 0, 1)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+	fresh := post(t, s, teamPost("ha", "w", "new"))
+	page, err = s.PeekBoard(ctx, "ha", last[0].Seq, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []store.BoardPost{fresh}, page)
+}
