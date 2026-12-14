@@ -126,6 +126,8 @@ type Service struct {
 	// Delivery is the daemon's delivery for a team's boss (A74), which the
 	// unnamed-boss warning follows; nil follows the typed path's name rule.
 	Delivery func(project string) notice.Delivery
+	// Rotations are the same startup thresholds the daemon uses for notices.
+	Rotations settings.RotationSettings
 	// Now is the clock rows are stamped and idle times read with; nil means
 	// time.Now.
 	Now func() time.Time

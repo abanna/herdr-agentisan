@@ -30,6 +30,8 @@ const noticeMsg = "notice"
 // about a worker the boss muted, and a sink delivers them through the
 // inbox. Only the poll's goroutine uses it.
 type notices struct {
+	rotations settings.RotationSettings
+
 	watch *notice.Watch
 	// ctx tells the context levels each pane crosses (A33).
 	ctx     *notice.CtxWatch
@@ -60,15 +62,16 @@ func (o Options) newNotices(st *store.Store, in *inbox, mutes *notice.Mutes) *no
 	batch := notice.NewBatcher(cfgs)
 	batch.Mutes = mutes
 	sink := inboxSink{st: st, in: in, log: o.Logger, events: o.Team.Events, now: o.Now}
-	return &notices{watch: notice.NewWatch(), ctx: o.newCtxWatch(), batch: batch, configs: cfgs, sink: sink, board: o.boardWriter(st)}
+	watch, rs := o.newCtxWatch()
+	return &notices{rotations: rs, watch: notice.NewWatch(), ctx: watch, batch: batch, configs: cfgs, sink: sink, board: o.boardWriter(st)}
 }
 
 // newCtxWatch reads every team's rotation thresholds from the configuration
 // and each project's repo file, once (A33). A configuration that does not
 // resolve gives defaults if the separate team poll read succeeds. A repo
 // file that cannot be read leaves the project's other layers in effect.
-func (o Options) newCtxWatch() *notice.CtxWatch {
-	rs, err := settings.Rotations(settings.LoadOptions{ConfigDir: o.Team.ConfigDir})
+func (o Options) newCtxWatch() (*notice.CtxWatch, settings.RotationSettings) {
+	rs, err := settings.Rotations(settings.LoadOptions{ConfigDir: o.Team.ConfigDir, Stat: o.Hooks.RotationStat})
 	if err != nil {
 		o.Logger.Error().Err(err).Msg("rotation: cannot read settings. Using defaults until the daemon restarts")
 		rs, _ = settings.Rotations(settings.LoadOptions{})
@@ -76,7 +79,7 @@ func (o Options) newCtxWatch() *notice.CtxWatch {
 	for _, name := range slices.Sorted(maps.Keys(rs.Unread)) {
 		o.Logger.Warn().Err(rs.Unread[name]).Str("project", name).Msg("rotation thresholds: the project's repo file is not read, so its other layers' apply until it is fixed and the daemon restarts")
 	}
-	return notice.NewCtxWatch(func(project, group string) []int { return rs.For(project).For(group) })
+	return notice.NewCtxWatch(func(project, group string) []int { return rs.For(project).For(group) }), rs
 }
 
 func noticeConfig(c settings.NoticeConfig) notice.Config {

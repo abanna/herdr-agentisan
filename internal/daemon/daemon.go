@@ -93,6 +93,7 @@ type HerdrClient interface {
 // Hooks are the process operations, injected so tests can run daemons in
 // process. A nil hook uses the real operation.
 type Hooks struct {
+	RotationStat func(string) (os.FileInfo, error) // checks each repo while loading rotation settings
 	// Spawn starts a detached `daemon run` (ExecSpawn).
 	Spawn func(ctx context.Context) (Spawned, error)
 	// Signal asks the daemon with pid to stop (SIGTERM).
@@ -308,7 +309,8 @@ func Run(ctx context.Context, o Options) (err error) {
 	// Shared: the notices ops set them, and the poll's notices obey them (A44).
 	mutes := notice.NewMutes()
 	var ops map[string]op
-	if svc := o.newWorkforce(st, ident, idle, starts, in, paths.Dir); svc != nil {
+	svc := o.newWorkforce(st, ident, idle, starts, in, paths.Dir)
+	if svc != nil {
 		ops = workforceOps(svc, ready, o.queued(in), o.marked)
 		maps.Copy(ops, o.noticeOps(in, mutes))
 		maps.Copy(ops, o.newBoardOps(st, in.view))
@@ -335,7 +337,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		stopFocus()
 		focus.Wait()
 	}()
-	stopTeam := o.startTeam(ctx, st, ident, snapshots, idle, starts, views, ready, in, mutes)
+	stopTeam := o.startTeam(ctx, st, ident, snapshots, idle, starts, views, ready, in, mutes, svc)
 	defer stopTeam()
 	o.Logger.Info().Int("pid", os.Getpid()).Uint32("protocol", pong.Protocol).Str("socket", paths.Socket).
 		Int("store_version", st.UserVersion()).Msg("daemon running")
