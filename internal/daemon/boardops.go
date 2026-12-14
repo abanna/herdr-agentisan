@@ -26,6 +26,7 @@ import (
 // caller that is not a team's boss or the dashboard in its boss's place or
 // tab. That is policy, not a boundary: workers run as the same user (A60).
 const (
+	OpBoardPeek = "board.peek"
 	OpBoardRead = "board.read"
 	OpBoardSeen = "board.seen"
 	OpBoardWait = "board.wait"
@@ -50,9 +51,8 @@ var (
 	// ErrNotAllowed means a board op's caller is neither a team's boss nor
 	// the user's dashboard in its boss's place or tab: workers may only post.
 	ErrNotAllowed = errors.New("only a team's boss and the user's dashboard read the board; workers may only post")
-	// ErrSuperseded means a later board wait from the same pane took this
-	// one's place, so restarted waits never stack.
-	ErrSuperseded = errors.New("a later board wait from the same pane took this one's place")
+	// ErrSuperseded means a later wait replaced this boss's or dashboard's wait.
+	ErrSuperseded = errors.New("a later board wait took this one's place")
 	// ErrStopping means the daemon stopped while a board wait waited.
 	ErrStopping = errors.New("the daemon is stopping")
 	// ErrCannotPlace means herdr could not be asked where a caller runs, so
@@ -66,6 +66,19 @@ const (
 	codeSuperseded = "superseded"
 	codeDaemonGone = "daemon_gone"
 )
+
+// BoardPeekRequest pages from an explicit seq, including zero.
+type BoardPeekRequest struct {
+	After *int64 `json:"after"`
+	Limit int    `json:"limit"`
+}
+
+// BoardPeekResult contains only the placed reader and the requested page.
+type BoardPeekResult struct {
+	Project string          `json:"project"`
+	Reader  string          `json:"reader"`
+	Posts   []BoardPostView `json:"posts"`
+}
 
 // BoardReadRequest is board.read's args: at most Limit posts,
 // DefaultBoardLimit when 0. All reads the newest posts, newest first, and
@@ -143,14 +156,12 @@ type placer func(ctx context.Context, p Peer) (boardCaller, error)
 type board struct {
 	st    *store.Store
 	place placer
-	mu    sync.Mutex
-	// waits holds each pane's board wait: a later one closes the earlier's.
-	waits map[string]chan struct{}
+	waits sync.Map // boardCaller (boss by project, dashboard by pane) to chan struct{}
 }
 
 // newBoard serves the board ops on st, each caller placed with place.
 func newBoard(st *store.Store, place placer) *board {
-	return &board{st: st, place: place, waits: map[string]chan struct{}{}}
+	return &board{st: st, place: place}
 }
 
 // boardOps are the board ops on st, each caller placed with place.
@@ -158,6 +169,24 @@ func boardOps(st *store.Store, place placer) map[string]op { return newBoard(st,
 
 func (b *board) ops() map[string]op {
 	ops := map[string]op{
+		OpBoardPeek: {run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			req := BoardPeekRequest{Limit: DefaultBoardLimit}
+			if err := decodeArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if req.After == nil {
+				return nil, fmt.Errorf("%w: after is required", workforce.ErrBadRequest)
+			}
+			who, err := b.place(ctx, peerFrom(ctx))
+			if err != nil {
+				return nil, err
+			}
+			posts, err := b.st.PeekBoard(ctx, who.Project, *req.After, req.Limit)
+			if err != nil {
+				return nil, fmt.Errorf("peek at %q's board: %w", who.Project, err)
+			}
+			return BoardPeekResult{Project: who.Project, Reader: who.Reader, Posts: boardPostViews(posts)}, nil
+		}},
 		OpBoardRead: {run: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var req BoardReadRequest
 			if err := decodeArgs(args, &req); err != nil {
@@ -239,14 +268,19 @@ func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult
 		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
 	}
 	res.Mark, res.Newest = st.Mark, st.Newest
-	res.Posts = make([]BoardPostView, 0, len(posts))
+	res.Posts = boardPostViews(posts)
+	return res, nil
+}
+
+func boardPostViews(posts []store.BoardPost) []BoardPostView {
+	views := make([]BoardPostView, 0, len(posts))
 	for _, p := range posts {
-		res.Posts = append(res.Posts, BoardPostView{
+		views = append(views, BoardPostView{
 			Seq: p.Seq, ID: p.ID, Channel: p.Channel, AuthorKind: p.Author.Kind, Author: p.Author.ID,
 			Kind: p.Kind, Subject: p.Subject, Worker: p.Worker, Body: p.Body, At: p.At,
 		})
 	}
-	return res, nil
+	return views
 }
 
 // seen moves the caller's own mark to req.Upto, only forward and never past
@@ -277,7 +311,7 @@ func (b *board) state(ctx context.Context, who boardCaller) (BoardStateResult, e
 // wait answers once a post past req.After is on the caller's board, at
 // once if one is there already, or once req's timeout passes, counted from
 // the op's start, so a slow placement still ends inside the op's budget. A
-// later wait from the same pane ends it (ErrSuperseded), and so does the
+// later wait for the same boss or dashboard ends it (ErrSuperseded), and so does the
 // daemon stopping (ErrStopping): the server closes only once every op
 // answered.
 func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResult, error) {
@@ -297,8 +331,15 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 	if err != nil {
 		return BoardStateResult{}, err
 	}
-	gone := b.join(who.Pane)
-	defer b.leave(who.Pane, gone)
+	key := boardCaller{Reader: who.Reader, Pane: who.Pane}
+	if who.Reader == store.ReaderBoss {
+		key = boardCaller{Reader: who.Reader, Project: who.Project}
+	}
+	gone := make(chan struct{})
+	if old, ok := b.waits.Swap(key, gone); ok {
+		close(old.(chan struct{}))
+	}
+	defer b.waits.CompareAndDelete(key, gone)
 	for {
 		changed := b.st.BoardChanged()
 		st, err := b.state(ctx, who)
@@ -313,6 +354,9 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		if req.After != nil {
 			after = *req.After
 		}
+		if current, _ := b.waits.Load(key); current != gone {
+			return BoardStateResult{}, ErrSuperseded
+		}
 		if st.Newest > after {
 			return st, nil
 		}
@@ -326,27 +370,6 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		case <-ctx.Done():
 			return BoardStateResult{}, fmt.Errorf("%w: %w", ErrStopping, ctx.Err())
 		}
-	}
-}
-
-// join makes pane's wait the one in force, ending the one before it.
-func (b *board) join(pane string) chan struct{} {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if old, ok := b.waits[pane]; ok {
-		close(old)
-	}
-	ch := make(chan struct{})
-	b.waits[pane] = ch
-	return ch
-}
-
-// leave forgets pane's wait, if it is still ch.
-func (b *board) leave(pane string, ch chan struct{}) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.waits[pane] == ch {
-		delete(b.waits, pane)
 	}
 }
 

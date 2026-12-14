@@ -23,6 +23,8 @@ type Member struct {
 	// Recorded is true when a live workers row binds the pane.
 	Recorded bool   `json:"recorded"`
 	PaneID   string `json:"pane_id"`
+	// Generation is the binding's generation, including zero, absent when unrecorded.
+	Generation *int64 `json:"generation,omitempty"`
 	// Agent is the agent herdr detects, such as "claude"; "" for a shell.
 	Agent string `json:"agent"`
 	// Provider is the agent its row records it was launched as, claude or
@@ -86,6 +88,8 @@ type UnboundWorker struct {
 	// launch (0008 copied the routed provider into every row routing
 	// launched).
 	Provider string `json:"provider,omitempty"`
+	// Generation identifies the binding even when its pane is gone.
+	Generation int64 `json:"generation"`
 }
 
 // StatusResult is team status's answer.
@@ -174,7 +178,7 @@ func unbound(project string, l layout, rows []store.Worker) []UnboundWorker {
 	out := []UnboundWorker{}
 	for _, r := range rows {
 		if r.Project == project && (r.Status == store.StatusLost || !listed[r.TerminalID]) {
-			out = append(out, UnboundWorker{ID: r.LogicalID, Group: r.Group, PaneID: r.PaneID, Status: r.Status, Provider: r.Provider})
+			out = append(out, UnboundWorker{ID: r.LogicalID, Group: r.Group, PaneID: r.PaneID, Status: r.Status, Provider: r.Provider, Generation: r.Generation})
 		}
 	}
 	return out
@@ -189,6 +193,7 @@ func (s *Service) member(w team.Worker, l layout, rows []store.Worker) Member {
 	}
 	if i := slices.IndexFunc(rows, func(r store.Worker) bool { return w.Bound && r.LogicalID == w.ID }); i >= 0 {
 		m.Provider = rows[i].Provider
+		m.Generation = new(rows[i].Generation)
 	}
 	if !w.Bound {
 		if p, ok := l.pane(w.Pane.ID); ok {
