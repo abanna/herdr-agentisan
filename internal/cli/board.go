@@ -35,7 +35,7 @@ func ExitCode(err error) int {
 // workers may only post. Like the workforce commands, stdout is exactly one
 // JSON object on every path, and it exits 1 when refused.
 func newBoardCmd() *cobra.Command {
-	return workforceGroup("board", "Read the team's board, or wait for a post on it (the boss and the user only)", newBoardReadCmd(), newBoardWaitCmd())
+	return workforceGroup("board", "Read the team's board, or wait for a post on it (the boss and the user only)", newBoardReadCmd(), newBoardPeekCmd(), newBoardWaitCmd())
 }
 
 func newBoardReadCmd() *cobra.Command {
@@ -61,6 +61,29 @@ func newBoardReadCmd() *cobra.Command {
 	f.add(c, false)
 	c.Flags().IntVar(&limit, "limit", daemon.DefaultBoardLimit, fmt.Sprintf("at most this many posts, 1 to %d", store.MaxBoardRead))
 	c.Flags().BoolVar(&all, "all", false, "the newest posts, newest first, read or not, moving no mark")
+	return c
+}
+
+func newBoardPeekCmd() *cobra.Command {
+	var f opFlags
+	var after int64
+	var limit int
+	c := &cobra.Command{
+		Use:   "peek --after SEQ",
+		Short: "Read posts after a seq, oldest first, moving no mark",
+		Args:  cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("after") || after < 0 {
+				return badRequest(cmd, errors.New("--after requires a nonnegative seq"))
+			}
+			return f.runOp(cmd, args, daemon.OpBoardPeek, func() (any, error) {
+				return daemon.BoardPeekRequest{After: &after, Limit: limit}, nil
+			})
+		},
+	}
+	f.add(c, false)
+	c.Flags().Int64Var(&after, "after", 0, "required seq, 0 to start at the oldest retained post")
+	c.Flags().IntVar(&limit, "limit", daemon.DefaultBoardLimit, fmt.Sprintf("at most this many posts, 1 to %d", store.MaxBoardRead))
 	return c
 }
 

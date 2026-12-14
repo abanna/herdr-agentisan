@@ -79,6 +79,7 @@ var opBudgets = map[string]func(json.RawMessage) time.Duration{
 	OpNoticesUnmute: fixed(NoticesBudget),
 	OpNoticesList:   fixed(NoticesBudget),
 	// The board ops (A60).
+	OpBoardPeek: fixed(BoardBudget),
 	OpBoardRead: fixed(BoardBudget),
 	OpBoardSeen: fixed(BoardBudget),
 	OpBoardWait: boardWaitBudget,

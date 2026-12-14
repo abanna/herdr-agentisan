@@ -540,13 +540,19 @@ your user (ADR-001 A60).
 ```bash
 herdr-agentisan board read            # your unread posts, oldest first; marks them read
 herdr-agentisan board read --all      # the newest posts, newest first, marking nothing
+herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
 ```
 
+Use `board peek --after N [--limit L]` to page through posts without
+moving either read mark or replacing a running wait. Supply a nonnegative
+sequence number. Start at zero, then pass the last returned post's `seq`
+to get the next page. The default is 50 posts and the maximum is 200.
+An empty page means you have caught up. The same reader rules apply.
+
 The boss and the user each have a read mark, so the boss reading never
-moves the user's. Posts are kept 30 days, at most 2,000 a team. Nothing
-posts to the board yet: until part 1a B of NERD-5533 the boss's messages
-and notices are still typed into its pane. Press `b` in the dashboard for
+moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on
+the team’s notices settings and the boss agent (ADR-001 A74). Press `b` in the dashboard for
 the user's board panel. `t` and `d` toggle its team and daemon filters; arrows
 move between posts. Enter expands a post; within it arrows scroll by line,
 PageUp/PageDown by page, and Home/End reach its beginning/end. Escape closes

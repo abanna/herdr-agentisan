@@ -205,7 +205,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the `notices.*` ops (`noticeops.go`). It serves each team's board
   to its boss and the user's dashboard alone (`boardops.go`, A60), each
   caller placed by the kernel's peer credentials (`peer_linux.go`,
-  `peer_darwin.go`) and its process ancestry; `board.seen` moves only the
+  `peer_darwin.go`) and its process ancestry. `board peek --after N`
+  (`board.peek`) pages forward without moving either mark or replacing a
+  wait. `board.seen` moves only the
   caller's own read mark, forward and never past the newest post, and each
   snapshot carries the user's unread count, when there is one. It keeps
   herdr's agent view on the focused team, which focus events and the poll
@@ -383,8 +385,8 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with its post at the prune, and of the messages waiting in a boss's
   inbox, one record per project and boss that a later one replaces
   (`boardack.go`, migration 0012, A74), dormant until PR 3c: nothing writes
-  either table, and `ReadBoard` and `LatestPosts` read one primary-key
-  lookup per post they return, which `board.read` does not serve. On a
+  either table, and `ReadBoard`, `PeekBoard` and `LatestPosts` make one primary-key
+  lookup per post. Neither `board.read` nor `board.peek` serves that field. On a
   write to a boss's inbox, the queue writers read `board_held_acks` to stamp
   the row past that boss's latest held cutoff across projects. Every
   post wakes each `board wait`; `BoardPending` counts what a boss has left
