@@ -115,6 +115,10 @@ post follows in the next pass, within a few seconds; a backlog goes in
 batches of 100, in passes back to back. Run `herdr-agentisan
 board wait` in the background, and `board read` when it ends.
 
+A project's boss has one active wait across all its panes. Starting another
+ends the earlier wait with `superseded`. Each dashboard pane and each
+other project's boss keep their own waits.
+
 Direct notices post in batches of 100, with long bodies split and one
 `undelivered` post per refusal. A typed claim or undrained queue sends
 the flush to a fresh inbox row for dispatch under A74.

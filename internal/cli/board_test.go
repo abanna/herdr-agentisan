@@ -27,6 +27,7 @@ func TestBoardAsksTheDaemon(t *testing.T) {
 		sent  string
 		exit  int
 	}{
+		"peek":                {args: []string{"board", "peek", "--after", "7", "--limit", "3"}, reply: `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[]}}`, sent: `{"v":1,"op":"board.peek","args":{"after":7,"limit":3}}`},
 		"read":                {args: []string{"board", "read"}, reply: read, sent: `{"v":1,"op":"board.read","args":{"limit":50}}`},
 		"read all":            {args: []string{"board", "read", "--all", "--limit", "5"}, reply: read, sent: `{"v":1,"op":"board.read","args":{"limit":5,"all":true}}`},
 		"read, refused":       {args: []string{"board", "read"}, reply: refused, sent: `{"v":1,"op":"board.read","args":{"limit":50}}`, exit: 1},
@@ -117,4 +118,24 @@ func TestBoardHelp(t *testing.T) {
 			assert.Contains(t, out, w, cmd)
 		}
 	}
+}
+
+func TestBoardPeekRequiresAfterAndSendsZero(t *testing.T) {
+	t.Parallel()
+	for _, flags := range [][]string{nil, {"--after", "-1"}, {"--after", "oops"}, {"--after", "9223372036854775808"}, {"--after", "0", "--all"}} {
+		e := newDaemonEnv(t)
+		asked := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
+		out, _, err := runOut(t, e.lookup(nil), append([]string{"board", "peek"}, flags...)...)
+		assert.Equal(t, 1, cli.ExitCode(err))
+		assert.Contains(t, out, "bad_request")
+		assert.Empty(t, asked)
+	}
+	e := newDaemonEnv(t)
+	const reply = `{"ok":false,"error":{"code":"unknown_op","message":"old daemon"}}`
+	sent := fakeDaemon(t, e, reply)
+	out, _, err := runOut(t, e.lookup(nil), "board", "peek", "--after", "0")
+	assert.Equal(t, 1, cli.ExitCode(err))
+	assert.JSONEq(t, reply, out)
+	require.Len(t, sent, 1)
+	assert.JSONEq(t, `{"v":1,"op":"board.peek","args":{"after":0,"limit":50}}`, <-sent)
 }
