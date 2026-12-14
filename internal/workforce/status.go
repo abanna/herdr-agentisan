@@ -235,3 +235,55 @@ func occupied(pr team.Project, typ string) int {
 	}
 	return n
 }
+
+// WorkerCtxResult keeps unknown counts and ages distinct from zero.
+type WorkerCtxResult struct {
+	Ctx     *int   `json:"ctx"`
+	AgeS    *int64 `json:"age_s"`
+	Soft    int    `json:"soft"`
+	Hard    int    `json:"hard"`
+	Ceiling int    `json:"ceiling"`
+}
+
+// WorkerCtx reads the confirmed worker pane, never an inherited worker ID.
+func (s *Service) WorkerCtx(ctx context.Context, caller string) (WorkerCtxResult, error) {
+	var res WorkerCtxResult
+	if caller == "" {
+		return res, fmt.Errorf("%w: no caller pane confirmed", ErrBadRequest)
+	}
+	teams, err := s.teams()
+	if err != nil {
+		return res, err
+	}
+	l, err := s.readLayout(ctx)
+	if err != nil {
+		return res, err
+	}
+	pane, ok := l.pane(caller)
+	if !ok {
+		return res, fmt.Errorf("%w: caller pane %s is gone", ErrPaneChanged, caller)
+	}
+	rows, err := s.Store.Workers(ctx)
+	if err != nil {
+		return res, fmt.Errorf("read workers: %w", err)
+	}
+	place, worker, err := member(pane, teamsIn(teams, l, rows))
+	if err != nil {
+		return res, err
+	}
+	if err := s.provePane(ctx, pane); err != nil {
+		return res, err
+	}
+	ts := s.Rotations.For(place.Project).For(place.Group)
+	if len(ts) != 3 {
+		return res, fmt.Errorf("%w: missing rotation thresholds", ErrConfig)
+	}
+	res.Soft, res.Hard, res.Ceiling = ts[0], ts[1], ts[2]
+	res.Ctx = s.member(worker, l, rows).Ctx
+	at := worker.Pane.CtxAt
+	if age := s.now().Sub(at); res.Ctx != nil && !at.IsZero() && age >= 0 {
+		seconds := int64(age / time.Second)
+		res.AgeS = &seconds
+	}
+	return res, nil
+}

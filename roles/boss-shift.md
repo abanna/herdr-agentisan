@@ -40,6 +40,10 @@ to the outgoing boss. Keep input out of the outgoing pane.
 
 ## Outgoing boss
 
+Include this in worker briefs. Run `herdr-agentisan worker ctx` in your pane
+for measured context, report age in seconds and rotation thresholds. Tell
+the boss if the reading is unknown or unavailable. Never estimate it.
+
 Update the shift board and standing facts with sources, and route urgent work
 before opening. Wait for the account with the team script's `wait`; it answers
 `published` with the account's `text` and `sha256`. Review that `text`: the file
