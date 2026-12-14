@@ -130,15 +130,18 @@ this long after that (its budget, plus 15 s):
 Until then run nothing that changes the same group, worker or board. Then
 read, and act only on what you read:
 
-- `worker retire <id>`: run `team status`. If it no longer lists `<id>`,
-  the retire happened: never run it again, since a repeat can close another
-  pane left in that worker's tab. If it lists `<id>` with its pane, the
-  retire did nothing, and you may run it again.
+- `worker retire <id>`: run `team status` and find the members with id
+  `<id>`. Only one with `"recorded": true` is the worker (a live row binds
+  its pane): if there is one, the retire did nothing, and you may run it
+  again. If none has `"recorded": true`, the retire happened, even when a
+  member `<id>` with `"recorded": false` is listed (a pane left in the
+  worker's tab, listed by the tab's label): never run it again, since a
+  repeat closes that pane (#245).
 - `worker spawn`: read the group with `team status` before every spawn.
   Once the spawn has settled, run `team status` twice at least 5 s apart
-  (the daemon checks herdr every 3 s). When both agree, compare the group,
-  its `unbound` rows included, with your read from before: what is new is
-  the first spawn's. Spawn only seats still missing, within your authority.
+  (the daemon checks herdr every 3 s). When both agree, compare the group's
+  members with `"recorded": true`, and its `unbound` rows, with your read
+  from before: what is new is the first spawn's. Spawn only seats still missing, within your authority.
   Without a read from before, you cannot tell: stop, and tell the user what
   the group holds now.
 - `team up`: repeat `team up`, never `worker spawn`: it fills only the

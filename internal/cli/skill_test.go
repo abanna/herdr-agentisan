@@ -13,6 +13,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/skillinstall"
+	"github.com/abanna/herdr-agentisan/internal/workforce"
 	"github.com/abanna/herdr-agentisan/skills"
 )
 
@@ -69,4 +70,20 @@ func TestSkillSettleTimesMatchTheDaemon(t *testing.T) {
 		assert.GreaterOrEqual(t, settled, least, row)
 		assert.Less(t, settled, least+time.Minute, row)
 	}
+}
+
+// TestSkillRetireRuleNamesTheStatusField: the skill lets a retire be
+// repeated only when team status lists the id with "recorded": true, the
+// field workforce.Member encodes for a live row binding the pane (#245).
+func TestSkillRetireRuleNamesTheStatusField(t *testing.T) {
+	t.Parallel()
+	page, err := skills.FS.ReadFile("herdr-workforce/SKILL.md")
+	require.NoError(t, err)
+	_, section, _ := strings.Cut(string(page), "## After an unknown outcome\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	assert.Contains(t, section, "`\"recorded\": true`")
+	assert.Contains(t, section, "`\"recorded\": false`")
+	raw, err := json.Marshal(workforce.Member{ID: "ha-coder-1", Recorded: true})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"recorded":true`)
 }
