@@ -1,11 +1,11 @@
 package skillinstall_test
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,16 +109,76 @@ func TestInstallNamesTheFolderToRemove(t *testing.T) {
 	assert.Equal(t, map[string]string{"SKILL.md": "theirs"}, installed(t, dest))
 }
 
-// TestInstallLeavesNothingOnAFailedPublish: a publish whose rename fails
-// leaves no skill folder and removes its temp folder.
+// TestInstallLeavesNothingOnAFailedPublish: a rename refused as on a
+// filesystem without no-replace is a publish error, not occupied, and leaves
+// no skill folder and no temp folder.
 func TestInstallLeavesNothingOnAFailedPublish(t *testing.T) {
-	project := t.TempDir()
-	skillinstall.SetRename(t, func(string, string) error { return errors.New("denied") })
-	_, err := skillinstall.Install(project)
-	require.Error(t, err)
-	entries, err := os.ReadDir(filepath.Join(project, ".claude", "skills"))
-	require.NoError(t, err)
-	assert.Empty(t, entries, "no skill folder and no temp folder left")
+	for _, errno := range []error{syscall.EINVAL, syscall.ENOSYS, syscall.ENOTSUP} {
+		project := t.TempDir()
+		skillinstall.SetRename(t, func(string, string) error { return errno })
+		_, err := skillinstall.Install(project)
+		require.ErrorIs(t, err, errno)
+		assert.NotErrorIs(t, err, skillinstall.ErrOccupied)
+		entries, err := os.ReadDir(filepath.Join(project, ".claude", "skills"))
+		require.NoError(t, err)
+		assert.Empty(t, entries, "no skill folder and no temp folder left")
+	}
+}
+
+// TestInstallRefusesAFolderMadeBeforePublication: an empty folder or a file
+// another process makes at the destination after the check is refused as
+// occupied, naming it, and left as it was.
+func TestInstallRefusesAFolderMadeBeforePublication(t *testing.T) {
+	for name, made := range map[string]func(string) error{
+		"empty folder": func(p string) error { return os.Mkdir(p, 0o750) },
+		"file":         func(p string) error { return os.WriteFile(p, []byte("theirs"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := t.TempDir()
+			dest := filepath.Join(project, ".claude", "skills", skillinstall.Name)
+			publish := skillinstall.Rename()
+			skillinstall.SetRename(t, func(stage, to string) error {
+				require.NoError(t, made(to))
+				return publish(stage, to)
+			})
+			_, err := skillinstall.Install(project)
+			require.ErrorIs(t, err, skillinstall.ErrOccupied)
+			assert.Contains(t, err.Error(), dest+" exists")
+			if info, serr := os.Lstat(dest); assert.NoError(t, serr) && info.IsDir() {
+				assert.Empty(t, installed(t, dest), "the empty folder stays empty")
+			} else {
+				raw, rerr := os.ReadFile(dest)
+				assert.Equal(t, "theirs", string(raw), rerr)
+			}
+		})
+	}
+}
+
+// TestInstallRefusesAProjectThatResolvesElsewhere: a name the kernel takes
+// to another folder than its cleaned form (a symlink, then ..) is refused,
+// naming both, and nothing is written in either.
+func TestInstallRefusesAProjectThatResolvesElsewhere(t *testing.T) {
+	root := t.TempDir()
+	home, src := filepath.Join(root, "home"), filepath.Join(root, "work", "app", "src")
+	require.NoError(t, os.MkdirAll(home, 0o750))
+	require.NoError(t, os.MkdirAll(src, 0o750))
+	link := filepath.Join(home, "app-src")
+	require.NoError(t, os.Symlink(src, link))
+	for name, tc := range map[string]struct{ cwd, pwd, arg string }{
+		"absolute":                       {root, root, link + "/.."},
+		"relative":                       {home, home, "app-src/.."},
+		"working folder entered by link": {src, link, ".."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(tc.cwd)
+			t.Setenv("PWD", tc.pwd)
+			_, err := skillinstall.Install(tc.arg)
+			require.ErrorIs(t, err, skillinstall.ErrProject)
+			assert.Contains(t, err.Error(), home+", named "+tc.arg)
+			assert.NoDirExists(t, filepath.Join(home, ".claude"))
+			assert.NoDirExists(t, filepath.Join(root, "work", "app", ".claude"))
+		})
+	}
 }
 
 // TestInstallHasOneWinner: of simultaneous installs, one wins and the rest

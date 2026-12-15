@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/abanna/herdr-agentisan/skills"
 )
@@ -28,14 +27,18 @@ var (
 	ErrOccupied = errors.New("the skill's folder already exists")
 )
 
-// rename publishes; a test makes it fail.
-var rename = os.Rename
+// rename publishes and never replaces; a test wraps it.
+var rename = renameNoReplace
 
 // Install writes the skill into projectDir's .claude/skills and returns its
 // folder's absolute path. It stages the files in a temp folder beside the
-// destination and publishes them with one rename, which refuses an existing
-// folder: of two installs at once, the second's rename finds the first's
-// folder and is refused as occupied. On an error the temp folder is removed.
+// destination and publishes them with one rename that refuses anything at the
+// destination, made before or after the check, as occupied: of two installs
+// at once, the second is refused. A filesystem or system without such a
+// rename publishes nothing. A name the kernel takes to another folder than
+// its cleaned form (a symlink, then ..) is refused. On an error the temp
+// folder is removed. Limit: .claude or its skills folder swapped for a
+// symlink after its check, by the same user, is followed.
 func Install(projectDir string) (string, error) {
 	if projectDir == "" {
 		return "", fmt.Errorf("%w: none named", ErrProject)
@@ -44,8 +47,10 @@ func Install(projectDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrProject, err)
 	}
-	if info, err := os.Stat(project); err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w: %s", ErrProject, project)
+	info, err := os.Stat(project)
+	named, nerr := os.Stat(projectDir)
+	if err != nil || nerr != nil || !info.IsDir() || !os.SameFile(named, info) {
+		return "", fmt.Errorf("%w: %s, named %s, is no folder or not the one the name reaches", ErrProject, project, projectDir)
 	}
 	skillsDir := filepath.Join(project, ".claude", "skills")
 	for _, dir := range []string{filepath.Dir(skillsDir), skillsDir} {
@@ -83,7 +88,7 @@ func Install(projectDir string) (string, error) {
 		return "", fmt.Errorf("stage the skill: %w", err)
 	}
 	if err := rename(stage, dest); err != nil {
-		if errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTEMPTY) {
+		if errors.Is(err, fs.ErrExist) {
 			return "", occupied
 		}
 		return "", fmt.Errorf("publish %s: %w", dest, err)
