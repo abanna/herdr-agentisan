@@ -254,10 +254,6 @@ func SystemStat() StatFunc {
 	return stat
 }
 
-// SystemHasChildren reports whether a process has a child in any state,
-// stopped included, from the kernel (GitHub #217); unsupported but on Linux.
-func SystemHasChildren() func(pid int) (bool, error) { return systemHasChildren }
-
 // SystemCmdline is the reader SelfLineage's lineage reads arguments through
 // for CheckCodexHost, nil on an OS with no process table reader.
 func SystemCmdline() CmdlineFunc {

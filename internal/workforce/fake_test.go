@@ -105,12 +105,6 @@ type fakePane struct {
 	kind                  string
 	fg                    bool
 	label                 string
-	// program is the name pane.process_info answers for the foreground
-	// process; "" answers zsh, a bare shell's (GitHub #217).
-	program string
-	// argv is the argv pane.process_info answers for it; nil answers a
-	// bare shell's, as herdr starts it (GitHub #217).
-	argv []string
 	// shell is the pid pane.process_info answers for the pane's shell; 0
 	// answers 100, every pane's shell unless a test tells them apart.
 	shell int
@@ -522,14 +516,7 @@ func (f *fakeHerdr) answer(r herdrtest.Request) herdrtest.Reply {
 		if pane.fg {
 			fg = 200
 		}
-		// herdr 0.9.5 lists the foreground job's processes: a bare shell's
-		// is the shell alone (GitHub #217).
-		argv := pane.argv
-		if argv == nil {
-			argv = []string{"/usr/bin/zsh"}
-		}
-		procs := []map[string]any{{"pid": fg, "name": cmp.Or(pane.program, "zsh"), "argv": argv}}
-		return herdrtest.Reply{Result: map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": pane.id, "shell_pid": shell, "foreground_process_group_id": fg, "foreground_processes": procs}}}
+		return herdrtest.Reply{Result: map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": pane.id, "shell_pid": shell, "foreground_process_group_id": fg}}}
 	case "pane.wait_for_output":
 		id := str("pane_id")
 		f.waits[id]++
@@ -634,8 +621,6 @@ func newFixture(t *testing.T, config string) *fixture {
 		// Every shell started at tick 1, as shellWorker's rows record it.
 		StartTime: func(int) (uint64, error) { return 1, nil },
 		ReadyPoll: time.Millisecond, BusyWindow: 2 * time.Second, HandoffPoll: time.Millisecond,
-		// No shell has children unless a test says so (GitHub #217).
-		HasChildren: func(int) (bool, error) { return false, nil },
 	}
 	return f
 }

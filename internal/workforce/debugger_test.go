@@ -351,7 +351,7 @@ func TestRetireADebugger(t *testing.T) {
 	f.bindRow(t, "ha-debugger-2", settings.DebuggerType, "w10:p99")
 	res, err = f.svc.Retire(t.Context(), workforce.RetireRequest{Target: "ha-debugger-2", AfterHandoff: true})
 	require.NoError(t, err)
-	assert.Equal(t, workforce.RetireResult{ID: "ha-debugger-2", Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed."}, res)
+	assert.Equal(t, workforce.RetireResult{ID: "ha-debugger-2", Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-debugger-2 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 }
 
 // TestSpawnPutsTheTurnHooksInTheDebuggersFence: a spawned debugger's one

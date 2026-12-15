@@ -2,7 +2,6 @@ package workforce
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,10 +18,6 @@ import (
 type RetireRequest struct {
 	Target       string `json:"target"`
 	AfterHandoff bool   `json:"after_handoff,omitempty"`
-	// CloseRestored is the current terminal of a lost worker's restored
-	// shell, a JSON string, which retire closes with its tab (GitHub #217):
-	// absent for none; null and "" are refused, never read as none.
-	CloseRestored json.RawMessage `json:"close_restored,omitempty"`
 }
 
 // Retire outcomes.
@@ -40,6 +35,11 @@ const (
 	// OutcomeAlreadyRetired is a logical id retired before.
 	OutcomeAlreadyRetired = "already_retired"
 )
+
+// msgNoTabClosed is a plain retire's word to the boss on a row bound to no
+// pane, with its id and project (GitHub #217). It names the tab by its label
+// alone, read from nothing, so it never points at a pane.
+const msgNoTabClosed = "Worker row retired. No tab was closed. If a tab labelled %s is still open in workspace %s, close it by hand once you see it holds nothing."
 
 // RetireResult is worker retire's answer.
 type RetireResult struct {
@@ -93,9 +93,6 @@ type target struct {
 func (s *Service) Retire(ctx context.Context, req RetireRequest) (RetireResult, error) {
 	if strings.TrimSpace(req.Target) == "" {
 		return RetireResult{}, fmt.Errorf("%w: retire needs a logical id or a pane id", ErrBadRequest)
-	}
-	if req.CloseRestored != nil {
-		return s.retireRestored(ctx, req)
 	}
 	tg, done, err := s.resolveTarget(ctx, req.Target)
 	if err != nil || done != nil {
@@ -169,7 +166,7 @@ func (s *Service) retireTarget(ctx context.Context, tg target, gone, replaced bo
 		if err := s.endRow(ctx, tg.row, store.StatusRetired); err != nil {
 			return RetireResult{}, err
 		}
-		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound, Message: msgNoTabClosed}, nil
+		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound, Message: fmt.Sprintf(msgNoTabClosed, tg.id, tg.row.Project)}, nil
 	case tg.unlisted || gone:
 		return s.markGone(ctx, tg)
 	case tg.row == nil && !replaced:

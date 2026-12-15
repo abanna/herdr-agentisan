@@ -321,7 +321,6 @@ func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleCl
 		Starts:         starts,
 		Now:            o.Now,
 		StartTime:      o.Hooks.StartTime,
-		HasChildren:    o.Hooks.HasChildren,
 		Preflight:      o.Hooks.Preflight,
 		CodexHooks:     o.Team.CodexHooks,
 		CodexTurnHooks: o.Team.CodexTurnHooks,

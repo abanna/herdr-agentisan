@@ -41,9 +41,6 @@ type Member struct {
 	Ctx   *int   `json:"ctx"`
 	Item  string `json:"item"`
 	Stage string `json:"stage"`
-	// TerminalID is the current terminal of a shell no row binds, which
-	// worker retire --close-restored selects (GitHub #217); "" otherwise.
-	TerminalID string `json:"terminal_id,omitempty"`
 	// IdleS is how long the pane has been idle or done, in seconds, as
 	// far as this daemon has seen; null when it is not at rest, or when
 	// the poll does not time its team: the poll reads the teams once, at
@@ -200,9 +197,6 @@ func (s *Service) member(w team.Worker, l layout, rows []store.Worker) Member {
 		if p, ok := l.pane(w.Pane.ID); ok {
 			if label := l.tabLabel(p.TabID); label != "" {
 				m.ID = label
-			}
-			if w.Pane.Agent == "" {
-				m.TerminalID = p.TerminalID
 			}
 		}
 	}

@@ -102,8 +102,6 @@ type Hooks struct {
 	// report.SystemStat (/proc on Linux, sysctl on darwin). With none, a
 	// holder is checked by pid alone.
 	StartTime func(pid int) (uint64, error)
-	// HasChildren reads a process's children; report.SystemHasChildren (Linux).
-	HasChildren func(pid int) (bool, error)
 	// Preflight is the check a spawn's repo must pass before any pane opens
 	// (A34); nil means preflight.HostCheck.
 	Preflight preflight.Check
@@ -182,9 +180,6 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Hooks.StartTime == nil {
 		o.Hooks.StartTime = startTimeFrom(report.SystemStat())
-	}
-	if o.Hooks.HasChildren == nil {
-		o.Hooks.HasChildren = report.SystemHasChildren()
 	}
 	if o.Hooks.StartedAt == nil {
 		o.Hooks.StartedAt = report.SystemStartedAt()
