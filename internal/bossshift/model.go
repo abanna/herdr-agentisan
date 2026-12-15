@@ -33,6 +33,7 @@ type ModelVerdict struct {
 	Requested string `json:"requested_model"`
 	Observed  string `json:"observed_model"`
 	Reason    string `json:"reason"`
+	Program   string `json:"program,omitempty"` // argv[0] of a process that carries the id but is no Claude
 	PID       uint32 `json:"pid"`
 	Start     uint64 `json:"start"`
 }
@@ -81,10 +82,14 @@ func checkModel(ctx context.Context, c herdr.Client, target Candidate, stat repo
 	if err != nil {
 		return v.unavailable(err)
 	}
-	claude := soleClaude(info.ForegroundProcesses)
+	claude, program := findClaude(info.ForegroundProcesses, target.SessionID)
 	pid := claude.PID
 	if info.PaneID != target.Pane {
 		return v.refuse("candidate_changed")
+	}
+	if pid == 0 && program != "" {
+		v.Program = program
+		return v.refuse("unrecognised_process")
 	}
 	if pid == 0 || stat == nil || wall == nil {
 		return v.refuse("claude_unavailable")
@@ -149,12 +154,41 @@ func checkModel(ctx context.Context, c herdr.Client, target Candidate, stat repo
 	return v, nil
 }
 
+// isClaude: Claude Code runs as claude, or as claude.exe when a launcher script runs it by path.
+func isClaude(p herdr.Process) bool {
+	name := filepath.Base(p.Argv[0])
+	return name == claudeProgram || name == claudeProgram+".exe"
+}
+
+// findClaude is the Claude that carries the launch's --session-id; the program
+// name is secondary. If only a non-Claude carries it, program is its argv[0].
+// If none does, the sole Claude by name, whose id check then fails.
+func findClaude(procs []herdr.Process, id string) (found herdr.Process, program string) {
+	for _, p := range procs {
+		if p.PID == 0 || !hasSessionID(p.Argv, id) {
+			continue
+		}
+		if !isClaude(p) {
+			program = p.Argv[0]
+			continue
+		}
+		if found.PID != 0 {
+			return herdr.Process{}, ""
+		}
+		found = p
+	}
+	if found.PID == 0 && program == "" {
+		return soleClaude(procs), ""
+	}
+	return found, program
+}
+
 // soleClaude is the one Claude among the pane's foreground processes, or the
 // zero Process when there is none or more than one.
 func soleClaude(procs []herdr.Process) herdr.Process {
 	var found herdr.Process
 	for _, p := range procs {
-		if p.PID == 0 || len(p.Argv) == 0 || filepath.Base(p.Argv[0]) != claudeProgram {
+		if p.PID == 0 || len(p.Argv) == 0 || !isClaude(p) {
 			continue
 		}
 		if found.PID != 0 {

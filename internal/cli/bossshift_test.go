@@ -95,6 +95,7 @@ func TestBossModelReadbackRejectsLaunchFallbackAndStaleToken(t *testing.T) {
 			verdict := oneJSONObject(t, out)
 			require.Equal(t, tc.reason, verdict["reason"])
 			require.Equal(t, tc.requested, verdict["requested_model"])
+			require.NotContains(t, verdict, "program")
 			if tc.reason != "candidate_changed" {
 				require.Equal(t, tc.model, verdict["observed_model"])
 				require.Equal(t, float64(os.Getpid()), verdict["pid"], "record the process even when the model is missing")
@@ -112,6 +113,34 @@ func TestBossModelReadbackRejectsLaunchFallbackAndStaleToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+// #274: a process that carries the session id but is no Claude is named in the
+// verdict, with a hint that does not say to wait.
+func TestShiftCheckModelNamesAnUnrecognisedProcess(t *testing.T) {
+	t.Parallel()
+	srv := herdrtest.Start(t, func(req herdrtest.Request) herdrtest.Reply {
+		switch req.Method {
+		case "agent.get":
+			agent := herdr.Agent{PaneID: "p", TerminalID: "term", Name: "next", Agent: "claude"}
+			return herdrtest.Reply{Result: map[string]any{"type": "agent_info", "agent": agent}}
+		case "pane.process_info":
+			info := herdr.ProcessInfo{PaneID: "p", ForegroundProcesses: []herdr.Process{
+				{PID: 100, Argv: []string{"/usr/bin/node", "--session-id", "launch-1"}},
+			}}
+			return herdrtest.Reply{Result: map[string]any{"type": "pane_process_info", "process_info": info}}
+		default:
+			return herdrtest.Reply{}
+		}
+	})
+	lookup := func(key string) (string, bool) { return srv.Path, key == "HERDR_SOCKET_PATH" }
+	out, _, err := runOut(t, lookup, "boss", "shift", "check-model", "--pane=p", "--terminal=term", "--name=next",
+		"--model=fable", "--launched-at=1", "--session-id=launch-1")
+	verdict := oneJSONObject(t, out)
+	require.Equal(t, "unrecognised_process", verdict["reason"])
+	require.Equal(t, "/usr/bin/node", verdict["program"])
+	require.ErrorContains(t, err, "is not a Claude")
+	require.NotContains(t, err.Error(), "wait for Claude")
 }
 
 // NERD-5262: exercise the real adapter on the frozen preimage with isolated
