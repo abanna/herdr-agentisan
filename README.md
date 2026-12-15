@@ -560,8 +560,10 @@ post's `seq` to get the next page. The default is 50 posts and the maximum
 is 200 a page; paging reaches back to the oldest post kept (30 days, at
 most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
-`board read --all` is the same read from the newest post, kept for older
-skill text until #270 removes it.
+`board read --all` is the same read from the newest post. It stays for the
+recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit
+200`) until #270 removes it; the plugin's own skill page recovers with
+`board peek --after`.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on
@@ -976,7 +978,12 @@ Without a list, or off Linux, no slots are shown. The boss's `up 2h14m` counts
 from when the boss's agent process started (A47), so it survives a daemon
 restart and a `/clear`, while a new session or a handoff to another pane
 starts it again. Where that start cannot be read, as off Linux and darwin, no
-runtime is shown.
+runtime is shown. After its status the boss line names the boss's model: a
+Claude id `claude-<family>-<major>-<minor>` as `<family> <major>.<minor>`
+(`opus 5.5` for `claude-opus-5-5`, a mark such as `[1m]` kept), any other
+id as reported, each cut to 16 cells; before one is reported, the agent herdr
+detects, dim (#280). On a narrow line it gives way after the stage, before the
+item.
 
 ## The team's line in herdr's tab bar
 

@@ -236,7 +236,8 @@ Check a board command directly with `herdr-agentisan board wait --help` (or
     before you read again. A read can move your mark and still fail.
 - Another program in your tab can read the board as you do (ADR-001 A60),
   and every read moves the one mark you share: a post it takes never
-  reaches you, and no answer shows that it was taken (#232). At each
+  reaches you. No answer names what was taken: the `mark` that `board wait`
+  and `board read` report shows only that your mark moved (#232). At each
   session start, tell the user so, in your final message of the turn and
   also where your team keeps what waits on the user, if it keeps such a
   place.
@@ -268,7 +269,8 @@ herdr-agentisan board wait
 | --- | --- |
 | `board wait [--timeout <d>]` | Ends when a post past your read mark is on the board, at once if one is there already. `--timeout` defaults to 30m, at most 6h. Leave `--after` unset: it defaults to your read mark |
 | `board read [--limit <n>]` | Your unread posts, oldest first, and moves your read mark past them. `more` is how many are left. `--limit` defaults to 50, from 1 to 200 |
-| `board peek --after <seq> [--limit <n>]` | The posts after that seq, oldest first, read or not. It moves no mark and takes no wait. A page shorter than `--limit` is the end. `--limit` defaults to 50, from 1 to 200 |
+| `board peek --after <seq> [--limit <n>]` | The posts after that seq, oldest first, read or not. It moves no mark and takes no wait. A page shorter than `--limit` is the end. `--limit` defaults to 50, from 1 to 200. Always give `--after`: a daemon built before #276, such as 00fec10, refuses a peek without it (`bad_request`), and one built before #257 has no peek (`unknown_op`) |
+| `board read --all [--limit <n>]` | The newest posts, newest first, read or not. It moves no mark and reports your `mark`. It shows at most 200 and cannot page, so it never replaces the peek in [A lost board read](#a-lost-board-read). It is the recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit 200`), and runs on every build until #270 removes it |
 | `daemon health` | Answers while the daemon is up |
 
 ### Read the result
@@ -292,9 +294,11 @@ and `board read` both report it. Call it `L`. A lost read may have taken the
 posts with `seq` above `L`.
 
 1. Tell the user now that posts after `L` may be missing: the board drops
-   posts (see above), and no command shows what a lost read took. Name `L`,
+   posts (see above), and no command lists what a lost read took. Name `L`,
    in your final message of the turn and also where your team keeps what
-   waits on the user, if it keeps such a place.
+   waits on the user, if it keeps such a place. On a build with #276 the
+   peek in step 3 also answers your `mark`: the posts between `L` and it
+   never reached you.
 2. Wait 25 s from when the lost read ended: until it has settled it may
    still move your mark.
 3. Run `herdr-agentisan board peek --after L --limit 200`, then again with
