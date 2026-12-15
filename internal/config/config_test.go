@@ -21,7 +21,6 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, "development", cfg.Env)
 	assert.Equal(t, "info", cfg.LogLevel)
 	assert.Equal(t, "console", cfg.LogFormat)
-	assert.False(t, cfg.IsProduction())
 
 	assert.Equal(t, "herdr-agentisan", cfg.ServiceName)
 	assert.Empty(t, cfg.OTLPEndpoint, "tracing export must be off until a collector is named")
@@ -40,7 +39,7 @@ func TestLoadReadsEnvironment(t *testing.T) {
 
 	assert.Equal(t, "debug", cfg.LogLevel)
 	assert.Equal(t, "json", cfg.LogFormat)
-	assert.True(t, cfg.IsProduction())
+	assert.Equal(t, "production", cfg.Env)
 }
 
 func TestLoadReadsTelemetryEnvironment(t *testing.T) {
@@ -110,7 +109,7 @@ func TestProductionNeedsNoAPIToken(t *testing.T) {
 
 	cfg, err := config.Load()
 	require.NoError(t, err)
-	assert.True(t, cfg.IsProduction())
+	assert.Equal(t, "production", cfg.Env)
 }
 
 // TestLoadEnvironmentClasses walks what Load observes besides explicit
