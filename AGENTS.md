@@ -482,7 +482,10 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   herdr's tab
   bar (`tabbar.go`, A41), which `status line` prints, with its
   `tab_bar_right` entry `docs/config/herdr-tab-bar.example.toml`, for herdr's
-  own config (`TestTabBarSnippet` in `internal/cli` runs it). Goldens in
+  own config (`TestTabBarSnippet` in `internal/cli` runs it), and the boss's
+  wake as one block of text (`digest.go`, #267: PRs, seats, test slots),
+  which `team digest` prints from the `snapshot` op through `runOpThen`'s
+  text render, so it calls neither herdr nor GitHub and reads no board. Goldens in
   `testdata/` (`go test ./internal/dashboard/ -update`, then read every one).
 - `internal/devctl/` — the `devctl` cobra tree. It selects packages for
   each race test shard, enforces the coverage floor, checks that packages
@@ -500,6 +503,11 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   state through `convergence.read_state`; each failure is a sentinel.
   `herdr-agentisan stage read` is its caller. `bundletest` is the stand-in
   server (the test binary run again, answering with captured 0.19.0 replies).
+- `skills/` and `internal/skillinstall/` — the herdr-workforce skill the
+  plugin ships (#219), embedded (`skills.FS`), and `skill install
+  --project-dir`, which writes it to `<project>/.claude/skills` create-only:
+  it refuses a folder already there, reads no file of the bundle, and
+  publishes a staged temp folder with one rename.
 - `internal/config/` — environment-backed config. No secret has a default.
   Also carries build provenance (`Version`, `Commit`, injected at link time):
   it is configuration resolved from the environment the binary was BUILT in,
