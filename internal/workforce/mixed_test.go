@@ -46,30 +46,30 @@ func TestSpawnRunsTheProviderAsked(t *testing.T) {
 	}{
 		"codex asked, routing off": {
 			config: mixedConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex"},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access"},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"},
 		},
 		"codex asked, routing on": {
 			config: mixedConfig + "\n[routing]\nenabled = true\n", req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex"},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`, "-c", "check_for_update_on_startup=false"},
 			routed: "codex_strong",
 		},
 		"codex asked with its own binding": {
 			config: mixedConfig + "\n[routing]\nenabled = true\n", req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex", Model: "codex_strong"},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`, "-c", "check_for_update_on_startup=false"},
 			routed: "codex_strong",
 		},
 		"the packet prefers codex, routing off": {
 			config: mixedConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Task: preferring("codex")},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access"},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"},
 		},
 		"the packet prefers codex, routing on": {
 			config: mixedConfig + "\n[routing]\nenabled = true\n", req: workforce.SpawnRequest{Group: "coder", Count: 1, Task: preferring("codex")},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`, "-c", "check_for_update_on_startup=false"},
 			routed: "codex_strong",
 		},
 		"--provider and the packet agree": {
 			config: mixedConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex", Task: preferring("codex")},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access"},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"},
 		},
 		"claude asked in a codex group": {
 			config: strings.Replace(mixedConfig, "[projects.herdr-agentisan.groups.coder]\n", "[projects.herdr-agentisan.groups.coder]\nagent = { provider = \"codex\" }\n", 1),
@@ -78,11 +78,11 @@ func TestSpawnRunsTheProviderAsked(t *testing.T) {
 		},
 		"codex asked, each provider's model, routing off": {
 			config: modelsConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex"},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol"},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol", "-c", "check_for_update_on_startup=false"},
 		},
 		"codex asked with its model, routing off": {
 			config: modelsConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex", Model: "gpt-6.1-sol"},
-			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol"},
+			kind: "codex", args: []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol", "-c", "check_for_update_on_startup=false"},
 		},
 		"nothing asked: the type's default": {
 			config: mixedConfig, req: workforce.SpawnRequest{Group: "coder", Count: 1, Task: found},
@@ -131,8 +131,8 @@ func TestSpawnRefusesAProviderTheTypeCannotRun(t *testing.T) {
 
 // TestSpawnReadsTheComposerOfTheProviderAsked: a Codex worker spawned with
 // --provider into a group whose default is claude has its own screen read
-// twice, the composer or the hook review for 1.5 s and then the hook review
-// alone for 500 ms (A65), while the claude worker spawned beside it in that
+// twice, the composer or a startup prompt for 1.5 s and then a prompt alone
+// for 500 ms (A65), while the claude worker spawned beside it in that
 // group has none read. The read follows the agent launched, never the
 // group's default (A66).
 func TestSpawnReadsTheComposerOfTheProviderAsked(t *testing.T) {
@@ -162,8 +162,8 @@ func TestSpawnReadsTheComposerOfTheProviderAsked(t *testing.T) {
 		pattern string
 		ms      float64
 	}{
-		{"Ask Codex to do anything|Hooks need review|Trust all and continue", 1500},
-		{"Hooks need review|Trust all and continue", 500},
+		{"Ask Codex to do anything|" + codexPrompts, 1500},
+		{codexPrompts, 500},
 	} {
 		assert.Equal(t, "visible", codexReads[i]["source"])
 		assert.Equal(t, map[string]any{"type": "regex", "value": want.pattern}, codexReads[i]["match"])

@@ -172,7 +172,7 @@ func TestPlanPassesAnEffort(t *testing.T) {
 	kind, args, err = workforce.Plan(p, settings.ReviewType, "gpt-5.1-codex", "high")
 	require.NoError(t, err)
 	assert.Equal(t, "codex", kind)
-	assert.Equal(t, []string{"--no-daemon", "--sandbox", "read-only", "--model", "gpt-5.1-codex", "-c", `model_reasoning_effort="high"`}, args)
+	assert.Equal(t, []string{"--no-daemon", "--sandbox", "read-only", "--model", "gpt-5.1-codex", "-c", `model_reasoning_effort="high"`, "-c", "check_for_update_on_startup=false"}, args)
 
 	for _, effort := range []string{"High", "-high", "high;rm", "aaaaaaaaaaaaaaaaa"} {
 		_, _, err := workforce.Plan(p, "coder", "", effort)
@@ -209,7 +209,7 @@ func TestSpawnIDs(t *testing.T) {
 	assert.Equal(t, "ha-review-1", res.Workers[0].ID)
 	assert.Equal(t, "codex", res.Workers[0].Agent, "review launches codex")
 	starts := f.h.params("agent.start")
-	assert.Equal(t, []any{"--no-daemon", "--sandbox", "read-only"}, starts[len(starts)-1]["args"], "codex off the daemon (A22), read-only (A55), with no --name and no model")
+	assert.Equal(t, []any{"--no-daemon", "--sandbox", "read-only", "-c", "check_for_update_on_startup=false"}, starts[len(starts)-1]["args"], "codex off the daemon (A22), read-only (A55), update check off (A65), with no --name and no model")
 
 	cfg := strings.Replace(teamConfig, "workers = 2\nslots = 3", "workers = 2\nslots = 9", 1)
 	g := newFixture(t, cfg)
@@ -672,7 +672,7 @@ func TestSpawnAtTheDeadlineEdge(t *testing.T) {
 		"the composer read": {config: teamConfig, group: "review", held: "pane.wait_for_output", pattern: "Ask Codex to do anything", says: "read ha-review-1's screen: out of time: context deadline exceeded"},
 		// The review read's params open its pattern with a quote; the composer
 		// read's name the review after a bar.
-		"the hook review": {config: teamConfig, group: "review", held: "pane.wait_for_output", pattern: `"Hooks need review`, says: "read ha-review-1's screen: out of time: context deadline exceeded"},
+		"the hook review": {config: teamConfig, group: "review", held: "pane.wait_for_output", pattern: `"Skip until next version`, says: "read ha-review-1's screen: out of time: context deadline exceeded"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -974,9 +974,10 @@ func TestSpawnRunsCodexOffTheDaemon(t *testing.T) {
 		agent string
 		want  []any
 	}{
-		"a group's own codex":        {agent: `{ command = ["codex"] }`, want: []any{"--no-daemon", "--sandbox", "danger-full-access"}},
-		"with its model":             {agent: `{ command = ["codex"], model = "o3" }`, want: []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "o3"}},
-		"the flag already in it":     {agent: `{ command = ["codex", "-s", "workspace-write", "--no-daemon"] }`, want: []any{"-s", "workspace-write", "--no-daemon"}},
+		"a group's own codex":        {agent: `{ command = ["codex"] }`, want: []any{"--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"}},
+		"with its model":             {agent: `{ command = ["codex"], model = "o3" }`, want: []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "o3", "-c", "check_for_update_on_startup=false"}},
+		"the flag already in it":     {agent: `{ command = ["codex", "-s", "workspace-write", "--no-daemon"] }`, want: []any{"-s", "workspace-write", "--no-daemon", "-c", "check_for_update_on_startup=false"}},
+		"an earlier true":            {agent: `{ command = ["codex", "-c", "check_for_update_on_startup=true"] }`, want: []any{"-c", "check_for_update_on_startup=true", "--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"}},
 		"a command that is no codex": {agent: `{ command = ["claude"] }`, want: withHooksAny("--name", "ha-qa-1")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -990,40 +991,51 @@ func TestSpawnRunsCodexOffTheDaemon(t *testing.T) {
 	}
 }
 
-// TestSpawnACodexThatStopsAtStartup: a Codex blocked at startup, at its
-// hook review, which herdr does not report as blocked, before or after its
-// composer, or at a screen with no composer at all fails with a hint naming
-// Codex's three startup screens and the update prompt's way past; a Claude
-// blocked gets no Codex hint, and a screen herdr cannot read fails the
-// worker, at either read (A65).
+// TestSpawnACodexThatStopsAtStartup: a Codex blocked at startup, or at a
+// startup prompt herdr does not report as blocked, before or after its
+// composer, fails naming that prompt by its menu line; only a blocked one
+// with no prompt, or one with no composer, gets the generic text. A Claude
+// blocked is told as before, and a screen herdr cannot read fails the worker
+// at any read (A65). Nothing is typed, its pane is closed, no screen quoted.
 func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 	t.Parallel()
+	const step = "start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder, then spawn again"
+	const update, hooks, trust = "› 1. Update now\n  3. Skip until next version", "Hooks need review", "Trust this folder?\n› 1. Trust and continue"
+	after := func(screen string) func(*fakeHerdr) { // Codex's startup draft gave way to a prompt
+		return func(h *fakeHerdr) {
+			h.onCall = func(method string) {
+				if method == "pane.wait_for_output" && h.calls[method] == 1 {
+					h.screen = screen
+				}
+			}
+		}
+	}
 	for name, tc := range map[string]struct {
-		group  string
-		knobs  func(*fakeHerdr)
-		says   string
-		noHint bool
-		herdr  bool
+		group string
+		knobs func(*fakeHerdr)
+		says  string
+		herdr bool
 		// waits is how many screen reads the spawn makes; 0 checks none.
 		waits int
 	}{
-		"a Codex blocked":       {group: "review", knobs: func(h *fakeHerdr) { h.startStatus = "blocked" }, says: "blocked during startup"},
-		"a Codex at its review": {group: "review", knobs: func(h *fakeHerdr) { h.screen = "Hooks need review" }, says: "is at Codex's hook review", waits: 1},
-		"a Codex with no composer": {group: "review", knobs: func(h *fakeHerdr) {
-			h.screen = "Welcome to Codex\n\nPress enter to continue"
-		}, says: "ha-review-1 never showed Codex's composer", waits: 1},
-		"a Codex whose review follows its composer": {group: "review", knobs: func(h *fakeHerdr) {
-			h.onCall = func(method string) {
-				if method == "pane.wait_for_output" && h.calls[method] == 1 {
-					h.screen = "Hooks need review" // Codex's startup draft gave way to the review
-				}
-			}
-		}, says: "is at Codex's hook review", waits: 2},
-		"a Claude blocked":     {group: "coder", knobs: func(h *fakeHerdr) { h.startStatus = "blocked" }, says: "blocked during startup", noHint: true},
-		"an unreadable screen": {group: "review", knobs: func(h *fakeHerdr) { h.fail["pane.wait_for_output"] = "server_unavailable" }, says: "read ha-review-1's screen", noHint: true, herdr: true, waits: 1},
-		"an unreadable review read": {group: "review", knobs: func(h *fakeHerdr) {
-			h.fail["pane.wait_for_output"], h.failAfter["pane.wait_for_output"] = "server_unavailable", 1
-		}, says: "read ha-review-1's screen", noHint: true, herdr: true, waits: 2},
+		"blocked at the update picker": {group: "review", knobs: func(h *fakeHerdr) { h.startStatus, h.screen = "blocked", update }, says: "Codex is at its update prompt", waits: 1},
+		"blocked at the hook review":   {group: "review", knobs: func(h *fakeHerdr) { h.startStatus, h.screen = "blocked", hooks }, says: "Codex is at its hook review", waits: 1},
+		"blocked at the folder prompt": {group: "review", knobs: func(h *fakeHerdr) {
+			h.startStatus, h.screen = "blocked", "Do you trust the contents of this directory?"
+		}, says: "Codex is at its directory-trust prompt", waits: 1},
+		"blocked at an unknown screen":  {group: "review", knobs: func(h *fakeHerdr) { h.startStatus = "blocked" }, says: "Codex is blocked during startup and is not ready for prompts", waits: 1},
+		"at the update picker":          {group: "review", knobs: func(h *fakeHerdr) { h.screen = update }, says: "Codex is at its update prompt", waits: 1},
+		"at its review":                 {group: "review", knobs: func(h *fakeHerdr) { h.screen = "Trust all and continue" }, says: "Codex is at its hook review", waits: 1},
+		"at the folder prompt":          {group: "review", knobs: func(h *fakeHerdr) { h.screen = trust }, says: "Codex is at its directory-trust prompt", waits: 1},
+		"with no composer":              {group: "review", knobs: func(h *fakeHerdr) { h.screen = "Welcome to Codex" }, says: "Codex never showed its composer", waits: 1},
+		"update picker after its draft": {group: "review", knobs: after(update), says: "Codex is at its update prompt", waits: 2},
+		"review after its draft":        {group: "review", knobs: after(hooks), says: "Codex is at its hook review", waits: 2},
+		"folder prompt after its draft": {group: "review", knobs: after(trust), says: "Codex is at its directory-trust prompt", waits: 2},
+		"a Claude blocked":              {group: "coder", knobs: func(h *fakeHerdr) { h.startStatus = "blocked" }, says: "ha-coder-1 is blocked during startup and is not ready for prompts"},
+		"an unreadable screen":          {group: "review", knobs: func(h *fakeHerdr) { h.fail["pane.wait_for_output"] = "server_unavailable" }, says: "herdr call failed: read ha-review-1's screen", herdr: true, waits: 1},
+		"an unreadable blocked screen": {group: "review", knobs: func(h *fakeHerdr) {
+			h.startStatus, h.fail["pane.wait_for_output"] = "blocked", "server_unavailable"
+		}, says: "herdr call failed: read ha-review-1's screen", herdr: true, waits: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1032,12 +1044,19 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 
 			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: tc.group, Count: 1})
 			require.ErrorIs(t, err, workforce.ErrSpawnFailed)
-			assert.Contains(t, err.Error(), tc.says)
-			for _, screen := range []string{"update prompt", "hook review or its directory-trust prompt", `choose "Skip until next version" (or update Codex)`} {
-				assert.Equal(t, !tc.noHint, strings.Contains(err.Error(), screen), "%q in %v", screen, err)
+			want := "spawn failed: ha-" + tc.group + "-1: " + tc.says
+			if strings.HasPrefix(tc.says, "Codex ") {
+				want += "; " + step
+			}
+			if tc.herdr {
+				assert.Contains(t, err.Error(), want)
+			} else {
+				assert.Equal(t, want, err.Error())
 			}
 			assert.Equal(t, tc.herdr, errors.Is(err, workforce.ErrHerdr))
 			assert.Equal(t, store.StatusFailed, f.row(t, "ha-"+tc.group+"-1").Status)
+			assert.Empty(t, f.h.keys)
+			assert.Equal(t, []string{f.boss}, f.h.paneIDs(), "its pane is closed")
 			if tc.waits > 0 {
 				assert.Len(t, f.h.params("pane.wait_for_output"), tc.waits)
 			}
@@ -1045,9 +1064,51 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 	}
 }
 
+// TestSpawnSkipsAvailableCodexUpdate: with a newer Codex on offer, whose
+// picker a launch without the override would stop at, a managed Codex ends
+// its arguments with the update check turned off, even after an earlier
+// true, and comes up with nothing typed; a passive banner above a healthy
+// composer is no prompt (A65).
+func TestSpawnSkipsAvailableCodexUpdate(t *testing.T) {
+	t.Parallel()
+	for name, screen := range map[string]string{"no banner": "", "a passive banner": strings.Join([]string{"Update available! 0.177.0 -> 0.177.3", codexComposer}, "\n")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, strings.Replace(teamConfig, "groups.review]\n", "groups.review]\nagent = { command = [\"codex\", \"-c\", \"check_for_update_on_startup=true\"] }\n", 1))
+			f.h.updateAvailable, f.h.screen = true, screen
+
+			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "review", Count: 1})
+			require.NoError(t, err)
+			assert.Equal(t, store.StatusActive, f.row(t, "ha-review-1").Status)
+			assert.Len(t, f.h.params("pane.wait_for_output"), 2)
+			assert.Empty(t, f.h.keys)
+		})
+	}
+}
+
+// TestSpawnSkipsBlockedReadOnReissuedPane: a blocked Codex's screen is read
+// only once pane.get proves the pane still holds its terminal; a pane id
+// herdr gave another terminal is neither read nor closed (A35, A65).
+func TestSpawnSkipsBlockedReadOnReissuedPane(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	f.h.startStatus = "blocked"
+	f.h.onCall = func(method string) { // under the fake's lock
+		if i := slices.IndexFunc(f.h.panes, func(p *fakePane) bool { return p.name == "ha-review-1" }); method == "pane.get" && i >= 0 {
+			f.h.panes[i].terminal, f.h.panes[i].name = "term_stranger", ""
+		}
+	}
+
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "review", Count: 1})
+	require.ErrorIs(t, err, workforce.ErrSpawnFailed)
+	assert.Contains(t, err.Error(), "is no longer ha-review-1's pane")
+	assert.Empty(t, f.h.params("pane.wait_for_output"), "a stranger's screen is never read")
+	assert.Empty(t, f.h.params("pane.close"), "a stranger at the worker's old id is never closed")
+}
+
 // TestSpawnReadsACodexComposer: once herdr says a Codex worker is ready,
-// spawn reads its screen for Codex's composer, or the hook review, for at
-// most 1.5 s, then for the hook review alone for 500 ms, since Codex's
+// spawn reads its screen for Codex's composer, or a startup prompt, for at
+// most 1.5 s, then for a prompt alone for 500 ms, since Codex's
 // startup draft shows the same composer before the review (A65); a Claude
 // worker's screen is never read.
 func TestSpawnReadsACodexComposer(t *testing.T) {
@@ -1064,8 +1125,8 @@ func TestSpawnReadsACodexComposer(t *testing.T) {
 		pattern string
 		ms      float64
 	}{
-		{"Ask Codex to do anything|Hooks need review|Trust all and continue", 1500},
-		{"Hooks need review|Trust all and continue", 500},
+		{"Ask Codex to do anything|" + codexPrompts, 1500},
+		{codexPrompts, 500},
 	} {
 		assert.Equal(t, res.Workers[0].PaneID, reads[i]["pane_id"])
 		assert.Equal(t, "visible", reads[i]["source"])
@@ -1358,7 +1419,7 @@ func TestSpawnSeesTheHookReviewByItsTrustLine(t *testing.T) {
 
 	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "review", Count: 1})
 	require.ErrorIs(t, err, workforce.ErrSpawnFailed)
-	assert.Contains(t, err.Error(), "is at Codex's hook review")
+	assert.Contains(t, err.Error(), "Codex is at its hook review")
 	assert.Len(t, f.h.params("pane.wait_for_output"), 1, "the trust line refuses on the positive read")
 }
 
@@ -1402,7 +1463,7 @@ func TestSpawnCancelsEitherCodexRead(t *testing.T) {
 				require.ErrorIs(t, err, workforce.ErrSpawnFailed)
 				require.ErrorIs(t, err, context.Canceled)
 				assert.NotErrorIs(t, err, workforce.ErrHerdr)
-				assert.NotContains(t, err.Error(), "Codex may be")
+				assert.NotContains(t, err.Error(), "Codex is at its")
 				assert.Equal(t, store.StatusFailed, f.row(t, "ha-review-1").Status)
 				assert.Equal(t, 1, countCalls(srv, "pane.close"), "cleanup finishes before the held reply is released")
 				assert.Equal(t, []string{f.boss}, f.h.paneIDs(), "only the boss remains before reply release")
