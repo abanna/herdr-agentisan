@@ -368,7 +368,8 @@ goto = ["prefix+g", "prefix+/"]
 Inside the dashboard, `/` narrows the agents as you type. Each word of the
 query matches letters in order, gaps allowed, across an agent's name, group,
 item and stage, so `cod 5255` finds the coder on NERD-5255. The arrows move
-among the matches, Enter jumps and zooms, and Esc clears the query.
+among the matches and their groups' titles, Enter jumps and zooms (on a
+title, opens that group's view), and Esc clears the query.
 
 ## Back on prefix+b
 
@@ -815,8 +816,10 @@ builds, so drawing never calls herdr; every 10 seconds the dashboard asks
 herdr which pane runs it, two calls once it has found its pane. Outside every
 team it draws no board and the footer says so; `--project <name>` shows that
 project's team instead. Enter or a click jumps to an agent, or to a shell by
-its pane. With no daemon, the footer says `daemon not running` and the
-dashboard keeps asking.
+its pane. The arrows walk each group's title and then its agents: ↑ from a
+group's first agent rests on its title, where Enter opens the group's view.
+With no daemon, the footer says `daemon not running` and the dashboard keeps
+asking.
 
 herdr runs it as the plugin's `dashboard` pane, a split beside the focused
 pane. Plugins cannot ship key bindings, so replace the `dashboard-tab.sh`
@@ -927,7 +930,8 @@ every row says which provider runs in it.
 
 ### A group's view
 
-Press 1-9, or click a group's title, to open that group's view (ADR-001
+Press 1-9, click a group's title, or press Enter with the cursor on it, to
+open that group's view (ADR-001
 A37): a box per agent, two to a row from 110 columns, with its agent and
 model (`codex · sol6.1`, A68) and ctx, item, the whole stage (two lines, then `…`), how long it has been in
 that stage and at rest, and the pane and tab it runs in. Everything in it is
