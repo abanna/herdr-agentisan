@@ -67,17 +67,11 @@ const (
 	codeDaemonGone = "daemon_gone"
 )
 
-// BoardPeekRequest pages from an explicit seq, including zero.
+// BoardPeekRequest is board.peek's args: the posts after After, the
+// caller's own mark when nil, oldest first, at most Limit.
 type BoardPeekRequest struct {
-	After *int64 `json:"after"`
-	Limit int    `json:"limit"`
-}
-
-// BoardPeekResult contains only the placed reader and the requested page.
-type BoardPeekResult struct {
-	Project string          `json:"project"`
-	Reader  string          `json:"reader"`
-	Posts   []BoardPostView `json:"posts"`
+	After *int64 `json:"after,omitempty"`
+	Limit int    `json:"limit,omitempty"`
 }
 
 // BoardReadRequest is board.read's args: at most Limit posts,
@@ -103,8 +97,8 @@ type BoardPostView struct {
 	At         time.Time `json:"at"`
 }
 
-// BoardReadResult is board.read's answer: whose board it read, as which
-// reader, the posts, how many unread are left after them (0 for All), and
+// BoardReadResult is board.read's answer, and board.peek's: whose board it
+// read, as which reader, the posts, how many are left after them (0 for All), and
 // the reader's mark and the newest post's seq after the read.
 type BoardReadResult struct {
 	Project string          `json:"project"`
@@ -113,6 +107,7 @@ type BoardReadResult struct {
 	More    int             `json:"more"`
 	Mark    int64           `json:"mark"`
 	Newest  int64           `json:"newest"`
+	After   *int64          `json:"after,omitempty"`
 }
 
 // BoardSeenRequest is board.seen's args: every post up to Upto was shown.
@@ -174,18 +169,11 @@ func (b *board) ops() map[string]op {
 			if err := decodeArgs(args, &req); err != nil {
 				return nil, err
 			}
-			if req.After == nil {
-				return nil, fmt.Errorf("%w: after is required", workforce.ErrBadRequest)
-			}
 			who, err := b.place(ctx, peerFrom(ctx))
 			if err != nil {
 				return nil, err
 			}
-			posts, err := b.st.PeekBoard(ctx, who.Project, *req.After, req.Limit)
-			if err != nil {
-				return nil, fmt.Errorf("peek at %q's board: %w", who.Project, err)
-			}
-			return BoardPeekResult{Project: who.Project, Reader: who.Reader, Posts: boardPostViews(posts)}, nil
+			return b.peek(ctx, who, req.After, false, req.Limit)
 		}},
 		OpBoardRead: {run: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var req BoardReadRequest
@@ -251,15 +239,11 @@ func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult
 	if limit == 0 {
 		limit = DefaultBoardLimit
 	}
-	res := BoardReadResult{Project: who.Project, Reader: who.Reader}
-	var posts []store.BoardPost
 	if req.All {
-		posts, err = b.st.LatestPosts(ctx, who.Project, limit)
-	} else {
-		var r store.BoardRead
-		r, err = b.st.ReadBoard(ctx, who.Project, who.Reader, limit)
-		posts, res.More = r.Posts, r.More
+		return b.peek(ctx, who, nil, true, limit)
 	}
+	res := BoardReadResult{Project: who.Project, Reader: who.Reader}
+	r, err := b.st.ReadBoard(ctx, who.Project, who.Reader, limit)
 	if err != nil {
 		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
 	}
@@ -268,8 +252,18 @@ func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult
 		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
 	}
 	res.Mark, res.Newest = st.Mark, st.Newest
-	res.Posts = boardPostViews(posts)
+	res.Posts, res.More = boardPostViews(r.Posts), r.More
 	return res, nil
+}
+
+// peek is board.peek's read for a placed caller, and board.read's with all:
+// the one read that moves no mark (store.PeekBoard, #232).
+func (b *board) peek(ctx context.Context, who boardCaller, after *int64, newest bool, limit int) (BoardReadResult, error) {
+	p, err := b.st.PeekBoard(ctx, who.Project, who.Reader, after, newest, limit)
+	if err != nil {
+		return BoardReadResult{}, fmt.Errorf("peek at %q's board: %w", who.Project, err)
+	}
+	return BoardReadResult{Project: who.Project, Reader: who.Reader, Posts: boardPostViews(p.Posts), More: p.More, Mark: p.Mark, Newest: p.Newest, After: p.After}, nil
 }
 
 func boardPostViews(posts []store.BoardPost) []BoardPostView {

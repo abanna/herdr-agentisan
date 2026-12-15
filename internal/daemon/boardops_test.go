@@ -659,7 +659,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 	require.Eventually(t, func() bool { return waiting() == 1 }, 5*time.Second, time.Millisecond)
 	for id, reader := range map[int32]string{101: store.ReaderBoss, 501: store.ReaderBoss, 200: store.ReaderUser} {
 		pid.Store(id)
-		got, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0})
+		got, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0})
 		require.NoError(t, err)
 		assert.Equal(t, reader, got.Reader)
 		assert.Equal(t, "ha", got.Project)
@@ -671,7 +671,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 	_, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0})
 	assert.Equal(t, "not_allowed", refusedWith(t, err))
 	pid.Store(101)
-	for _, bad := range []string{`{}`, `{"after":null}`, `{"after":-1}`, `{"after":0,"limit":0}`, `{"after":0,"limit":201}`, `{"after":0,"reader":"boss"}`} {
+	for _, bad := range []string{`{"after":-1}`, `{"after":0,"limit":0}`, `{"after":0,"limit":201}`, `{"after":0,"reader":"boss"}`} {
 		_, err := daemon.Workforce(t.Context(), socket, "board.peek", json.RawMessage(bad))
 		assert.Equal(t, "bad_request", refusedWith(t, err), bad)
 	}
@@ -700,17 +700,17 @@ func TestBoardPeekLargeEscapedReply(t *testing.T) {
 		boardPost(t, st, "ha", body)
 	}
 	assert.Equal(t, daemon.BoardBudget, daemon.OpBudget("board.peek", nil))
-	page, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0})
+	page, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0})
 	require.NoError(t, err)
 	require.Len(t, page.Posts, 50)
-	all, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", map[string]int{"after": 0, "limit": 200})
+	all, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", map[string]int{"after": 0, "limit": 200})
 	require.NoError(t, err)
 	require.Len(t, all.Posts, 200)
 	assert.Equal(t, body, all.Posts[199].Body)
-	next, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &page.Posts[49].Seq, Limit: 1})
+	next, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &page.Posts[49].Seq, Limit: 1})
 	require.NoError(t, err)
 	assert.Equal(t, all.Posts[50:51], next.Posts)
-	empty, err := boardOp[daemon.BoardPeekResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &all.Posts[199].Seq, Limit: 1})
+	empty, err := boardOp[daemon.BoardReadResult](t, socket, "board.peek", daemon.BoardPeekRequest{After: &all.Posts[199].Seq, Limit: 1})
 	require.NoError(t, err)
 	assert.Equal(t, []daemon.BoardPostView{}, empty.Posts)
 }
