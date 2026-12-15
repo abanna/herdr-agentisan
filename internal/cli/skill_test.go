@@ -187,12 +187,13 @@ func TestSkillWaitsForNoNotice(t *testing.T) {
 }
 
 // TestSkillBoardLoopChecksWhatTheWaitAnnounced: another reader in the
-// boss's tab can read as the boss (A60) and no answer shows what it took,
-// so the loop states that limit and tells the user at each session start.
+// boss's tab can read as the boss (A60) and no answer names what it took,
+// only that the mark moved, so the loop states that limit and tells the
+// user at each session start.
 func TestSkillBoardLoopChecksWhatTheWaitAnnounced(t *testing.T) {
 	t.Parallel()
 	loop := skillSection(t, "### The loop")
-	assert.Contains(t, loop, "no answer shows that it was taken")
+	assert.Contains(t, loop, "No answer names what was taken")
 	assert.Contains(t, loop, "At each\n  session start, tell the user so")
 }
 

@@ -560,8 +560,10 @@ post's `seq` to get the next page. The default is 50 posts and the maximum
 is 200 a page; paging reaches back to the oldest post kept (30 days, at
 most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
-`board read --all` is the same read from the newest post, kept for older
-skill text until #270 removes it.
+`board read --all` is the same read from the newest post. It stays for the
+recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit
+200`) until #270 removes it; the plugin's own skill page recovers with
+`board peek --after`.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on
