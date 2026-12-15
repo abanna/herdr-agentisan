@@ -481,7 +481,10 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   herdr's tab
   bar (`tabbar.go`, A41), which `status line` prints, with its
   `tab_bar_right` entry `docs/config/herdr-tab-bar.example.toml`, for herdr's
-  own config (`TestTabBarSnippet` in `internal/cli` runs it). Goldens in
+  own config (`TestTabBarSnippet` in `internal/cli` runs it), and the boss's
+  wake as one block of text (`digest.go`, #267: PRs, seats, test slots),
+  which `team digest` prints from the `snapshot` op through `runOpThen`'s
+  text render, so it calls neither herdr nor GitHub and reads no board. Goldens in
   `testdata/` (`go test ./internal/dashboard/ -update`, then read every one).
 - `internal/devctl/` — the `devctl` cobra tree. It selects packages for
   each race test shard, enforces the coverage floor, checks that packages

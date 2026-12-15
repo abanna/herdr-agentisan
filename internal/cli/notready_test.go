@@ -18,6 +18,12 @@ import (
 // n asks and ok after, and counts the asks.
 func notReadyDaemon(t *testing.T, e daemonEnv, n int32) *atomic.Int32 {
 	t.Helper()
+	return notReadyThen(t, e, n, `{"ok":true,"data":{"project":"ha"}}`)
+}
+
+// notReadyThen is notReadyDaemon answering ok after the first n asks.
+func notReadyThen(t *testing.T, e daemonEnv, n int32, ok string) *atomic.Int32 {
+	t.Helper()
 	p, err := daemon.PathsFor(e.stateDir, e.herdrSock)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(p.Dir, 0o700))
@@ -34,7 +40,7 @@ func notReadyDaemon(t *testing.T, e daemonEnv, n int32) *atomic.Int32 {
 				return
 			}
 			_, _ = bufio.NewReader(conn).ReadString('\n')
-			reply := `{"ok":true,"data":{"project":"ha"}}`
+			reply := ok
 			if asks.Add(1) <= n {
 				reply = `{"ok":false,"error":{"code":"not_ready","message":"the team poll has not reconciled the workers rows since the daemon started"}}`
 			}
