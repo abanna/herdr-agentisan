@@ -121,6 +121,63 @@ func TestCheckModelRequiresTheLaunchSessionID(t *testing.T) {
 	}
 }
 
+// #274: the Claude is the foreground process that carries the launch's
+// --session-id; its program name is secondary (claude, or claude.exe as a
+// launcher script runs it by its path). A process that carries the id and is no
+// Claude is refused by name instead of reading as "no Claude yet".
+func TestCheckModelFindsTheClaudeBySessionID(t *testing.T) {
+	t.Parallel()
+	const exe = "/x/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+	withID := func(argv0 string) herdr.Process {
+		return herdr.Process{PID: 100, Argv: []string{argv0, "--session-id", "launch-1"}}
+	}
+	tests := []struct {
+		name       string
+		foreground []herdr.Process
+		reason     string
+		program    string
+	}{
+		{"claude.exe by its path", []herdr.Process{withID(exe)}, "verified", ""},
+		{"claude by its name, as before", []herdr.Process{withID("claude")}, "verified", ""},
+		{"claude.exe without the id", []herdr.Process{{PID: 100, Argv: []string{exe, "--model", "fable"}}}, "candidate_changed", ""},
+		{"another program with the id", []herdr.Process{withID("/usr/bin/node")}, "unrecognised_process", "/usr/bin/node"},
+		{"two Claudes with the id", []herdr.Process{withID(exe), {PID: 101, Argv: []string{"claude", "--session-id=launch-1"}}}, "claude_unavailable", ""},
+		{"the one with the id, beside another Claude", []herdr.Process{withID(exe), {PID: 101, Argv: []string{"claude", "--session-id", "launch-2"}}}, "verified", ""},
+		{"a wrapper with the id beside the Claude", []herdr.Process{withID(exe), {PID: 101, Argv: []string{"sh", "-c", "--session-id=launch-1"}}}, "verified", ""},
+		{"a launcher listed before its Claude", []herdr.Process{{PID: 101, Argv: []string{"/usr/bin/node", "--session-id", "launch-1"}}, withID(exe)}, "verified", ""},
+		{"bare claude.exe, space form", []herdr.Process{withID("claude.exe")}, "verified", ""},
+		{"bare claude.exe, equals form", []herdr.Process{{PID: 100, Argv: []string{"claude.exe", "--session-id=launch-1"}}}, "verified", ""},
+		{"the name is exact: Claude.exe is another program", []herdr.Process{withID("/x/Claude.exe")}, "unrecognised_process", "/x/Claude.exe"},
+		{"a process with no pid is not read", []herdr.Process{{Argv: []string{"/usr/bin/node", "--session-id", "launch-1"}}}, "claude_unavailable", ""},
+	}
+	for _, tc := range tests {
+		for _, pinned := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s pinned=%t", tc.name, pinned), func(t *testing.T) {
+				t.Parallel()
+				fixture := newModelFixture()
+				fixture.foreground = tc.foreground
+				want := tc.reason
+				if !pinned {
+					fixture.target.PID, fixture.target.Start, fixture.noTokens = 0, 0, true
+					if want == "verified" {
+						want = "identified"
+					}
+				}
+				verdict, err := fixture.check(t)
+				require.Equal(t, want, verdict.Reason)
+				require.Equal(t, tc.program, verdict.Program)
+				if want == "verified" || want == "identified" {
+					require.NoError(t, err)
+					require.Equal(t, uint32(100), verdict.PID)
+				} else {
+					require.ErrorIs(t, err, bossshift.ErrModelProof)
+					require.Zero(t, verdict.PID)
+				}
+			})
+		}
+	}
+}
+
 // NERD-5262: vary one source of proof while the remaining reads agree.
 func TestCheckModelRefusesBrokenProof(t *testing.T) {
 	t.Parallel()
@@ -128,8 +185,8 @@ func TestCheckModelRefusesBrokenProof(t *testing.T) {
 		name, reason string
 		change       func(*modelFixture)
 	}{
-		{"two_Claude_processes", "claude_unavailable", func(f *modelFixture) {
-			f.foreground = append(f.foreground, herdr.Process{PID: 101, Argv: []string{"claude"}})
+		{"two_Claude_processes_with_the_id", "claude_unavailable", func(f *modelFixture) {
+			f.foreground = append(f.foreground, herdr.Process{PID: 101, Argv: []string{"claude", "--session-id", "launch-1"}})
 		}},
 		{"exited_Claude", "claude_unavailable", func(f *modelFixture) {
 			f.foreground = nil
@@ -152,7 +209,7 @@ func TestCheckModelRefusesBrokenProof(t *testing.T) {
 		}},
 		{"pid_without_start", "invalid_candidate", func(f *modelFixture) { f.target.Start = 0 }},
 		{"no_launch_id", "invalid_candidate", func(f *modelFixture) { f.target.SessionID = "" }},
-		{"another_process_named_claude_does_not_count", "candidate_changed", func(f *modelFixture) {
+		{"another_program_with_the_id_is_not_the_Claude", "unrecognised_process", func(f *modelFixture) {
 			f.foreground[0].Argv = []string{"claude", "--model", "fable"}
 			f.foreground = append(f.foreground, herdr.Process{PID: 101, Argv: []string{"sh", "--session-id", "launch-1"}})
 		}},

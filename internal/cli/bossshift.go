@@ -23,6 +23,7 @@ var shiftModelHints = map[string]string{
 	"candidate_unavailable": "check the herdr connection and confirm the candidate pane is still open",
 	"candidate_changed":     "abort and open again with the intended candidate",
 	"claude_unavailable":    "wait for Claude to start and run it again, or inspect the pane for an exited session",
+	"unrecognised_process":  "a process carries the session id but is not a Claude: read its name in program, inspect the pane, or abort",
 	"missing_model":         "the candidate has reported no model: wait for a statusline report, fix its hook, or abort",
 	"invalid_report_time":   "check the host clock and wait for a fresh statusline report",
 	"stale_report":          "the report is old: wait for a fresh one, fix the statusline hook, or abort",
