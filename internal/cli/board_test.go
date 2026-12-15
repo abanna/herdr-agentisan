@@ -110,6 +110,7 @@ func TestBoardHelp(t *testing.T) {
 	e := newDaemonEnv(t)
 	for cmd, want := range map[string][]string{
 		"board read": {"herdr-agentisan board read", "--limit int", "(default 50)", "1 to 200", "--all", "moving no mark", "--state-dir"},
+		"board peek": {"herdr-agentisan board peek", "--after int", "your read mark", "kept 30 days", "2,000", "200 is the most one page holds"},
 		"board wait": {"herdr-agentisan board wait", "--after int", "--timeout duration", "(default 30m0s)", "at most 6h0m0s", "exits 3", "superseded", "--state-dir"},
 	} {
 		out, _, err := runOut(t, e.lookup(nil), append(strings.Fields(cmd), "--help")...)
@@ -120,9 +121,24 @@ func TestBoardHelp(t *testing.T) {
 	}
 }
 
-func TestBoardPeekRequiresAfterAndSendsZero(t *testing.T) {
+// TestBoardPeekReadsFromTheMarkOrAfterASeq (#232): with no --after a peek
+// starts at the caller's own mark, which the daemon knows, so the command
+// sends no after; --after 0 is sent as 0; a negative or unreadable seq is
+// refused before asking.
+func TestBoardPeekReadsFromTheMarkOrAfterASeq(t *testing.T) {
 	t.Parallel()
-	for _, flags := range [][]string{nil, {"--after", "-1"}, {"--after", "oops"}, {"--after", "9223372036854775808"}, {"--after", "0", "--all"}} {
+	for flags, want := range map[string]string{
+		"":            `{"v":1,"op":"board.peek","args":{"limit":50}}`,
+		"--limit 200": `{"v":1,"op":"board.peek","args":{"limit":200}}`,
+	} {
+		e := newDaemonEnv(t)
+		sent := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
+		_, _, err := runOut(t, e.lookup(nil), append([]string{"board", "peek"}, strings.Fields(flags)...)...)
+		require.NoError(t, err, flags)
+		require.Len(t, sent, 1)
+		assert.JSONEq(t, want, <-sent, flags)
+	}
+	for _, flags := range [][]string{{"--after", "-1"}, {"--after", "oops"}, {"--after", "9223372036854775808"}, {"--after", "0", "--all"}} {
 		e := newDaemonEnv(t)
 		asked := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
 		out, _, err := runOut(t, e.lookup(nil), append([]string{"board", "peek"}, flags...)...)

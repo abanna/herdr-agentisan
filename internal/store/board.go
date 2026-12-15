@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -417,33 +418,57 @@ func (s *Store) ReadBoard(ctx context.Context, project, reader string, limit int
 	return read, nil
 }
 
-// PeekBoard returns retained posts after a caller's cursor, oldest first.
-// It reads neither mark and moves neither.
-func (s *Store) PeekBoard(ctx context.Context, project string, after int64, limit int) ([]BoardPost, error) {
-	if after < 0 {
-		return nil, fmt.Errorf("%w: after %d", ErrInvalid, after)
-	}
-	if err := checkLimit(limit); err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, selectUnread, project, after, limit)
-	if err != nil {
-		return nil, fmt.Errorf("%w: peek at %q's board: %w", ErrStore, project, err)
-	}
-	return scanPosts(rows)
+// BoardPage is a peek's posts and where its reader stands, read together.
+type BoardPage struct {
+	Posts []BoardPost
+	// After is the seq the page starts after; nil for the newest page.
+	After *int64
+	// More counts the posts after the page's last; 0 for the newest page.
+	More int
+	BoardState
 }
 
-// LatestPosts is project's newest posts, newest first, at most limit (1 to
-// MaxBoardRead). It moves no mark.
-func (s *Store) LatestPosts(ctx context.Context, project string, limit int) ([]BoardPost, error) {
+// PeekBoard is the one read that moves no mark (#232): reader's retained
+// posts after after, reader's own mark when nil, oldest first, or with
+// newest the newest posts, newest first; at most limit (1 to MaxBoardRead),
+// and where reader stands, in one transaction, so the page and mark agree.
+func (s *Store) PeekBoard(ctx context.Context, project, reader string, after *int64, newest bool, limit int) (BoardPage, error) {
+	if err := checkReader(reader); err != nil {
+		return BoardPage{}, err
+	}
 	if err := checkLimit(limit); err != nil {
-		return nil, err
+		return BoardPage{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, selectLatest, project, limit)
+	if after != nil && (newest || *after < 0) {
+		return BoardPage{}, fmt.Errorf("%w: a peek after %d, newest %t", ErrInvalid, *after, newest)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
+		return BoardPage{}, fmt.Errorf("%w: peek at %q's board: %w", ErrStore, project, err)
 	}
-	return scanPosts(rows)
+	defer tx.Rollback() //nolint:errcheck // read-only; nothing to keep
+	st, err := boardState(ctx, tx, project, reader)
+	if err != nil {
+		return BoardPage{}, err
+	}
+	page := BoardPage{BoardState: st}
+	query, args := selectLatest, []any{project, limit}
+	if !newest {
+		page.After = cmp.Or(after, &st.Mark)
+		query, args = selectUnread, []any{project, *page.After, limit}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return BoardPage{}, fmt.Errorf("%w: peek at %q's board: %w", ErrStore, project, err)
+	}
+	if page.Posts, err = scanPosts(rows); err != nil || newest || len(page.Posts) == 0 {
+		return page, err
+	}
+	last := page.Posts[len(page.Posts)-1].Seq
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM board_posts WHERE project = ? AND seq > ?", project, last).Scan(&page.More); err != nil {
+		return BoardPage{}, fmt.Errorf("%w: count %q's posts after a peek: %w", ErrStore, project, err)
+	}
+	return page, nil
 }
 
 // MarkSeen moves reader's mark on project's board to upto, as when the

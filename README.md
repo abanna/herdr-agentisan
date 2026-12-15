@@ -546,15 +546,21 @@ your user (ADR-001 A60).
 ```bash
 herdr-agentisan board read            # your unread posts, oldest first; marks them read
 herdr-agentisan board read --all      # the newest posts, newest first, marking nothing
+herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
 ```
 
-Use `board peek --after N [--limit L]` to page through posts without
-moving either read mark or replacing a running wait. Supply a nonnegative
-sequence number. Start at zero, then pass the last returned post's `seq`
-to get the next page. The default is 50 posts and the maximum is 200.
+Use `board peek [--after N] [--limit L]` to page through posts without
+moving either read mark or replacing a running wait. Without `--after` it
+starts at your read mark; `--after` takes any nonnegative seq, below your
+mark too, and zero starts at the oldest post kept. Pass the last returned
+post's `seq` to get the next page. The default is 50 posts and the maximum
+is 200 a page; paging reaches back to the oldest post kept (30 days, at
+most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
+`board read --all` is the same read from the newest post, kept for older
+skill text until #270 removes it.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on

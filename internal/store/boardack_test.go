@@ -375,7 +375,7 @@ func TestPostsCarryTheirAck(t *testing.T) {
 	}
 	want := map[string]bool{"acknowledged": true, "not acknowledged": false}
 
-	latest, err := s.LatestPosts(t.Context(), "ha", 5)
+	latest, err := newestPosts(t, s, "ha", 5)
 	require.NoError(t, err)
 	assert.Equal(t, want, ackedOf(latest))
 	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderUser, 5)
