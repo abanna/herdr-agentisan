@@ -502,6 +502,11 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   state through `convergence.read_state`; each failure is a sentinel.
   `herdr-agentisan stage read` is its caller. `bundletest` is the stand-in
   server (the test binary run again, answering with captured 0.19.0 replies).
+- `skills/` and `internal/skillinstall/` — the herdr-workforce skill the
+  plugin ships (#219), embedded (`skills.FS`), and `skill install
+  --project-dir`, which writes it to `<project>/.claude/skills` create-only:
+  it refuses a folder already there, reads no file of the bundle, and
+  publishes a staged temp folder with one rename.
 - `internal/config/` — environment-backed config. No secret has a default.
   Also carries build provenance (`Version`, `Commit`, injected at link time):
   it is configuration resolved from the environment the binary was BUILT in,
