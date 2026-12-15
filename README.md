@@ -971,7 +971,12 @@ Without a list, or off Linux, no slots are shown. The boss's `up 2h14m` counts
 from when the boss's agent process started (A47), so it survives a daemon
 restart and a `/clear`, while a new session or a handoff to another pane
 starts it again. Where that start cannot be read, as off Linux and darwin, no
-runtime is shown.
+runtime is shown. After its status the boss line names the boss's model: a
+Claude id `claude-<family>-<major>-<minor>` as `<family> <major>.<minor>`
+(`opus 5.5` for `claude-opus-5-5`, a mark such as `[1m]` kept), any other
+id as reported, each cut to 16 cells; before one is reported, the agent herdr
+detects, dim (#280). On a narrow line it gives way after the stage, before the
+item.
 
 ## The team's line in herdr's tab bar
 
