@@ -43,6 +43,8 @@ const (
 	// long stage cannot push the boss's ctx off the line.
 	bossItemCap  = 24
 	bossStageCap = 32
+	// bossModelCells bounds the boss line's model (#280).
+	bossModelCells = 16
 )
 
 // The smallest heading fits a glyph gutter, Worker, and Ctx.
@@ -672,9 +674,10 @@ func joinParts(parts []line) line {
 	return out
 }
 
-// bossLine is "boss ▸ ◐ working · #867 release · review · ctx ▓▓░░░░░░ 23%
-// · up 2h14m", with the clock at the right, width cells in all. The runtime
-// gives way first, then a stale stage's age, the stage and the item; the
+// bossLine is "boss ▸ ◐ working · opus 4.1 · #867 release · review · ctx
+// ▓▓░░░░░░ 23% · up 2h14m", with the clock at the right, width cells in all.
+// The runtime gives way first, then a stale stage's age, the stage, the
+// model (#280) and the item; the
 // boss's state and ctx stay. The stage is coloured as a row's is. Watchers
 // are not drawn: nothing counts them (ADR-001 A38).
 func bossLine(f Frame, width int, th Thresholds) line {
@@ -705,12 +708,13 @@ const (
 	partStage
 	partRuntime
 	partAge // a stale stage's age, which gives way before the stage
+	partModel
 )
 
 // bossDropOrder is the order the boss line's parts give way. A stale stage's
 // age goes before the stage, which then shows bare, dimmed as old stages are
 // (ADR-001 A42), and drops where even that does not fit.
-var bossDropOrder = []bossPart{partRuntime, partAge, partStage, partItem}
+var bossDropOrder = []bossPart{partRuntime, partAge, partStage, partModel, partItem}
 
 // piece is one part of the boss line and what kind of part it is. bare is
 // the part once its age has given way, nil for a part with none.
@@ -751,6 +755,9 @@ func bossParts(f Frame, th Thresholds) parts {
 		return parts{{kind: partFixed, l: append(head, seg{noBoss, dimStyle})}}
 	}
 	out := parts{{kind: partFixed, l: append(head, seg{StatusIcon(b.Status) + " " + statusLabel(b.Status), statusStyle(b.Status)})}}
+	if model, st := bossModel(b.Agent); model != "" {
+		out = append(out, piece{kind: partModel, l: line{{model, st}}.truncate(bossModelCells)})
+	}
 	if item := clean(b.Item); item != "" {
 		out = append(out, piece{kind: partItem, l: line{{item, plainStyle}}.truncate(bossItemCap)})
 	}
