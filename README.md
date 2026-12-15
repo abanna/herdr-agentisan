@@ -40,7 +40,7 @@ and then says one of three things (ADR-001 A48):
 
 herdr gives a shell in one of its panes no `HERDR_PLUGIN_STATE_DIR`. From
 there the commands that ask a running daemon (`send`, `team status`,
-`team up`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
+`team up`, `team digest`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
 `daemon stop`) find it under herdr's own state directory for the plugin,
 from `XDG_STATE_HOME` or `HOME` as herdr works it out (ADR-001 A51).
 `daemon start`, `run` and `restart` never guess: run them from herdr, or
@@ -636,13 +636,15 @@ drives them.
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
+| `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
 | `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
 | `handoff ready [<id>] [--clear]` | Marks a worker ready to be replaced, once it has written its handoff: the daemon sets the `handoff` token on its agent pane, by logical id, tab label or pane id, or this pane with none; `--clear` takes it off (ADR-001 A33) |
 | `handoff ack [<pane>]` | Completes a rotation from its replacement, by pane id or this pane with none: once the replacement reports the old pane's item and stage, the worker's herdr name and inbox move to it. Refused with `stage_mismatch`, naming both pairs, until they match, and with `no_handoff` on a pane that is no replacement (ADR-001 A33) |
 
-Each prints one JSON object and exits 1 when refused. Without `--project`
-status, up and spawn use the caller's team or the only configured team.
+Each prints one JSON object (`team digest`, its block, when it answers) and
+exits 1 when refused. Without `--project` status, up and spawn use the
+caller's team or the only configured team.
 When there is no unambiguous team, pass `--project`. A worker's logical id,
 `<short>-<type>-<n>`, is also its tab label. Idle times start when
 the daemon does, and a team added to the configuration since gets them

@@ -1,0 +1,97 @@
+package dashboard
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/abanna/herdr-agentisan/internal/snapshot"
+)
+
+// DigestWidth is the most characters a line of the digest holds; a longer
+// one is cut, ending in "…".
+const DigestWidth = 120
+
+// The digest's columns: a PR's, then a seat's. A section's title takes a
+// row's first column, so the titles head the columns.
+const (
+	prRow   = "%-8s %-8s %-9s %s"
+	seatRow = "%-18s%-7s%4s  %-8s %6s  %-8s %s"
+)
+
+// Digest is the boss's wake as one block of text (#267), from s alone, so
+// it calls neither herdr nor GitHub: the team and the snapshot's time, the
+// PRs, the boss and every group's seats in the snapshot's order (A18), and
+// the test slots. What s does not report is said, never shown as none.
+func Digest(s snapshot.Snapshot, now time.Time) string {
+	var b strings.Builder
+	line := func(format string, args ...any) {
+		b.WriteString(cutRunes(clean(fmt.Sprintf(format, args...)), DigestWidth))
+		b.WriteByte('\n')
+	}
+	line("%s · snapshot %s", s.Team, s.At.UTC().Format(time.RFC3339))
+	p := s.Project
+	if p == nil {
+		p = &snapshot.Project{}
+	}
+	switch {
+	case p.PRs == nil:
+		line("PRS    not reported")
+	case len(p.PRs) == 0:
+		line("PRS    none open")
+	default:
+		line(prRow, "PRS", "ci", "codex", "merge")
+		for _, pr := range p.PRs {
+			line(prRow, fmt.Sprintf("  #%d", pr.Number), pr.CI, pr.Codex, pr.Merge)
+		}
+	}
+	var seats []string
+	if s.Boss != nil {
+		seats = append(seats, digestSeat(s.Boss.Name+" (boss)", s.Boss.Agent, now))
+	}
+	for _, g := range s.Groups {
+		for _, a := range g.Agents {
+			seats = append(seats, digestSeat(a.Name, a, now))
+		}
+	}
+	if len(seats) == 0 {
+		line("SEATS  none")
+	} else {
+		line(seatRow, "SEATS", "agent", "ctx", "status", "idle", "item", "stage")
+		for _, l := range seats {
+			line("%s", l)
+		}
+	}
+	switch {
+	case p.Slots == nil:
+		line("SLOTS  not reported")
+	case p.Slots.Held > 0:
+		line("SLOTS  %d/%d used, %d held", p.Slots.Used, p.Slots.Total, p.Slots.Held)
+	default:
+		line("SLOTS  %d/%d used", p.Slots.Used, p.Slots.Total)
+	}
+	return b.String()
+}
+
+// digestSeat is one seat's line: the agent herdr detects, or "shell" (A38),
+// its ctx, status, rest as Elapsed tells it, item and stage, "(old)" when
+// the stage no longer says what the agent does (A42); "–" for what is empty.
+func digestSeat(name string, a snapshot.Agent, now time.Time) string {
+	or := func(s string) string {
+		if s == "" {
+			return "–"
+		}
+		return s
+	}
+	agent, ctx, stage := or(a.Kind), "–", or(a.Stage)
+	if a.Shell {
+		agent = "shell"
+	}
+	if a.Ctx != nil {
+		ctx = fmt.Sprintf("%d%%", *a.Ctx)
+	}
+	if a.StageStale {
+		stage = "(old) " + stage
+	}
+	return fmt.Sprintf(seatRow, "  "+name, agent, ctx, a.Status, or(Elapsed(a.IdleSince, now)), or(a.Item), stage)
+}
