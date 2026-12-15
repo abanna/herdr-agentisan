@@ -94,7 +94,7 @@ func (m Model) searchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyEsc:
 		m.endSearch()
 	case keyEnter:
-		cmd := m.focus()
+		cmd := m.enter()
 		m.endSearch()
 		m.settle()
 		return m, cmd
@@ -177,18 +177,13 @@ func (m *Model) refilter() {
 	}
 }
 
-// first selects the first agent drawn, if any. With none, nothing is
-// selected, and the anchor stays for when the search ends.
+// first selects the first agent drawn, else the first title (clamp). With
+// no group drawn, nothing is selected, and the anchor stays for when the
+// search ends.
 func (m *Model) first() {
 	m.sel = Selection{}
-	if m.snap == nil {
-		return
-	}
-	for g, grp := range m.snap.Groups {
-		if len(grp.Agents) > 0 {
-			m.choose(Selection{Group: g})
-			return
-		}
+	if m.snap != nil {
+		m.choose(clamp(m.snap.Groups, Selection{}))
 	}
 }
 
@@ -196,6 +191,9 @@ func (m *Model) first() {
 func (m *Model) shows(k rowKey) bool {
 	if m.snap == nil || k == (rowKey{}) {
 		return false
+	}
+	if k.title {
+		return groupIndex(m.snap.Groups, k.id) >= 0
 	}
 	for _, g := range m.snap.Groups {
 		for _, a := range g.Agents {

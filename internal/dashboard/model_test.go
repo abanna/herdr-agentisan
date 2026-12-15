@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +166,8 @@ func selected(t *testing.T, m dashboard.Model) string {
 
 // TestArrowKeysMoveTheSelection: up and down walk the agents in the
 // snapshot's order (coders, precheck, qa, codex, research, clerk), across groups,
-// stopping at both ends. Left and right do nothing: the groups stack.
+// each group's title before its agents (#279), stopping at both ends. Left
+// and right do nothing: the groups stack.
 func TestArrowKeysMoveTheSelection(t *testing.T) {
 	t.Parallel()
 
@@ -174,18 +176,18 @@ func TestArrowKeysMoveTheSelection(t *testing.T) {
 		keys []tea.KeyPressMsg
 		want string
 	}{
-		"starts on the first agent":         {w: 120, h: 40, want: "pee01"},
-		"down moves within a group":         {w: 120, h: 40, keys: keys(repeat(keyDown, 1)), want: "pee02"},
-		"up at the very first agent stays":  {w: 120, h: 40, keys: keys(repeat(keyUp, 1)), want: "pee01"},
-		"down crosses into the next group":  {w: 120, h: 40, keys: keys(repeat(keyDown, 9)), want: "precheck"},
-		"up crosses into the previous one":  {w: 120, h: 40, keys: keys(repeat(keyDown, 9), repeat(keyUp, 1)), want: "pee09"},
-		"down walks every group in order":   {w: 120, h: 40, keys: keys(repeat(keyDown, 13)), want: "research"},
-		"down at the very last agent stays": {w: 120, h: 40, keys: keys(repeat(keyDown, 30)), want: "clerk"},
-		"right does nothing":                {w: 120, h: 40, keys: keys(repeat(keyDown, 1), repeat(keyRight, 3)), want: "pee02"},
-		"left does nothing":                 {w: 120, h: 40, keys: keys(repeat(keyDown, 10), repeat(keyLeft, 2)), want: "precheck2"},
+		"starts on the first agent":                   {w: 120, h: 40, want: "pee01"},
+		"down moves within a group":                   {w: 120, h: 40, keys: keys(repeat(keyDown, 1)), want: "pee02"},
+		"up past the first title comes back down":     {w: 120, h: 40, keys: keys(repeat(keyUp, 3), repeat(keyDown, 1)), want: "pee01"},
+		"down crosses the next group's title into it": {w: 120, h: 40, keys: keys(repeat(keyDown, 10)), want: "precheck"},
+		"up crosses into the previous one":            {w: 120, h: 40, keys: keys(repeat(keyDown, 10), repeat(keyUp, 2)), want: "pee09"},
+		"down walks every group in order":             {w: 120, h: 40, keys: keys(repeat(keyDown, 17)), want: "research"},
+		"down at the very last agent stays":           {w: 120, h: 40, keys: keys(repeat(keyDown, 30)), want: "clerk"},
+		"right does nothing":                          {w: 120, h: 40, keys: keys(repeat(keyDown, 1), repeat(keyRight, 3)), want: "pee02"},
+		"left does nothing":                           {w: 120, h: 40, keys: keys(repeat(keyDown, 11), repeat(keyLeft, 2)), want: "precheck2"},
 		// The groups scroll: the selection is drawn wherever it is.
-		"down past the screen scrolls": {w: 80, h: 24, keys: keys(repeat(keyDown, 14)), want: "clerk"},
-		"and back up":                  {w: 80, h: 24, keys: keys(repeat(keyDown, 14), repeat(keyUp, 14)), want: "pee01"},
+		"down past the screen scrolls": {w: 80, h: 24, keys: keys(repeat(keyDown, 19)), want: "clerk"},
+		"and back up":                  {w: 80, h: 24, keys: keys(repeat(keyDown, 19), repeat(keyUp, 19)), want: "pee01"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -217,22 +219,21 @@ func TestScrollFollowsTheSelection(t *testing.T) {
 	m := started(t, config(src, &recorder{}), 80, 24)
 	assert.True(t, strings.HasPrefix(contentTop(t, m), "╭─ CODERS"))
 
-	for range 14 {
+	for range 19 {
 		m, _ = update(t, m, keyDown)
 	}
 	require.Equal(t, "clerk", selected(t, m))
 	bottom := contentTop(t, m)
 	assert.True(t, strings.HasPrefix(bottom, "╭─ QA"), "scrolled to the end: %q", bottom)
 
-	m, _ = update(t, m, keyUp)
-	m, _ = update(t, m, keyUp)
+	m, _ = press(t, m, repeat(keyUp, 4)...) // over the CLERK and RESEARCH titles
 	require.Equal(t, "codex", selected(t, m))
 	assert.Equal(t, bottom, contentTop(t, m), "moving within view keeps the view")
 
 	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
 	assert.Contains(t, selectedLine(t, renderAttrs(t, m)), "codex", "a smaller pane scrolls to keep the selection")
 
-	for range 14 {
+	for range 15 {
 		m, _ = update(t, m, keyUp)
 	}
 	require.Equal(t, "pee01", selected(t, m))
@@ -335,7 +336,7 @@ func TestClickAfterScrollHitsWhatIsDrawn(t *testing.T) {
 	rec := &recorder{}
 	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
 	m := started(t, config(src, rec), 80, 24)
-	for range 14 {
+	for range 19 {
 		m, _ = update(t, m, keyDown)
 	}
 	x, y := locate(t, m.View().Content, "● research")
@@ -961,7 +962,7 @@ func TestEnterAndClickReachUnnamedRows(t *testing.T) {
 		},
 		"Enter on the agent the label echoes": {
 			act: func(t *testing.T, m dashboard.Model) (dashboard.Model, tea.Cmd) {
-				for range 3 {
+				for range 4 { // over the QA title
 					m, _ = update(t, m, keyDown)
 				}
 				return update(t, m, keyEnter)
@@ -970,7 +971,7 @@ func TestEnterAndClickReachUnnamedRows(t *testing.T) {
 		},
 		"Enter on the agent the label echoes, after a refresh": {
 			act: func(t *testing.T, m dashboard.Model) (dashboard.Model, tea.Cmd) {
-				for range 3 {
+				for range 4 { // over the QA title
 					m, _ = update(t, m, keyDown)
 				}
 				m = run(t, m, m.Init())
@@ -1032,7 +1033,7 @@ func TestSelectionFollowsTheRow(t *testing.T) {
 		pick string // the pane selected before the refresh
 		want string // and after it
 	}{
-		"the agent a label echoes":                   {next: base, keys: repeat(keyDown, 4), pick: "w5:p1", want: "w5:p1"},
+		"the agent a label echoes":                   {next: base, keys: repeat(keyDown, 5), pick: "w5:p1", want: "w5:p1"},
 		"the label that echoes an agent":             {next: base, keys: repeat(keyDown, 1), pick: "w2:p3", want: "w2:p3"},
 		"the second of two rows sharing a label":     {next: base, keys: repeat(keyDown, 3), pick: "w2:p6", want: "w2:p6"},
 		"a shared label after the rows before leave": {next: team(dash1, dash2), keys: repeat(keyDown, 3), pick: "w2:p6", want: "w2:p6"},
@@ -1041,7 +1042,7 @@ func TestSelectionFollowsTheRow(t *testing.T) {
 			next: team(pee01, reissued, dash1, dash2), keys: repeat(keyDown, 1), pick: "w2:p3", want: "w2:p7",
 		},
 		"while searching, the agent a label echoes": {
-			next: base, keys: keys([]tea.KeyPressMsg{keySlash}, typing("notes"), repeat(keyDown, 1)), pick: "w5:p1", want: "w5:p1",
+			next: base, keys: keys([]tea.KeyPressMsg{keySlash}, typing("notes"), repeat(keyDown, 2)), pick: "w5:p1", want: "w5:p1",
 		},
 	}
 	for name, tc := range tests {
@@ -1576,4 +1577,136 @@ func TestSourceNoteInTheFooter(t *testing.T) {
 	m = started(t, cfg, 200, 40)
 	assert.Equal(t, "herdr not answering: the team of HERDR_WORKSPACE_ID (w2)", m.Frame().Note)
 	assert.Contains(t, m.View().Content, "herdr not answering: the team of HERDR_WORKSPACE_ID (w2)")
+}
+
+// titled is the name, as its title draws it, of the group whose title the
+// cursor rests on (#279), or "" while it is on an agent.
+func titled(t *testing.T, m dashboard.Model) string {
+	t.Helper()
+	rest, ok := strings.CutPrefix(selectedLine(t, renderAttrs(t, m)), "╭▸ ")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, " ")
+	return name
+}
+
+// stop is where the cursor rests: a group's title, as titled names it, or
+// the selected agent's name.
+func stop(t *testing.T, m dashboard.Model) string {
+	t.Helper()
+	if name := titled(t, m); name != "" {
+		_, ok := m.Selected()
+		assert.False(t, ok, "on the %s title no agent is selected", name)
+		return name
+	}
+	return selected(t, m)
+}
+
+// TestTheCursorRestsOnAGroupTitle (#279): on the overview the cursor walks
+// each group's title, then its agents, in the snapshot's order. Up from a
+// group's first agent lands on its title and down goes back; down from a
+// group's last agent lands on the next group's title; the walk stops at
+// both ends.
+func TestTheCursorRestsOnAGroupTitle(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		keys []tea.KeyPressMsg
+		want string
+	}{
+		"up from the first agent lands on its title":       {keys: repeat(keyUp, 1), want: "CODERS"},
+		"up at the first title stays":                      {keys: repeat(keyUp, 3), want: "CODERS"},
+		"down from the title goes back to the first agent": {keys: keys(repeat(keyUp, 1), repeat(keyDown, 1)), want: "pee01"},
+		"down from a group's last agent is the next title": {keys: repeat(keyDown, 9), want: "PRECHECK"},
+		"down from that title is its first agent":          {keys: repeat(keyDown, 10), want: "precheck"},
+		"up from a later group's first agent":              {keys: keys(repeat(keyDown, 10), repeat(keyUp, 1)), want: "PRECHECK"},
+		"up from a title is the group before's last agent": {keys: keys(repeat(keyDown, 10), repeat(keyUp, 2)), want: "pee09"},
+		"down at the very last agent stays":                {keys: repeat(keyDown, 40), want: "clerk"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+			m := started(t, config(src, &recorder{}), 120, 40)
+			m, _ = press(t, m, tc.keys...)
+			assert.Equal(t, tc.want, stop(t, m))
+		})
+	}
+}
+
+// TestTheSelectedTitleStaysInView (#279): on a screen far shorter than the
+// groups, every stop of the walk, titles included, is drawn, down to the
+// end and back up, where the first group's title is the top line again.
+func TestTheSelectedTitleStaysInView(t *testing.T) {
+	t.Parallel()
+
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+	m := started(t, config(src, &recorder{}), 80, 12)
+	walk := []string{
+		"CODERS", "pee01", "pee02", "pee03", "pee04", "pee05", "pee06", "pee07", "pee08", "pee09",
+		"PRECHECK", "precheck", "precheck2", "QA", "qa", "CODEX", "codex", "RESEARCH", "research", "CLERK", "clerk",
+	}
+	var down, up []string
+	for range len(walk) {
+		m, _ = update(t, m, keyDown)
+		down = append(down, stop(t, m))
+	}
+	for range len(walk) {
+		m, _ = update(t, m, keyUp)
+		up = append(up, stop(t, m))
+	}
+	assert.Equal(t, append(slices.Clone(walk[2:]), "clerk", "clerk"), down)
+	back := slices.Clone(walk[:len(walk)-1])
+	slices.Reverse(back)
+	assert.Equal(t, append(back, "CODERS"), up)
+	assert.True(t, strings.HasPrefix(contentTop(t, m), "╭▸ CODERS"), "the first title is drawn at the top: %q", contentTop(t, m))
+}
+
+// TestEnterOnATitleOpensTheGroup (#279): Enter on a group's title opens its
+// view, on the group's first agent, and jumps nowhere; in the view Enter
+// jumps, and on the overview Enter on an agent still jumps and opens nothing.
+func TestEnterOnATitleOpensTheGroup(t *testing.T) {
+	t.Parallel()
+
+	rec := &recorder{}
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+	m := started(t, config(src, rec), 120, 40)
+	m, _ = press(t, m, repeat(keyDown, 9)...)
+	require.Equal(t, "PRECHECK", titled(t, m))
+
+	m, cmd := update(t, m, keyEnter)
+	assert.Nil(t, cmd, "Enter on a title jumps nowhere")
+	assert.Equal(t, "precheck", m.Frame().Group)
+	assert.Equal(t, "precheck", selected(t, m), "the view opens on the group's first agent")
+
+	m, cmd = update(t, m, keyEnter)
+	m = run(t, m, cmd)
+	assert.Equal(t, []string{"precheck"}, rec.names(), "in the view Enter jumps")
+
+	m, _ = update(t, m, keyEsc)
+	m, cmd = update(t, m, keyEnter)
+	m = run(t, m, cmd)
+	assert.Equal(t, []string{"precheck", "precheck"}, rec.names(), "on the overview Enter on an agent jumps")
+	assert.Empty(t, m.Frame().Group, "and opens no view")
+}
+
+// TestTheFooterSaysWhatEnterDoes (#279): "enter jump" on an agent, "enter
+// open group" only while the cursor is on a title, and "enter jump" again
+// in the view it opens.
+func TestTheFooterSaysWhatEnterDoes(t *testing.T) {
+	t.Parallel()
+
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+	m := started(t, config(src, &recorder{}), 120, 40)
+	footer := func() string {
+		all := lines(ansi.Strip(m.View().Content))
+		return all[len(all)-1]
+	}
+	assert.Contains(t, footer(), " enter jump · ↑↓ move")
+	m, _ = update(t, m, keyUp)
+	assert.Contains(t, footer(), " enter open group · ↑↓ move")
+	assert.NotContains(t, footer(), "enter jump")
+	m, _ = update(t, m, keyEnter)
+	assert.Contains(t, footer(), " enter jump · ↑↓ move")
 }

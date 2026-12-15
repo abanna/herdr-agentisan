@@ -2,9 +2,9 @@
 // that draws, from snapshots, a header box (the project's PRs, issues and
 // test slots; the boss), then one box per group stacked under it with one
 // line per agent. Enter or a click focuses an agent; / narrows the agents to
-// a search query (search.go); 1-9, or a click on a group's title, opens that
-// group's view, a box per agent (groupview.go); a click on [ btop ] opens
-// btop in a herdr popup.
+// a search query (search.go); 1-9, a click on a group's title, or Enter with
+// the cursor on it (#279), opens that group's view, a box per agent
+// (groupview.go); a click on [ btop ] opens btop in a herdr popup.
 //
 // The model polls a snapshot.Source on a tea.Tick. Its View is Render applied
 // to the model's Frame and size, a pure function, so frames are golden-tested
@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -379,7 +380,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.move(k)
 		m.settle()
 	case keyEnter:
-		return m, m.focus()
+		cmd := m.enter()
+		return m, cmd
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		if m.raw != nil && int(k[0]-'1') < len(m.raw.Groups) {
 			m.openGroup(m.raw.Groups[k[0]-'1'].Name)
@@ -556,10 +558,11 @@ func (m *Model) settle() {
 // agent by its name, which herdr keeps unique and which outlives a handoff
 // to a new pane; an unnamed row by its pane id, since labels repeat (every
 // dashboard split carries the manifest's title) and a label can echo an
-// agent's name (ADR-001 A18). The zero key anchors nothing.
+// agent's name (ADR-001 A18); a group's title by the group's name. The zero
+// key anchors nothing.
 type rowKey struct {
-	unnamed bool
-	id      string
+	unnamed, title bool
+	id             string
 }
 
 // keyOf is a's rowKey: zero for a row with no name, or an unnamed row with
@@ -580,14 +583,26 @@ func (m *Model) choose(sel Selection) {
 	m.sel = sel
 	if a, ok := m.Selected(); ok {
 		m.anchor = keyOf(a)
+	} else if m.snap != nil && onTitle(m.snap.Groups, sel) {
+		m.anchor = rowKey{title: true, id: m.snap.Groups[sel.Group].Name}
 	}
 }
 
 // reanchor puts the selection back on the anchored row after a refresh.
 // When that row is gone, the selection keeps its place, clamped to an
-// agent that exists.
+// agent that exists; a title's, the title now in its place.
 func (m *Model) reanchor() {
 	groups := m.snap.Groups
+	if m.anchor.title {
+		g := groupIndex(groups, m.anchor.id)
+		if g < 0 {
+			g = min(m.sel.Group, len(groups)-1)
+		}
+		if g >= 0 {
+			m.choose(Selection{Group: g, Title: true})
+		}
+		return
+	}
 	for g, grp := range groups {
 		for a, ag := range grp.Agents {
 			if m.anchor != (rowKey{}) && keyOf(ag) == m.anchor {
@@ -600,7 +615,8 @@ func (m *Model) reanchor() {
 }
 
 // clamp moves sel onto an agent that exists: the nearest group that has
-// agents, then the nearest agent in it.
+// agents, then the nearest agent in it; with no agent in any group, onto
+// the nearest group's title (#279).
 func clamp(groups []snapshot.Group, sel Selection) Selection {
 	if len(groups) == 0 {
 		return Selection{}
@@ -613,36 +629,48 @@ func clamp(groups []snapshot.Group, sel Selection) Selection {
 			}
 		}
 	}
-	return Selection{}
+	return Selection{Group: start, Title: true}
 }
 
-// move applies one arrow key. Up and down walk the agents in the snapshot's
-// order, crossing into the previous or next group, and stop at either end.
-// In a group's view they stay in the group.
+// move applies one arrow key. Up and down walk, in the snapshot's order,
+// each group's title and then its agents (#279), and stop at either end. In
+// a group's view they walk the group's agents alone.
 func (m *Model) move(key string) {
 	if m.snap == nil {
 		return
 	}
-	groups := m.snap.Groups
-	if !validSelection(groups, m.sel) {
+	var stops []Selection
+	for g, grp := range m.snap.Groups {
+		if m.group == "" {
+			stops = append(stops, Selection{Group: g, Title: true})
+		} else if g != m.sel.Group {
+			continue
+		}
+		for a := range grp.Agents {
+			stops = append(stops, Selection{Group: g, Agent: a})
+		}
+	}
+	i := slices.Index(stops, m.sel)
+	if i < 0 {
 		return
 	}
-	sel := m.sel
-	switch key {
-	case keyDown:
-		if sel.Agent+1 < len(groups[sel.Group].Agents) {
-			sel.Agent++
-		} else if g := nextGroup(groups, sel.Group, 1); g >= 0 && m.group == "" {
-			sel = Selection{Group: g}
-		}
-	case keyUp:
-		if sel.Agent > 0 {
-			sel.Agent--
-		} else if g := nextGroup(groups, sel.Group, -1); g >= 0 && m.group == "" {
-			sel = Selection{Group: g, Agent: len(groups[g].Agents) - 1}
-		}
+	if key == keyDown {
+		m.choose(stops[min(i+1, len(stops)-1)])
+	} else {
+		m.choose(stops[max(i-1, 0)])
 	}
-	m.choose(sel)
+}
+
+// enter is Enter: with the cursor on a group's title it opens the group's
+// view, ending a search as a click on the title does; else it jumps.
+func (m *Model) enter() tea.Cmd {
+	if m.snap == nil || !onTitle(m.snap.Groups, m.sel) {
+		return m.focus()
+	}
+	name := m.snap.Groups[m.sel.Group].Name
+	m.endSearch()
+	m.openGroup(name)
+	return nil
 }
 
 // openGroup opens the view of the group named name, from the overview or
@@ -708,17 +736,6 @@ func (m *Model) refollow() {
 	if a, ok := m.Selected(); ok {
 		m.anchor = keyOf(a)
 	}
-}
-
-// nextGroup is the next group from g in direction step that has agents, or
-// -1.
-func nextGroup(groups []snapshot.Group, g, step int) int {
-	for g += step; g >= 0 && g < len(groups); g += step {
-		if len(groups[g].Agents) > 0 {
-			return g
-		}
-	}
-	return -1
 }
 
 // Run runs the dashboard on in and out until q, Ctrl-C or ctx ends it. opts
