@@ -17,9 +17,6 @@ func newestPosts(t *testing.T, s *store.Store, project string, limit int) ([]sto
 	return page.Posts, err
 }
 
-// from is a peek's start after seq.
-func from(seq int64) *int64 { return &seq }
-
 // TestPeekBoardFromEachCursor (A60, #232): the one read that moves no mark
 // starts after a seq (below the reader's mark too), after the reader's own
 // mark, or at the newest post, newest first, and answers where the reader
