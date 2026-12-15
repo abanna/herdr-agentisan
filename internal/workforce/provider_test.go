@@ -29,7 +29,7 @@ func TestSpawnRunsTheGroupsProvider(t *testing.T) {
 	starts := f.h.params("agent.start")
 	require.Len(t, starts, 1)
 	assert.Equal(t, "codex", starts[0]["kind"])
-	assert.Equal(t, []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol"}, starts[0]["args"], "with the coder's sandbox (A59)")
+	assert.Equal(t, []any{"--search", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.1-sol", "-c", "check_for_update_on_startup=false"}, starts[0]["args"], "with the coder's sandbox (A59)")
 
 	_, err = f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "qa", Count: 1})
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestSpawnRunsTheGroupsProvider(t *testing.T) {
 	}
 	require.Len(t, codex, 2, "team up fills the coder group, both codex")
 	for _, s := range codex {
-		assert.Equal(t, []any{"-c", "x=1", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-5.5"}, s["args"], "the group's own codex table")
+		assert.Equal(t, []any{"-c", "x=1", "--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-5.5", "-c", "check_for_update_on_startup=false"}, s["args"], "the group's own codex table")
 	}
 }
 
@@ -102,7 +102,7 @@ func TestSpawnRefusesAModelOfTheOtherProvider(t *testing.T) {
 	f := newFixture(t, codexQA)
 	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "qa", Count: 1, Model: "llama3"})
 	require.NoError(t, err, "a model the plugin does not know passes")
-	assert.Equal(t, []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "llama3"}, f.h.params("agent.start")[0]["args"])
+	assert.Equal(t, []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "llama3", "-c", "check_for_update_on_startup=false"}, f.h.params("agent.start")[0]["args"])
 }
 
 // TestPlanRefusesAProviderTheTypeCannotRun: a profile Load did not build,

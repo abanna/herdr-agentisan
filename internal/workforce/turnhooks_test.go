@@ -65,9 +65,9 @@ func TestPlanPassesTheTurnHooks(t *testing.T) {
 		"a longer flag is not it": {command: []string{"claude", "--settings-file", "x"}, want: withHooks("--settings-file", "x", "--name", "ha-coder-1")},
 		"nor one in another case": {command: []string{"claude", "--SETTINGS", "x"}, want: withHooks("--SETTINGS", "x", "--name", "ha-coder-1")},
 		// A Codex coder gets its type's sandbox instead (A59).
-		"codex": {command: []string{"codex"}, want: []string{"--no-daemon", "--sandbox", "danger-full-access"}},
+		"codex": {command: []string{"codex"}, want: []string{"--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"}},
 		"codex passing --settings": {
-			command: []string{"codex", "--settings", "x"}, want: []string{"--settings", "x", "--no-daemon", "--sandbox", "danger-full-access"},
+			command: []string{"codex", "--settings", "x"}, want: []string{"--settings", "x", "--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

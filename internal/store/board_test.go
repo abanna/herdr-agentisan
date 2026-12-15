@@ -90,13 +90,13 @@ func TestBoardLatest(t *testing.T) {
 	for _, b := range []string{"one", "two", "three"} {
 		post(t, s, teamPost("ha", "ha-coder-1", b))
 	}
-	latest, err := s.LatestPosts(t.Context(), "ha", 2)
+	latest, err := newestPosts(t, s, "ha", 2)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"three", "two"}, bodies(latest))
 	st, err := s.BoardStatus(t.Context(), "ha", store.ReaderUser)
 	require.NoError(t, err)
 	assert.Equal(t, 3, st.Unread, "the panel's read moves no mark")
-	none, err := s.LatestPosts(t.Context(), "web", 2)
+	none, err := newestPosts(t, s, "web", 2)
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
@@ -199,7 +199,7 @@ func TestBoardRefuses(t *testing.T) {
 	for _, limit := range []int{0, -1, store.MaxBoardRead + 1} {
 		_, err = s.ReadBoard(t.Context(), "ha", store.ReaderBoss, limit)
 		require.ErrorIs(t, err, store.ErrInvalid, "limit %d", limit)
-		_, err = s.LatestPosts(t.Context(), "ha", limit)
+		_, err = newestPosts(t, s, "ha", limit)
 		require.ErrorIs(t, err, store.ErrInvalid, "limit %d", limit)
 	}
 	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderBoss, store.MaxBoardRead)
@@ -238,13 +238,13 @@ func TestPruneBoard(t *testing.T) {
 	n, err = s.PruneBoard(t.Context(), boardAt)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), n, "ha's three oldest: the post called new and the first two bulk ones")
-	latest, err := s.LatestPosts(t.Context(), "ha", 1)
+	latest, err := newestPosts(t, s, "ha", 1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"bulk 2002"}, bodies(latest))
 	var oldest string
 	require.NoError(t, store.DB(s).QueryRowContext(t.Context(), "SELECT body FROM board_posts WHERE project = 'ha' ORDER BY seq LIMIT 1").Scan(&oldest))
 	assert.Equal(t, "bulk 3", oldest)
-	web, err := s.LatestPosts(t.Context(), "web", 5)
+	web, err := newestPosts(t, s, "web", 5)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web's"}, bodies(web), "another project keeps its own")
 }
@@ -291,15 +291,15 @@ func TestBoardPeekAcross201PostsKeepsBothMarks(t *testing.T) {
 	}
 	_, err := s.MarkSeen(ctx, "ha", store.ReaderUser, want[1].Seq)
 	require.NoError(t, err)
-	page, err := s.PeekBoard(ctx, "ha", 0, 200)
+	page, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, new(int64(0)), false, 200)
 	require.NoError(t, err)
-	require.Equal(t, want[:200], page)
+	require.Equal(t, want[:200], page.Posts)
 	read, err := s.ReadBoard(ctx, "ha", store.ReaderBoss, 1)
 	require.NoError(t, err)
 	assert.Equal(t, want[:1], read.Posts)
-	last, err := s.PeekBoard(ctx, "ha", page[199].Seq, 200)
+	last, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, new(page.Posts[199].Seq), false, 200)
 	require.NoError(t, err)
-	require.Equal(t, want[200:], last)
+	require.Equal(t, want[200:], last.Posts)
 	for reader, mark := range map[string]int64{store.ReaderBoss: want[0].Seq, store.ReaderUser: want[1].Seq} {
 		st, err := s.BoardStatus(ctx, "ha", reader)
 		require.NoError(t, err)
@@ -307,11 +307,11 @@ func TestBoardPeekAcross201PostsKeepsBothMarks(t *testing.T) {
 	}
 	_, err = s.PruneBoard(ctx, boardAt.Add(store.BoardRetention+time.Second))
 	require.NoError(t, err)
-	empty, err := s.PeekBoard(ctx, "ha", 0, 1)
+	empty, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, new(int64(0)), false, 1)
 	require.NoError(t, err)
-	assert.Empty(t, empty)
+	assert.Empty(t, empty.Posts)
 	fresh := post(t, s, teamPost("ha", "w", "new"))
-	page, err = s.PeekBoard(ctx, "ha", last[0].Seq, 1)
+	page, err = s.PeekBoard(ctx, "ha", store.ReaderBoss, new(last.Posts[0].Seq), false, 1)
 	require.NoError(t, err)
-	assert.Equal(t, []store.BoardPost{fresh}, page)
+	assert.Equal(t, []store.BoardPost{fresh}, page.Posts)
 }

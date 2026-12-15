@@ -193,7 +193,7 @@ func TestUpStartsACodexGroup(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]string{"ha-coder-1": "codex", "ha-coder-2": "codex", "ha-qa-1": "claude", "ha-review-1": "codex"}, agents)
-	full, readOnly := []any{"--no-daemon", "--sandbox", "danger-full-access"}, []any{"--no-daemon", "--sandbox", "read-only"}
+	full, readOnly := []any{"--no-daemon", "--sandbox", "danger-full-access", "-c", "check_for_update_on_startup=false"}, []any{"--no-daemon", "--sandbox", "read-only", "-c", "check_for_update_on_startup=false"}
 	assert.Equal(t, map[string]any{
 		"ha-coder-1": full, "ha-coder-2": full, "ha-qa-1": withHooksAny("--name", "ha-qa-1"), "ha-review-1": readOnly,
 	}, startArgs(f))
@@ -211,7 +211,7 @@ func TestUpACodexAtItsHookReviewFailsOnlyThatWorker(t *testing.T) {
 
 	res, err := f.svc.Up(t.Context(), workforce.UpRequest{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ha-review-1 is at Codex's hook review")
+	assert.Contains(t, err.Error(), "spawn failed: ha-review-1: Codex is at its hook review")
 	var up []string
 	for _, w := range res.Workers {
 		up = append(up, w.ID)

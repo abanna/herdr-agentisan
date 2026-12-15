@@ -209,9 +209,10 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with the `notices.*` ops (`noticeops.go`). It serves each team's board
   to its boss and the user's dashboard alone (`boardops.go`, A60), each
   caller placed by the kernel's peer credentials (`peer_linux.go`,
-  `peer_darwin.go`) and its process ancestry. `board peek --after N`
-  (`board.peek`) pages forward without moving either mark or replacing a
-  wait. `board.seen` moves only the
+  `peer_darwin.go`) and its process ancestry. `board peek` (`board.peek`)
+  pages forward from the caller's own mark, or after `--after N`, moving
+  neither mark nor replacing a wait, and answers the mark; `board read
+  --all` is the same read from the newest post (#232; #270 drops the alias). `board.seen` moves only the
   caller's own read mark, forward and never past the newest post, and each
   snapshot carries the user's unread count, when there is one. It keeps
   herdr's agent view on the focused team, which focus events and the poll
@@ -392,7 +393,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   with its post at the prune, and of the messages waiting in a boss's
   inbox, one record per project and boss that a later one replaces
   (`boardack.go`, migration 0012, A74), dormant until PR 3c: nothing writes
-  either table, and `ReadBoard`, `PeekBoard` and `LatestPosts` make one primary-key
+  either table, and `ReadBoard` and `PeekBoard` make one primary-key
   lookup per post. Neither `board.read` nor `board.peek` serves that field. On a
   write to a boss's inbox, the queue writers read `board_held_acks` to stamp
   the row past that boss's latest held cutoff across projects. Every
@@ -481,7 +482,10 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   herdr's tab
   bar (`tabbar.go`, A41), which `status line` prints, with its
   `tab_bar_right` entry `docs/config/herdr-tab-bar.example.toml`, for herdr's
-  own config (`TestTabBarSnippet` in `internal/cli` runs it). Goldens in
+  own config (`TestTabBarSnippet` in `internal/cli` runs it), and the boss's
+  wake as one block of text (`digest.go`, #267: PRs, seats, test slots),
+  which `team digest` prints from the `snapshot` op through `runOpThen`'s
+  text render, so it calls neither herdr nor GitHub and reads no board. Goldens in
   `testdata/` (`go test ./internal/dashboard/ -update`, then read every one).
 - `internal/devctl/` — the `devctl` cobra tree. It selects packages for
   each race test shard, enforces the coverage floor, checks that packages
@@ -499,6 +503,11 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   state through `convergence.read_state`; each failure is a sentinel.
   `herdr-agentisan stage read` is its caller. `bundletest` is the stand-in
   server (the test binary run again, answering with captured 0.19.0 replies).
+- `skills/` and `internal/skillinstall/` — the herdr-workforce skill the
+  plugin ships (#219), embedded (`skills.FS`), and `skill install
+  --project-dir`, which writes it to `<project>/.claude/skills` create-only:
+  it refuses a folder already there, reads no file of the bundle, and
+  publishes a staged temp folder with one rename.
 - `internal/config/` — environment-backed config. No secret has a default.
   Also carries build provenance (`Version`, `Commit`, injected at link time):
   it is configuration resolved from the environment the binary was BUILT in,

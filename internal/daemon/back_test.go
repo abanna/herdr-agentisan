@@ -571,6 +571,8 @@ func TestBackNeverReachesAReplacement(t *testing.T) {
 				done <- result{res, err}
 			} else {
 				entered, swapped := make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(swapped) })
+				t.Cleanup(release)
 				var once sync.Once
 				h.set(func(f *fakeHerdr) {
 					f.before = func(method string) {
@@ -590,7 +592,7 @@ func TestBackNeverReachesAReplacement(t *testing.T) {
 					t.Fatalf("Back never called %s", tc.during)
 				}
 				replacement = swapIn(t, h)
-				close(swapped)
+				release()
 			}
 			var got result
 			select {

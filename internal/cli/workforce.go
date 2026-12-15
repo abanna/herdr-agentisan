@@ -95,7 +95,7 @@ func workforceGroup(use, short string, subs ...*cobra.Command) *cobra.Command {
 }
 
 func newTeamCmd() *cobra.Command {
-	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamStatusCmd(), newTeamUpCmd())
+	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamStatusCmd(), newTeamUpCmd(), newTeamDigestCmd())
 }
 
 func newWorkerCmd() *cobra.Command {
@@ -119,6 +119,9 @@ func newWorkerCtxCmd() *cobra.Command {
 type opFlags struct {
 	stateDir string
 	project  string
+	// render, when set, prints an answer as its text in place of the JSON
+	// envelope; an answer it cannot render is refused as failed.
+	render func(json.RawMessage) (string, error)
 }
 
 func (f *opFlags) add(c *cobra.Command, project bool) {
@@ -182,6 +185,12 @@ func (f *opFlags) runOpThen(cmd *cobra.Command, args []string, op string, req fu
 	data, err := daemon.Workforce(ctx, paths.Socket, op, r)
 	var refused *daemon.RequestError
 	switch {
+	case err == nil && f.render != nil:
+		text, err := f.render(data)
+		if err != nil {
+			return refuseWith(cmd, "failed", err.Error())
+		}
+		return printf(cmd.OutOrStdout(), "%s", text)
 	case err == nil:
 		if err := printEnvelope(cmd.OutOrStdout(), envelope{OK: true, Data: data}); err != nil || then == nil {
 			return err

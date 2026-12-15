@@ -57,6 +57,9 @@ type fakeHerdr struct {
 	promptAfter int
 	// screen, when set, is what every pane's screen shows.
 	screen string
+	// updateAvailable blocks a Codex's agent.start at its update picker
+	// unless its args end in the override (A65).
+	updateAvailable bool
 	// fgProgram is true while a new pane's shell has a program (op's
 	// password prompt) at its foreground; it clears when keys are sent,
 	// unless stuckFg says the keys do not answer it.
@@ -273,6 +276,9 @@ func (f *fakeHerdr) agentInfo(p *fakePane) map[string]any {
 	return a
 }
 
+// codexPrompts is what spawn watches for, to name a startup prompt (A65).
+const codexPrompts = `Skip until next version|Trust this folder\?|Do you trust the contents of this directory\?|Hooks need review|Trust all and continue`
+
 // codexComposer is a settled Codex's screen at its empty composer, as
 // Codex 0.163.0 draws it in a herdr pane: the composer, then the status line
 // and the footer.
@@ -369,6 +375,9 @@ func (f *fakeHerdr) answer(r herdrtest.Request) herdrtest.Reply {
 			return errReply("agent_pane_busy")
 		}
 		pane.name, pane.kind, pane.pending, pane.polls = str("name"), str("kind"), true, 0
+		if args, _ := p["args"].([]any); f.updateAvailable && !slices.Equal(args[max(len(args)-2, 0):], []any{"-c", "check_for_update_on_startup=false"}) {
+			f.startStatus, f.screen = "blocked", "› 1. Update now\n  3. Skip until next version"
+		}
 		agent := f.agentInfo(pane)
 		if f.startTerminal != "" {
 			agent["terminal_id"] = f.startTerminal

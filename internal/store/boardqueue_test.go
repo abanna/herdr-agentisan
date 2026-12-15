@@ -358,7 +358,7 @@ func TestPostQueuedMapsEveryRowKind(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, got.Posts)
-	latest, err := s.LatestPosts(t.Context(), queueProject, store.MaxBoardRead)
+	latest, err := newestPosts(t, s, queueProject, store.MaxBoardRead)
 	require.NoError(t, err)
 	require.Len(t, latest, len(want))
 	for i := range want {

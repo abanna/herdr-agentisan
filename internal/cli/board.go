@@ -69,20 +69,27 @@ func newBoardPeekCmd() *cobra.Command {
 	var after int64
 	var limit int
 	c := &cobra.Command{
-		Use:   "peek --after SEQ",
-		Short: "Read posts after a seq, oldest first, moving no mark",
-		Args:  cobra.ArbitraryArgs,
+		Use:   "peek [--after SEQ]",
+		Short: "Read posts after your read mark or a seq, oldest first, moving no mark",
+		Long: "Reads your team's board after your read mark, or after --after's seq, which may\n" +
+			"lie below the mark, oldest first, and moves no mark; it answers the mark too. It\n" +
+			"reaches back to the oldest post still kept: posts are kept 30 days and at most\n" +
+			"2,000 a team. Page with --after the last seq returned; 200 is the most one page holds,\n" +
+			"not how far back it reaches.",
+		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !cmd.Flags().Changed("after") || after < 0 {
-				return badRequest(cmd, errors.New("--after requires a nonnegative seq"))
+			req := daemon.BoardPeekRequest{Limit: limit}
+			if cmd.Flags().Changed("after") {
+				if after < 0 {
+					return badRequest(cmd, errors.New("--after requires a nonnegative seq"))
+				}
+				req.After = &after
 			}
-			return f.runOp(cmd, args, daemon.OpBoardPeek, func() (any, error) {
-				return daemon.BoardPeekRequest{After: &after, Limit: limit}, nil
-			})
+			return f.runOp(cmd, args, daemon.OpBoardPeek, func() (any, error) { return req, nil })
 		},
 	}
 	f.add(c, false)
-	c.Flags().Int64Var(&after, "after", 0, "required seq, 0 to start at the oldest retained post")
+	c.Flags().Int64Var(&after, "after", 0, "start after this seq, 0 for the oldest post kept (default: your read mark)")
 	c.Flags().IntVar(&limit, "limit", daemon.DefaultBoardLimit, fmt.Sprintf("at most this many posts, 1 to %d", store.MaxBoardRead))
 	return c
 }

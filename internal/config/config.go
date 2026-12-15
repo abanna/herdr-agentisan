@@ -69,9 +69,6 @@ func From(ctx context.Context) (Config, bool) {
 	return cfg, ok
 }
 
-// IsProduction reports whether the process is running in a deployed environment.
-func (c Config) IsProduction() bool { return c.Env == "production" }
-
 // Load resolves configuration from .env (if present), the environment and
 // defaults, then validates it.
 func Load() (Config, error) {
