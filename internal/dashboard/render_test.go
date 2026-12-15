@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
@@ -78,6 +80,19 @@ func TestRenderGolden(t *testing.T) {
 			return dashboard.Frame{Snapshot: fixture(t, name), Selection: sel, Now: at, Btop: btop}
 		}
 	}
+	// pressed is full's frame on a w x h model after ks, as the model
+	// draws it, with the btop button.
+	pressed := func(w, h int, ks ...tea.KeyPressMsg) func(t *testing.T) dashboard.Frame {
+		return func(t *testing.T) dashboard.Frame {
+			t.Helper()
+			src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+			m := started(t, config(src, nil), w, h)
+			m, _ = press(t, m, ks...)
+			f := m.Frame()
+			f.Btop = true
+			return f
+		}
+	}
 	first := dashboard.Selection{}
 	tests := map[string]struct {
 		frame func(t *testing.T) dashboard.Frame
@@ -139,6 +154,10 @@ func TestRenderGolden(t *testing.T) {
 			},
 			w: 80, h: 24,
 		},
+		// The cursor on a group's title (#279): ▸ in its top border, and the
+		// footer says Enter opens the group.
+		"full_title_coders_120x40":  {frame: pressed(120, 40, keyUp), w: 120, h: 40},
+		"full_title_precheck_80x24": {frame: pressed(80, 24, repeat(keyDown, 9)...), w: 80, h: 24},
 		"help_80x24": {
 			frame: func(t *testing.T) dashboard.Frame {
 				t.Helper()
@@ -278,6 +297,9 @@ func TestRenderFillsTheFrameExactly(t *testing.T) {
 				if all := selections(snap); len(all) > 0 {
 					sels = append(sels, all[len(all)-1])
 				}
+				// The last group's title (#279): its pointer cut with the
+				// title at every width, scrolled to the end.
+				sels = append(sels, dashboard.Selection{Group: len(snap.Groups) - 1, Title: true})
 			}
 			frame := func(sel dashboard.Selection, on bool) dashboard.Frame {
 				return dashboard.Frame{
@@ -922,7 +944,7 @@ func TestGroupsKeepTheSnapshotOrder(t *testing.T) {
 			m := started(t, config(src, &recorder{}), 120, 60)
 			for i, n := range names {
 				assert.Equal(t, n+"-1", selected(t, m), "step %d walks the snapshot's order", i)
-				m, _ = update(t, m, keyDown)
+				m, _ = press(t, m, keyDown, keyDown) // over the next group's title
 			}
 		})
 	}
@@ -1665,4 +1687,32 @@ func TestSampleSnapshotMirrorsTheFixture(t *testing.T) {
 	sample, err := snapshot.FileSource{Path: filepath.Join("..", "..", "docs", "dashboard", "sample-snapshot.json")}.Snapshot(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, *fixture(t, "full"), sample)
+}
+
+// TestATitleSelectionOutOfRangeDrawsNone (#279): a Frame whose Selection
+// names a title by a group index the snapshot does not have (negative,
+// one past the end, the largest int) draws no pointer, and the footer says
+// Enter jumps, as with no title at all.
+func TestATitleSelectionOutOfRangeDrawsNone(t *testing.T) {
+	t.Parallel()
+
+	snap := fixture(t, "full")
+	for _, g := range []int{-1, len(snap.Groups), math.MaxInt} {
+		f := dashboard.Frame{Snapshot: snap, Now: at, Selection: dashboard.Selection{Group: g, Title: true}}
+		out := ansi.Strip(dashboard.Render(f, 120, 40, attrs))
+		assert.NotContains(t, out, "╭▸", "group %d", g)
+		assert.NotContains(t, out, "│▸", "group %d", g)
+		assert.Contains(t, out, " enter jump · ↑↓ move", "group %d", g)
+	}
+}
+
+// TestHelpSaysWhatEnterDoes (#279): the help's Enter row names all three
+// things Enter does: jump to an agent, open a group from its title, and
+// expand or collapse a board post.
+func TestHelpSaysWhatEnterDoes(t *testing.T) {
+	t.Parallel()
+
+	f := dashboard.Frame{Snapshot: fixture(t, "full"), Now: at, Help: true, Btop: true}
+	row := lineWith(t, ansi.Strip(dashboard.Render(f, 80, 24, plain)), "enter  ")
+	assert.Contains(t, row, "jump, open group/toggle post")
 }

@@ -471,8 +471,9 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
   an unnamed row by its pane id. From the daemon it shows its own team:
   `locate.go` finds the pane running it by its pid, and the daemon maps that
   pane's workspace to a team (A24). `/` narrows the agents to a search query in
-  place (`search.go`, ADR-001 A20), and 1-9 or a click on a group's title
-  opens the group's view, a box per agent from the snapshot alone
+  place (`search.go`, ADR-001 A20), and 1-9, a click on a group's title or
+  Enter with the cursor on it (the arrows walk each group's title, then its
+  agents, #279) opens the group's view, a box per agent from the snapshot alone
   (`groupview.go`, A37). `b` opens the board panel (A60), `t`/`d` filter its
   two channels and Enter
   expands a post; its single-flight reads and seen marks run only while open

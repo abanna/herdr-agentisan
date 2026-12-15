@@ -299,9 +299,9 @@ func TestSearchKeys(t *testing.T) {
 			keys: keys([]tea.KeyPressMsg{keySlash}, typing("pee0"), []tea.KeyPressMsg{keyDown}), search: true,
 			query: "pee0", selected: "pee02", hidden: []string{"precheck2", "clerk"},
 		},
-		"up stops at the first match": {
+		"up from the first match is its group's title": {
 			keys: keys([]tea.KeyPressMsg{keySlash}, typing("pee0"), []tea.KeyPressMsg{keyUp}), search: true,
-			query: "pee0", selected: "pee01", hidden: []string{"precheck2"},
+			query: "pee0", hidden: []string{"precheck2"},
 		},
 		"down stops at the last match": {
 			keys: keys([]tea.KeyPressMsg{keySlash}, typing("5255"), repeat(keyDown, 3)), search: true,
