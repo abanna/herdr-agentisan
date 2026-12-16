@@ -16,7 +16,7 @@ import (
 // defaultNotices is every team's notices with nothing set: told everything,
 // one message every 30 s at most, a repeat dropped for 5 min (A44), typed
 // (A74).
-var defaultNotices = settings.NoticeConfig{Gap: 30 * time.Second, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped, Attention: attentionDefaults}
+var defaultNotices = settings.NoticeConfig{Gap: 30 * time.Second, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped}
 
 // TestNoticesForTheDaemon: the daemon reads every project's notices once,
 // from the shared file alone. They merge as the profile does, so a shared
@@ -39,18 +39,18 @@ func TestNoticesForTheDaemon(t *testing.T) {
 		"shared, then the project's own": {
 			file: "[notices]\nskip = [\"turn_ended\"]\ngap = 60\n[projects.app]\nrepo = \"/x\"\nshort = \"a\"\n[projects.web]\nrepo = \"/y\"\nshort = \"w\"\n[projects.web.notices]\nskip = []\nrepeat = 0\n",
 			want: settings.NoticeSettings{
-				Default: settings.NoticeConfig{Skip: []string{"turn_ended"}, Gap: time.Minute, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped, Attention: attentionDefaults},
+				Default: settings.NoticeConfig{Skip: []string{"turn_ended"}, Gap: time.Minute, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped},
 				Projects: map[string]settings.NoticeConfig{
-					"app": {Skip: []string{"turn_ended"}, Gap: time.Minute, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped, Attention: attentionDefaults},
-					"web": {Skip: []string{}, Gap: time.Minute, Delivery: settings.DeliveryTyped, Attention: attentionDefaults},
+					"app": {Skip: []string{"turn_ended"}, Gap: time.Minute, Repeat: 5 * time.Minute, Delivery: settings.DeliveryTyped},
+					"web": {Skip: []string{}, Gap: time.Minute, Delivery: settings.DeliveryTyped},
 				},
 			},
 		},
 		"every kind, and the bounds": {
 			file: "[projects.app]\nrepo = \"/x\"\nshort = \"a\"\n[projects.app.notices]\nskip = [\"turn_ended\", \"blocked\", \"unknown\", \"gone\", \"started\", \"ctx_soft\", \"ctx_hard\", \"merged\", \"ci_failed\", \"ci_passed\", \"dirty\", \"approved\"]\ngap = 3600\nrepeat = 86400\n[projects.web]\nrepo = \"/y\"\nshort = \"w\"\nnotices = { gap = 0, repeat = 0 }\n",
 			want: settings.NoticeSettings{Default: defaultNotices, Projects: map[string]settings.NoticeConfig{
-				"app": {Skip: []string{"turn_ended", "blocked", "unknown", "gone", "started", "ctx_soft", "ctx_hard", "merged", "ci_failed", "ci_passed", "dirty", "approved"}, Gap: time.Hour, Repeat: 24 * time.Hour, Delivery: settings.DeliveryTyped, Attention: attentionDefaults},
-				"web": {Delivery: settings.DeliveryTyped, Attention: attentionDefaults},
+				"app": {Skip: []string{"turn_ended", "blocked", "unknown", "gone", "started", "ctx_soft", "ctx_hard", "merged", "ci_failed", "ci_passed", "dirty", "approved"}, Gap: time.Hour, Repeat: 24 * time.Hour, Delivery: settings.DeliveryTyped},
+				"web": {Delivery: settings.DeliveryTyped},
 			}},
 		},
 		"an unknown kind":     {file: "[notices]\nskip = [\"ctx\"]\n", wantErr: settings.ErrInvalid},
@@ -183,12 +183,6 @@ func TestRepoFileCannotSetNoticesDelivery(t *testing.T) {
 	assert.Contains(t, err.Error(), "notices")
 }
 
-// attentionDefaults are [notices.attention]'s defaults (A74, the user's
-// decisions 106c51d8): reminders at 10, 15, 25, 45 and 65 minutes, then
-// three an hour, until someone reacts; 30 minutes while the boss is busy; a
-// ceiling after 2 minutes.
-var attentionDefaults = settings.AttentionConfig{After: 10 * time.Minute, CeilingAfter: 2 * time.Minute, Every: 5 * time.Minute, MaxEvery: 20 * time.Minute, Alerts: 0, BusyGrace: 30 * time.Minute, Sound: "request"}
-
 // writeNotices writes a shared file holding app's project table and toml.
 func writeNotices(t *testing.T, toml string) string {
 	t.Helper()
@@ -197,106 +191,49 @@ func writeNotices(t *testing.T, toml string) string {
 	return dir
 }
 
-// TestAttentionDefaults: with no [notices.attention], every team gets the
-// seven decided values.
-func TestAttentionDefaults(t *testing.T) {
+// TestAttentionTableIsIgnoredWithAWarning: the alert [notices.attention]
+// tuned is withdrawn with its code. A file that still holds the table, in the
+// shared table or a project's, empty or with any of its seven keys, resolves
+// as if it were not there, with one warning naming the table, its layer and
+// the file; a typo beside it is refused as any unknown key.
+func TestAttentionTableIsIgnoredWithAWarning(t *testing.T) {
 	t.Parallel()
-	got, err := settings.Notices(writeNotices(t, ""))
-	require.NoError(t, err)
-	assert.Equal(t, attentionDefaults, got.Default.Attention, "the default")
-	assert.Equal(t, attentionDefaults, got.Projects["app"].Attention, "a project that sets none")
-	none, err := settings.Notices("")
-	require.NoError(t, err)
-	assert.Equal(t, attentionDefaults, none.Default.Attention, "no configuration at all")
-}
-
-// TestAttentionBounds: each key just outside its bounds is refused, naming
-// it, in the shared table and in a project's; each bound itself is taken.
-func TestAttentionBounds(t *testing.T) {
-	t.Parallel()
-	outside := map[string]string{
-		"after 59": "after = 59", "after -1": "after = -1", "after 86401": "after = 86401",
-		"ceiling_after 29": "ceiling_after = 29", "ceiling_after 3601": "ceiling_after = 3601",
-		"every 59": "every = 59", "every 3601": "every = 3601",
-		"max_every below every": "every = 600\nmax_every = 599", "max_every 14401": "max_every = 14401",
-		"alerts -1": "alerts = -1", "alerts 101": "alerts = 101",
-		"busy_grace -1": "busy_grace = -1", "busy_grace 86401": "busy_grace = 86401",
-		"sound Request": `sound = "Request"`, "sound empty": `sound = ""`, "sound bell": `sound = "bell"`,
-		"sound a space": `sound = " request"`, "sound a newline": `sound = "request\n"`,
-		"sound full-width": `sound = "\uff52\uff45\uff51\uff55\uff45\uff53\uff54"`, "sound a number": `sound = 1`,
-		"after a string": `after = "600"`, "alerts a float": `alerts = 1.5`,
+	bodies := map[string]string{"empty": ""}
+	for _, kv := range []string{"after = 600", "ceiling_after = 120", "every = 300", "max_every = 1200", "alerts = 0", "busy_grace = 1800", `sound = "request"`} {
+		bodies[strings.Fields(kv)[0]] = kv + "\n"
 	}
-	for name, kv := range outside {
-		key := "notices.attention." + strings.Fields(kv)[0]
-		if name == "max_every below every" {
-			key = "notices.attention.max_every"
-		}
-		for table, toml := range map[string]string{"shared": "[notices.attention]\n" + kv + "\n", "project": "[projects.app.notices.attention]\n" + kv + "\n"} {
-			t.Run(name+", "+table, func(t *testing.T) {
+	// Its former ranges are not checked: an out-of-range value is ignored too.
+	bodies["after below 60"], bodies["alerts negative"], bodies["sound unknown"] = "after = 59\n", "alerts = -1\n", "sound = \"bell\"\n"
+	for layer, table := range map[string]string{"shared": "notices.attention", "project": "projects.app.notices.attention"} {
+		for name, body := range bodies {
+			t.Run(layer+", "+name, func(t *testing.T) {
 				t.Parallel()
-				_, err := settings.Notices(writeNotices(t, toml))
-				require.ErrorIs(t, err, settings.ErrInvalid)
-				// The refused key itself, as "<key> (<layer>, <file>)": a
-				// mention in another key's refusal, such as max_every's
-				// "below notices.attention.every", does not count.
-				assert.Contains(t, err.Error(), key+" (")
+				dir := writeNotices(t, "["+table+"]\n"+body)
+				got, err := settings.Notices(dir)
+				require.NoError(t, err)
+				assert.Equal(t, settings.NoticeSettings{Default: defaultNotices, Projects: map[string]settings.NoticeConfig{"app": defaultNotices}}, settings.NoticeSettings{Default: got.Default, Projects: got.Projects}, "the table changes nothing")
+				require.Len(t, got.Warnings, 1)
+				assert.True(t, strings.HasPrefix(got.Warnings[0], table+" ("+layer+", "+filepath.Join(dir, settings.FileName)+")"), got.Warnings[0])
+				assert.Contains(t, got.Warnings[0], "does nothing")
 			})
 		}
 	}
-	inside := []struct {
-		toml string
-		want func(*settings.AttentionConfig)
-	}{
-		{"after = 0", func(a *settings.AttentionConfig) { a.After = 0 * time.Second }},
-		{"after = 60", func(a *settings.AttentionConfig) { a.After = 60 * time.Second }},
-		{"after = 86400", func(a *settings.AttentionConfig) { a.After = 86400 * time.Second }},
-		{"ceiling_after = 30", func(a *settings.AttentionConfig) { a.CeilingAfter = 30 * time.Second }},
-		{"ceiling_after = 3600", func(a *settings.AttentionConfig) { a.CeilingAfter = 3600 * time.Second }},
-		{"every = 60", func(a *settings.AttentionConfig) { a.Every = 60 * time.Second }},
-		{"every = 1200", func(a *settings.AttentionConfig) { a.Every = 1200 * time.Second }},
-		{"every = 3600\nmax_every = 3600", func(a *settings.AttentionConfig) { a.Every, a.MaxEvery = 3600*time.Second, 3600*time.Second }},
-		{"max_every = 300", func(a *settings.AttentionConfig) { a.MaxEvery = 300 * time.Second }},
-		{"max_every = 14400", func(a *settings.AttentionConfig) { a.MaxEvery = 14400 * time.Second }},
-		{"alerts = 100", func(a *settings.AttentionConfig) { a.Alerts = 100 }},
-		{"busy_grace = 0", func(a *settings.AttentionConfig) { a.BusyGrace = 0 * time.Second }},
-		{"busy_grace = 86400", func(a *settings.AttentionConfig) { a.BusyGrace = 86400 * time.Second }},
-		{`sound = "none"`, func(a *settings.AttentionConfig) { a.Sound = "none" }},
-		{`sound = "done"`, func(a *settings.AttentionConfig) { a.Sound = "done" }},
+	// Only a table of the former keys, with their former types, in a file:
+	// any other shape, and a flag, is refused as any unknown key is.
+	for name, toml := range map[string]string{
+		"a typo beside the table": "[notices.attentoin]\nafter = 600\n",
+		"a boolean":               "[notices]\nattention = false\n",
+		"an array":                "[notices]\nattention = [1, 2]\n",
+		"an array of tables":      "[[notices.attention]]\nafter = 600\n",
+		"a project's string":      "[projects.app.notices]\nattention = \"x\"\n",
+		"an unknown key inside":   "[notices.attention]\nmisspelled = 42\n",
+		"a wrong type inside":     "[notices.attention]\nafter = \"600\"\n",
+	} {
+		_, err := settings.Notices(writeNotices(t, toml))
+		require.ErrorIs(t, err, settings.ErrUnknownKey, name)
 	}
-	for _, c := range inside {
-		t.Run(c.toml, func(t *testing.T) {
-			t.Parallel()
-			got, err := settings.Notices(writeNotices(t, "[projects.app.notices.attention]\n"+c.toml+"\n"))
-			require.NoError(t, err)
-			want := attentionDefaults
-			c.want(&want)
-			assert.Equal(t, want, got.Projects["app"].Attention)
-		})
+	for _, set := range []string{"notices.attention.after=600", "notices.attention.misspelled=42"} {
+		_, err := settings.Load(settings.LoadOptions{ConfigDir: writeNotices(t, ""), Set: []string{set}, LookupEnv: envOf(nil)})
+		require.ErrorIs(t, err, settings.ErrUnknownKey, set)
 	}
-}
-
-// TestAttentionPerProject: a project's own table sets its keys over the
-// shared table's, key by key; every other team keeps the shared values.
-func TestAttentionPerProject(t *testing.T) {
-	t.Parallel()
-	got, err := settings.Notices(writeNotices(t, "[projects.web]\nrepo = \"/y\"\nshort = \"w\"\n[notices.attention]\nalerts = 5\n[projects.app.notices.attention]\nafter = 0\n"))
-	require.NoError(t, err)
-	off, shared := attentionDefaults, attentionDefaults
-	off.After, off.Alerts, shared.Alerts = 0, 5, 5
-	assert.Equal(t, off, got.Projects["app"].Attention, "the project's own table, off")
-	assert.Equal(t, shared, got.Projects["web"].Attention, "a project with no table of its own")
-	assert.Equal(t, shared, got.Default.Attention, "the default")
-}
-
-// TestRepoFileCannotSetAttention: a repo file is committed, and the daemon
-// reads none, so [notices.attention] in one is refused as an unknown key
-// (A46), like every notices key.
-func TestRepoFileCannotSetAttention(t *testing.T) {
-	t.Parallel()
-	repo, dir := newRepo(t), t.TempDir()
-	writeFile(t, dir, settings.FileName, "schema_version = 1\n[projects.app]\nrepo = \"REPO\"\nshort = \"ap\"\n", repo)
-	writeFile(t, repo, settings.RepoFileName, "schema_version = 1\n[notices.attention]\nafter = 0\n", repo)
-	_, err := settings.Load(settings.LoadOptions{ConfigDir: dir, Project: "app", LookupEnv: envOf(nil)})
-	require.ErrorIs(t, err, settings.ErrUnknownKey)
-	assert.Contains(t, err.Error(), "notices")
 }

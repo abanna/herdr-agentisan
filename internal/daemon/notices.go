@@ -54,6 +54,9 @@ func (o Options) newNotices(st *store.Store, in *inbox, mutes *notice.Mutes) *no
 		o.Logger.Error().Err(err).Msg("notices: cannot read settings. Using defaults until the daemon restarts")
 		ns, _ = settings.Notices("")
 	}
+	for _, w := range ns.Warnings {
+		o.Logger.Warn().Msg("notices: " + w)
+	}
 	cfgs := notice.Configs{Default: noticeConfig(ns.Default), Projects: map[string]notice.Config{}}
 	for name, c := range ns.Projects {
 		cfgs.Projects[name] = noticeConfig(c)

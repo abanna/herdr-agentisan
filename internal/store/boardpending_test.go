@@ -163,8 +163,7 @@ func TestBoardPendingFindsACeilingInAHeldNotice(t *testing.T) {
 
 // TestBoardPendingRefusesAnEmptyCeilingMark: an empty mark would be in every
 // body (SQLite's instr finds an empty needle at 1), so every daemon notice
-// would read as a ceiling, alerting at ceiling_after; it is refused before
-// any read.
+// would read as a ceiling; it is refused before any read.
 func TestBoardPendingRefusesAnEmptyCeilingMark(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))
@@ -259,8 +258,8 @@ func TestBoardPendingIgnoresACeilingQuotedInAFailureNotice(t *testing.T) {
 }
 
 // TestBoardPendingHasNoProductionCaller (S3, NERD-5533 34ed8294 and
-// ef44f246): BoardPending is dormant until PR 3b's poll calls it (A74), which
-// deletes this test. No non-test file in internal/ or cmd/ but board.go uses
+// ef44f246): BoardPending has no production caller; the board alert that
+// was to call it is deleted (lane F). No non-test file in internal/ or cmd/ but board.go uses
 // the name, a selector, a method value or an interface's method alike; and in
 // board.go, where the type is declared and used, only the method's
 // definition is exempt: a selector of it there is a caller too.
@@ -324,8 +323,7 @@ func TestBoardPendingHasNoProductionCaller(t *testing.T) {
 
 // TestBoardPendingNewestCeilingPostIsThePostsAlone (NERD-5533 053091ce, the
 // user's decision of 2026-11-20): NewestCeilingPost is the newest ceiling
-// post's creation, which a held notice, appended to or not, never moves:
-// past an alert limit, each new warning posted directly alerts once.
+// post's creation, which a held notice, appended to or not, never moves.
 func TestBoardPendingNewestCeilingPostIsThePostsAlone(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))

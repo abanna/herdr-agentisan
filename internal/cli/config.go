@@ -104,6 +104,11 @@ func newConfigResolveCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("config resolve: %w", err)
 			}
+			for _, w := range res.Warnings {
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+w); err != nil {
+					return fmt.Errorf("config resolve: %w", err)
+				}
+			}
 			if res.Profile != nil {
 				if err := res.Profile.CheckRoutingProviders(); err != nil {
 					return fmt.Errorf("config resolve: %w", err)
