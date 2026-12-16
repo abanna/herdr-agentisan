@@ -244,3 +244,64 @@ func TestBossUnnamedFollowsTheDaemonsDelivery(t *testing.T) {
 		})
 	}
 }
+
+// TestBossCommandsWarnOnceOrNotAtAll (#216, the check of 171ca01): each of
+// status, spawn, up and a send to the boss carries the unnamed-boss warning
+// exactly once, with the held count, on a held board team whose boss was
+// never seen as on a typed one; and none of them warns when the boss place
+// runs only a shell, with no agent to rename (G1).
+func TestBossCommandsWarnOnceOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		delivery notice.Delivery
+		shell    bool
+	}{
+		"held, an unnamed agent": {delivery: notice.DeliverHeld},
+		"typed, only a shell":    {delivery: notice.DeliverTyped, shell: true},
+		"held, only a shell":     {delivery: notice.DeliverHeld, shell: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.svc.Delivery = func(string) notice.Delivery { return tc.delivery }
+			f.h.setPane(f.boss, func(p *fakePane) {
+				p.name = ""
+				if tc.shell {
+					p.agent = ""
+				}
+			})
+			for _, body := range []string{"one", "two"} {
+				_, err := f.st.Send(t.Context(), store.Address{Kind: store.KindBoss, ID: "ha-boss"}, store.Address{Kind: store.KindPane, ID: "term_elsewhere"}, body, time.Now())
+				require.NoError(t, err)
+			}
+			bossWarnings := func(res any) []string {
+				all, _ := warningsOf(t, res)
+				var out []string
+				for _, w := range all {
+					if strings.HasPrefix(w, "ha-boss ") {
+						out = append(out, w)
+					}
+				}
+				return out
+			}
+			want := func(n int) []string {
+				if tc.shell {
+					return nil
+				}
+				return []string{fmt.Sprintf("ha-boss has no agent name, so nothing reaches it: %d messages wait for it. Run: herdr agent rename <the boss's pane> ha-boss", n)}
+			}
+			status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, want(2), bossWarnings(status), "status")
+			spawned, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1})
+			require.NoError(t, err)
+			assert.Equal(t, want(2), bossWarnings(spawned), "spawn")
+			up, err := f.svc.Up(t.Context(), workforce.UpRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, want(2), bossWarnings(up), "up")
+			sent, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "boss", Body: "three", CallerPane: spawned.Workers[0].PaneID})
+			require.NoError(t, err)
+			assert.Equal(t, want(3), bossWarnings(sent), "send counts the message it queued")
+		})
+	}
+}
