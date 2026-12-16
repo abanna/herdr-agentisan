@@ -278,7 +278,7 @@ func TestBoardPendingHasNoProductionCaller(t *testing.T) {
 	assert.NotEmpty(t, uses[own], "the scan finds BoardPending in %s", own)
 	delete(uses, own)
 	delete(uses, "internal/workforce/bossname.go") // #216's unnamed-boss warning
-	assert.Empty(t, uses, "BoardPending is dormant until PR 3b's poll calls it (A74)")
+	assert.Empty(t, uses, "Only the unnamed-boss warning in internal/workforce/bossname.go may call BoardPending (#216)")
 
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filepath.Join("..", "..", own), nil, parser.SkipObjectResolution)
