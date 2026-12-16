@@ -150,8 +150,9 @@ func (r *boardRig) posts(t *testing.T, project string) []store.BoardPost {
 // boardOf is project's board in st, oldest first.
 func boardOf(t *testing.T, st *store.Store, project string) []store.BoardPost {
 	t.Helper()
-	ps, err := st.LatestPosts(t.Context(), project, store.MaxBoardRead)
+	page, err := st.PeekBoard(t.Context(), project, store.ReaderUser, nil, true, store.MaxBoardRead)
 	require.NoError(t, err)
+	ps := page.Posts
 	for i, j := 0, len(ps)-1; i < j; i, j = i+1, j-1 {
 		ps[i], ps[j] = ps[j], ps[i]
 	}

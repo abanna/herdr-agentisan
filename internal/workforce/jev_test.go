@@ -244,7 +244,7 @@ func TestSpawnCodexCoderEffortWithJev(t *testing.T) {
 			assert.Len(t, j.all(), tc.asks)
 			starts := f.h.params("agent.start")
 			require.Len(t, starts, 1)
-			assert.Equal(t, []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", fmt.Sprintf("model_reasoning_effort=%q", tc.effort)}, starts[0]["args"])
+			assert.Equal(t, []any{"--no-daemon", "--sandbox", "danger-full-access", "--model", "gpt-6.2-sol", "-c", fmt.Sprintf("model_reasoning_effort=%q", tc.effort), "-c", "check_for_update_on_startup=false"}, starts[0]["args"])
 		})
 	}
 }

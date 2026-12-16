@@ -1,10 +1,10 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ agentisan · PRs 5 · issues 14 · slots 2/2                           [ btop ] │
-│ boss ▸ ◐ working╭ help ────────────────────────────────────╮           17:19 │
+│ boss ▸ ◐ working╭ help ────────────────────────────────────╮%          17:19 │
 ╰─────────────────│ ↑ ↓ / wheel move or scroll expanded post │─────────────────╯
                   │ pgup/pgdown page through expanded post   │
 ╭─ CODERS · 9 ✔1 ◐│ home/end    start/end of expanded post   │─────────────────╮
-│ write the code  │ enter       jump; expand/collapse post   │                 │
+│ write the code  │ enter       jump, open group/toggle post │                 │
 │   Worker     Sta│ click       jump to agent or open group  │             Age │
 │▸◐ pee01      wor│ 1-9         open that group's view       │             12m │
 │ ◐ pee02      wor│ esc / ←     back; esc closes post/help   │ued          21m │

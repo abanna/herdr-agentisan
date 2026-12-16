@@ -192,6 +192,8 @@ func TestRetireAWorkerWhosePaneReallyWent(t *testing.T) {
 			wantStatus := store.StatusRetired
 			if tc.want == workforce.OutcomeGone {
 				want.PaneID, wantStatus = w.PaneID, store.StatusGone
+			} else {
+				want.Message = "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."
 			}
 			assert.Equal(t, want, res)
 			assert.Equal(t, wantStatus, f.row(t, w.ID).Status)
@@ -297,7 +299,7 @@ func TestRetireTreatsAPaneItCannotReadAsUnproven(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+			assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 			assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 			assert.Empty(t, f.h.params("pane.close"), "nothing closed, as A35 has it")
 		})
@@ -325,7 +327,7 @@ func TestRetireTellsAShellByItsStart(t *testing.T) {
 
 			res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 			require.NoError(t, err)
-			assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+			assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 			assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 			assert.Empty(t, f.h.params("pane.close"))
 		})
@@ -347,7 +349,7 @@ func TestRetireALostRowWithAShell(t *testing.T) {
 
 	res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 	require.NoError(t, err)
-	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 	assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 	assert.Empty(t, f.h.params("pane.close"))
 }
@@ -396,7 +398,7 @@ func TestRetireAPaneThatGoesWhileChecked(t *testing.T) {
 
 	res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 	require.NoError(t, err)
-	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 	assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 }
 
@@ -444,7 +446,7 @@ func TestRetireWithoutAStartTimeHookProvesNothing(t *testing.T) {
 
 	res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 	require.NoError(t, err)
-	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+	assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 	assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 }
 
@@ -547,7 +549,7 @@ func TestRetireALiveHandoffOfARowWithNoShell(t *testing.T) {
 
 		res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 		require.NoError(t, err)
-		assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+		assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 		assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 		f.h.mu.Lock()
 		assert.NotNil(t, f.h.pane(w.PaneID), "the worker's pane is still open")
@@ -589,7 +591,7 @@ func TestRetireJudgesOnlyItsOwnTarget(t *testing.T) {
 
 		res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: gone.ID})
 		require.NoError(t, err)
-		assert.Equal(t, workforce.RetireResult{ID: gone.ID, Changed: true, Outcome: workforce.OutcomeUnbound}, res)
+		assert.Equal(t, workforce.RetireResult{ID: gone.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: "Worker row retired. No tab was closed. If a tab labelled ha-coder-2 is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."}, res)
 		assert.Equal(t, store.StatusRetired, f.row(t, gone.ID).Status)
 		assert.Equal(t, store.StatusActive, f.row(t, unkeyed.ID).Status, "the other worker is untouched")
 	})

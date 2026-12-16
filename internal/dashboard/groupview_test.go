@@ -920,3 +920,273 @@ func TestGroupViewGaugeColours(t *testing.T) {
 	}
 	assert.NotEqual(t, style("22%"), style("78%"))
 }
+
+// TestTheTitleCursorFollowsTheGroupByName (#279): across refreshes the
+// cursor on a title follows its group by name, wherever the group moves;
+// when the group is gone it rests on the title now in its place.
+func TestTheTitleCursorFollowsTheGroupByName(t *testing.T) {
+	t.Parallel()
+
+	full := fixture(t, "full")
+	moved := *full
+	moved.Groups = slices.Clone(full.Groups)
+	slices.Reverse(moved.Groups) // clerk, research, codex, qa, precheck, coders
+	gone := moved
+	gone.Groups = slices.DeleteFunc(slices.Clone(moved.Groups), func(g snapshot.Group) bool { return g.Name == "precheck" })
+	last := gone
+	last.Groups = gone.Groups[:2] // clerk, research
+	none := gone
+	none.Groups = []snapshot.Group{}
+
+	src := &script{steps: []func() (snapshot.Snapshot, error){
+		serve(full), serve(&moved), serve(&gone), serve(&last), serve(&none), serve(full),
+	}}
+	m, tick := startedPolling(t, polling(src, nil), 120, 40)
+	m, _ = press(t, m, repeat(keyDown, 9)...)
+	require.Equal(t, "PRECHECK", titled(t, m))
+
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, "PRECHECK", titled(t, m), "the title follows its group by name")
+
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, "CODERS", titled(t, m), "precheck is gone: the title now in its place")
+
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, "RESEARCH", titled(t, m), "coders is gone, past the end: the last title")
+
+	m, tick = pollOnce(t, m, tick)
+	m, cmd := update(t, m, keyEnter)
+	assert.Nil(t, cmd, "with no group left, Enter does nothing")
+	assert.Empty(t, m.Frame().Group)
+	m, _ = pollOnce(t, m, tick)
+	assert.Equal(t, "RESEARCH", titled(t, m), "the title comes back with its group")
+}
+
+// TestATitleOfAGroupWithNoAgents (#279): a group with no agents has its
+// title in the walk; Enter opens its empty view, where Enter jumps nowhere,
+// and Esc returns to its title.
+func TestATitleOfAGroupWithNoAgents(t *testing.T) {
+	t.Parallel()
+
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "group"))}}
+	m := started(t, config(src, &recorder{}), 80, 24)
+	m, _ = press(t, m, repeat(keyDown, 7)...)
+	require.Equal(t, "qa", selected(t, m))
+	m, _ = press(t, m, repeat(keyDown, 2)...)
+	assert.Equal(t, "RESEARCH", titled(t, m), "the empty group's title is the last stop")
+
+	m, cmd := update(t, m, keyEnter)
+	assert.Nil(t, cmd)
+	assert.Equal(t, "research", m.Frame().Group)
+	_, ok := m.Selected()
+	assert.False(t, ok, "no agent to select")
+	_, cmd = update(t, m, keyEnter)
+	assert.Nil(t, cmd, "Enter in the empty view jumps nowhere")
+
+	m, _ = update(t, m, keyEsc)
+	assert.Equal(t, "RESEARCH", titled(t, m), "back on its title")
+	m, _ = update(t, m, keyUp)
+	assert.Equal(t, "qa", selected(t, m))
+}
+
+// TestTheTitleCursorWhileSearching (#279): / keeps the cursor on its title
+// while the empty query narrows nothing, a poll keeps it there, typing
+// selects the first match as before, the arrows reach a narrowed group's
+// title, and Enter on it ends the search and opens the group.
+func TestTheTitleCursorWhileSearching(t *testing.T) {
+	t.Parallel()
+
+	rec := &recorder{}
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+	m, tick := startedPolling(t, polling(src, rec), 120, 40)
+	m, _ = press(t, m, keyUp, keySlash)
+	require.True(t, m.Frame().Search)
+	assert.Equal(t, "CODERS", titled(t, m), "an empty query narrows nothing")
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, "CODERS", titled(t, m), "a poll while searching keeps the title")
+
+	m, _ = press(t, m, typing("precheck2")...)
+	assert.Equal(t, "precheck2", selected(t, m), "typing selects the first match")
+	m, _ = press(t, m, keyUp)
+	assert.Equal(t, "PRECHECK", titled(t, m), "the arrows reach the narrowed group's title")
+	m, _ = pollOnce(t, m, tick)
+	assert.Equal(t, "PRECHECK", titled(t, m), "a poll keeps the narrowed title while a query is typed")
+	all := lines(ansi.Strip(m.View().Content))
+	assert.Contains(t, all[len(all)-1], "enter open group · ↑↓ move", "the search footer says what Enter does on a title")
+
+	m, cmd := press(t, m, keyEnter)
+	assert.Nil(t, cmd)
+	assert.False(t, m.Frame().Search, "Enter on a title ends the search")
+	assert.Equal(t, "precheck", m.Frame().Group)
+	assert.Equal(t, "precheck", selected(t, m), "on the group's first agent, unnarrowed")
+	assert.Empty(t, rec.names())
+}
+
+// TestDigitsAndClicksFromATitle (#279): with the cursor on a title, 1-9
+// and a click on a title open a group as before, and a click on an agent
+// jumps to it.
+func TestDigitsAndClicksFromATitle(t *testing.T) {
+	t.Parallel()
+
+	rec := &recorder{}
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
+	m := started(t, config(src, rec), 80, 24)
+	m, _ = update(t, m, keyUp)
+	require.Equal(t, "CODERS", titled(t, m))
+
+	v, _ := update(t, m, digit('3'))
+	assert.Equal(t, "qa", v.Frame().Group)
+	assert.Equal(t, "qa", selected(t, v))
+	v, _ = update(t, m, digit('1'))
+	assert.Equal(t, "coders", v.Frame().Group)
+	assert.Equal(t, "pee01", selected(t, v))
+
+	x, y := locate(t, m.View().Content, "PRECHECK · 2")
+	v, cmd := update(t, m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	assert.Nil(t, cmd)
+	assert.Equal(t, "precheck", v.Frame().Group)
+
+	x, y = locate(t, m.View().Content, "pee03")
+	v, cmd = update(t, m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	v = run(t, v, cmd)
+	assert.Equal(t, []string{"pee03"}, rec.names())
+	assert.Empty(t, v.Frame().Group)
+}
+
+// TestTheTitleCursorMatchesNamesExactly (#279): the cursor on a title
+// follows its group by the name exactly as the snapshot spells it, over
+// TestGroupViewMatchesNamesExactly's spellings and encodings: Enter on the
+// title after a reorder opens that group, and when it is gone no other
+// spelling of it stands in, though the title in its place does.
+func TestTheTitleCursorMatchesNamesExactly(t *testing.T) {
+	t.Parallel()
+
+	for _, names := range [][]string{
+		{"coders", "Coders", "caf\u00e9", "cafe\u0301", "a b\nc", "日本語"},
+		{"bad\xffname", "cut\xe2\x82", "\ufeffbom", "nul\x00name", "cr\r\nlf", "esc\x1b[2J"},
+	} {
+		team := snapshot.Snapshot{V: 1, At: at, Team: "t"}
+		for i, n := range names {
+			team.Groups = append(team.Groups, snapshot.Group{Name: n, Agents: []snapshot.Agent{
+				{Name: fmt.Sprintf("agent%d", i), PaneID: fmt.Sprintf("w%d:p1", i), Status: snapshot.StatusIdle},
+			}})
+		}
+		for i, n := range names {
+			t.Run(fmt.Sprintf("%q", n), func(t *testing.T) {
+				t.Parallel()
+				reordered := team
+				reordered.Groups = slices.Clone(team.Groups)
+				slices.Reverse(reordered.Groups)
+				without := reordered
+				without.Groups = slices.DeleteFunc(slices.Clone(reordered.Groups), func(g snapshot.Group) bool { return g.Name == n })
+
+				src := &script{steps: []func() (snapshot.Snapshot, error){serve(&team), serve(&reordered), serve(&without)}}
+				m, tick := startedPolling(t, polling(src, nil), 80, 24)
+				m, _ = press(t, m, keys(repeat(keyUp, 1), repeat(keyDown, 2*i))...) // group i's title
+				_, ok := m.Selected()
+				require.False(t, ok, "on a title")
+
+				m, tick = pollOnce(t, m, tick)
+				v, _ := update(t, m, keyEnter)
+				assert.Equal(t, n, v.Frame().Group, "followed by its exact name")
+
+				m, _ = pollOnce(t, m, tick)
+				v, _ = update(t, m, keyEnter)
+				assert.NotEqual(t, n, v.Frame().Group, "gone: no spelling of it stands in")
+				assert.NotEmpty(t, v.Frame().Group, "the title in its place opens its own group")
+				assert.Equal(t, 24, strings.Count(m.View().Content, "\n")+1, "the name cannot add a line")
+			})
+		}
+	}
+}
+
+// emptyTeam is a team of n groups, g1 to gn, with no agents.
+func emptyTeam(n int) *snapshot.Snapshot {
+	s := &snapshot.Snapshot{V: 1, At: at, Team: "t", Groups: []snapshot.Group{}}
+	for i := 1; i <= n; i++ {
+		s.Groups = append(s.Groups, snapshot.Group{Name: fmt.Sprintf("g%d", i)})
+	}
+	return s
+}
+
+// TestATeamWithNoAgentsHasATitleCursor (#279): with every group empty the
+// cursor starts on the first title, the arrows and the wheel walk every
+// title (the tenth too, past the digits), the footer says so, Enter opens
+// the group, Esc returns to its title, and a search's blank query keeps a
+// title.
+func TestATeamWithNoAgentsHasATitleCursor(t *testing.T) {
+	t.Parallel()
+
+	for _, n := range []int{1, 3, 10} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			src := &script{steps: []func() (snapshot.Snapshot, error){serve(emptyTeam(n))}}
+			m := started(t, config(src, &recorder{}), 80, 24)
+			assert.Equal(t, "G1", titled(t, m), "the cursor starts on the first title")
+			all := lines(ansi.Strip(m.View().Content))
+			assert.Contains(t, all[len(all)-1], "enter open group · ↑↓ move")
+
+			last := fmt.Sprintf("G%d", n)
+			m, _ = press(t, m, repeat(keyDown, n)...)
+			assert.Equal(t, last, titled(t, m), "down walks every title and stops at the last")
+			if n > 1 {
+				w, _ := update(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+				assert.Equal(t, fmt.Sprintf("G%d", n-1), titled(t, w), "the wheel walks the titles")
+			}
+
+			m, cmd := update(t, m, keyEnter)
+			assert.Nil(t, cmd)
+			assert.Equal(t, strings.ToLower(last), m.Frame().Group, "Enter opens the group")
+			m, _ = update(t, m, keyEsc)
+			assert.Equal(t, last, titled(t, m), "Esc returns to its title")
+
+			m, _ = press(t, m, keys([]tea.KeyPressMsg{keySlash}, typing("x"), []tea.KeyPressMsg{keyBackspace})...)
+			require.True(t, m.Frame().Search)
+			assert.Equal(t, "G1", titled(t, m), "a blank query selects the first title, as it would the first agent")
+		})
+	}
+}
+
+// TestTheLastWorkerLeaving (#279): when a refresh takes the selected
+// agent's last worker and every other's, the cursor rests on its group's
+// title, where Enter opens the group.
+func TestTheLastWorkerLeaving(t *testing.T) {
+	t.Parallel()
+
+	two := &snapshot.Snapshot{V: 1, At: at, Team: "t", Groups: []snapshot.Group{
+		{Name: "coders", Agents: []snapshot.Agent{{Name: "pee01", PaneID: "w1:p1", Status: snapshot.StatusIdle}}},
+		{Name: "qa", Agents: []snapshot.Agent{{Name: "qa", PaneID: "w2:p1", Status: snapshot.StatusIdle}}},
+	}}
+	empty := emptyTeam(0)
+	empty.Groups = []snapshot.Group{{Name: "coders"}, {Name: "qa"}}
+
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(two), serve(empty)}}
+	m, tick := startedPolling(t, polling(src, nil), 80, 24)
+	m, _ = press(t, m, repeat(keyDown, 2)...)
+	require.Equal(t, "qa", selected(t, m))
+	m, _ = pollOnce(t, m, tick)
+	assert.Equal(t, "QA", titled(t, m), "the selected agent's group's title")
+	m, _ = update(t, m, keyEnter)
+	assert.Equal(t, "qa", m.Frame().Group)
+}
+
+// TestTypingSelectsTheFirstMatchPastAnEmptyGroup (#279): a query whose one
+// match is in the second group, after an empty first group, selects that
+// match in the narrowed groups, not a place in the unnarrowed ones; up is
+// its group's title, and Enter there opens that group.
+func TestTypingSelectsTheFirstMatchPastAnEmptyGroup(t *testing.T) {
+	t.Parallel()
+
+	s := emptyTeam(2)
+	s.Groups[1].Agents = []snapshot.Agent{{Name: "match", PaneID: "w1:p2", Status: snapshot.StatusIdle}}
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(s)}}
+	m := started(t, config(src, &recorder{}), 80, 24)
+	m, _ = press(t, m, keys([]tea.KeyPressMsg{keySlash}, typing("match"))...)
+	require.True(t, m.Frame().Search)
+	assert.Equal(t, "match", selected(t, m), "the one match is selected")
+	m, _ = update(t, m, keyUp)
+	assert.Equal(t, "G2", titled(t, m), "up is its narrowed group's title")
+	m, cmd := update(t, m, keyEnter)
+	assert.Nil(t, cmd)
+	assert.Equal(t, "g2", m.Frame().Group)
+}

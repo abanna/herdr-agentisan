@@ -40,7 +40,7 @@ and then says one of three things (ADR-001 A48):
 
 herdr gives a shell in one of its panes no `HERDR_PLUGIN_STATE_DIR`. From
 there the commands that ask a running daemon (`send`, `team status`,
-`team up`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
+`team up`, `team digest`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
 `daemon stop`) find it under herdr's own state directory for the plugin,
 from `XDG_STATE_HOME` or `HOME` as herdr works it out (ADR-001 A51).
 `daemon start`, `run` and `restart` never guess: run them from herdr, or
@@ -368,7 +368,8 @@ goto = ["prefix+g", "prefix+/"]
 Inside the dashboard, `/` narrows the agents as you type. Each word of the
 query matches letters in order, gaps allowed, across an agent's name, group,
 item and stage, so `cod 5255` finds the coder on NERD-5255. The arrows move
-among the matches, Enter jumps and zooms, and Esc clears the query.
+among the matches and their groups' titles, Enter jumps and zooms (on a
+title, opens that group's view), and Esc clears the query.
 
 ## Back on prefix+b
 
@@ -546,15 +547,23 @@ your user (ADR-001 A60).
 ```bash
 herdr-agentisan board read            # your unread posts, oldest first; marks them read
 herdr-agentisan board read --all      # the newest posts, newest first, marking nothing
+herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
 ```
 
-Use `board peek --after N [--limit L]` to page through posts without
-moving either read mark or replacing a running wait. Supply a nonnegative
-sequence number. Start at zero, then pass the last returned post's `seq`
-to get the next page. The default is 50 posts and the maximum is 200.
+Use `board peek [--after N] [--limit L]` to page through posts without
+moving either read mark or replacing a running wait. Without `--after` it
+starts at your read mark; `--after` takes any nonnegative seq, below your
+mark too, and zero starts at the oldest post kept. Pass the last returned
+post's `seq` to get the next page. The default is 50 posts and the maximum
+is 200 a page; paging reaches back to the oldest post kept (30 days, at
+most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
+`board read --all` is the same read from the newest post. It stays for the
+recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit
+200`) until #270 removes it; the plugin's own skill page recovers with
+`board peek --after`.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on
@@ -636,13 +645,15 @@ drives them.
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records; `warnings` when the daemon holds the boss's messages because no agent bears its name (#216) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
+| `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
 | `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
 | `handoff ready [<id>] [--clear]` | Marks a worker ready to be replaced, once it has written its handoff: the daemon sets the `handoff` token on its agent pane, by logical id, tab label or pane id, or this pane with none; `--clear` takes it off (ADR-001 A33) |
 | `handoff ack [<pane>]` | Completes a rotation from its replacement, by pane id or this pane with none: once the replacement reports the old pane's item and stage, the worker's herdr name and inbox move to it. Refused with `stage_mismatch`, naming both pairs, until they match, and with `no_handoff` on a pane that is no replacement (ADR-001 A33) |
 
-Each prints one JSON object and exits 1 when refused. Without `--project`
-status, up and spawn use the caller's team or the only configured team.
+Each prints one JSON object (`team digest`, its block, when it answers) and
+exits 1 when refused. Without `--project` status, up and spawn use the
+caller's team or the only configured team.
 When there is no unambiguous team, pass `--project`. A worker's logical id,
 `<short>-<type>-<n>`, is also its tab label. Idle times start when
 the daemon does, and a team added to the configuration since gets them
@@ -652,6 +663,11 @@ Compare `id` and `generation` with the spawn receipt to spot a reused id.
 `team status` includes `generation` even at zero for recorded members and
 every `unbound` row. Boss panes and unrecorded members omit it.
 Just after the daemon starts, the command waits for its first poll.
+After a herdr restart, a lost worker's tab can come back with only a shell.
+`worker retire <id>` by its logical id ends the row and closes no tab: its
+message says so and names the tab by its label, in the row's workspace, for
+you to close by hand once you see it holds nothing. Retiring by a pane id
+still closes that pane. Then spawn or `team up` refills the group.
 
 Each command resolves the project's profile with its repo's committed
 `.herdr-agentisan.toml`. So that file sets only `color`, `github`, a
@@ -773,6 +789,22 @@ would have chosen. `--task-file
 JSON, at most 64 KiB. Each worker's row keeps the decision it was launched
 with, and each is an `agentisan.worker.routed` event.
 
+## The herdr-workforce skill
+
+The boss's skill for the commands above ships in this repo
+(`skills/herdr-workforce`: `SKILL.md` and two references) and in the binary:
+
+```bash
+herdr-agentisan skill install --project-dir <project>
+```
+
+It writes `<project>/.claude/skills/herdr-workforce` and prints that path. It
+never replaces a folder: when one is there, whoever wrote it, it refuses and
+names it, and the folder's owner must remove it. In a project where the
+Agentisan bundle installed its copy, remove that copy or let the bundle's
+update retire it, then run the install. To take a newer copy, remove the old
+folder and run it again.
+
 ## Messaging
 
 `herdr-agentisan send <to> <body|->` queues a message in the daemon, which
@@ -791,8 +823,10 @@ builds, so drawing never calls herdr; every 10 seconds the dashboard asks
 herdr which pane runs it, two calls once it has found its pane. Outside every
 team it draws no board and the footer says so; `--project <name>` shows that
 project's team instead. Enter or a click jumps to an agent, or to a shell by
-its pane. With no daemon, the footer says `daemon not running` and the
-dashboard keeps asking.
+its pane. The arrows walk each group's title and then its agents: ↑ from a
+group's first agent rests on its title, where Enter opens the group's view.
+With no daemon, the footer says `daemon not running` and the dashboard keeps
+asking.
 
 herdr runs it as the plugin's `dashboard` pane, a split beside the focused
 pane. Plugins cannot ship key bindings, so replace the `dashboard-tab.sh`
@@ -903,7 +937,8 @@ every row says which provider runs in it.
 
 ### A group's view
 
-Press 1-9, or click a group's title, to open that group's view (ADR-001
+Press 1-9, click a group's title, or press Enter with the cursor on it, to
+open that group's view (ADR-001
 A37): a box per agent, two to a row from 110 columns, with its agent and
 model (`codex · sol6.1`, A68) and ctx, item, the whole stage (two lines, then `…`), how long it has been in
 that stage and at rest, and the pane and tab it runs in. Everything in it is
@@ -943,7 +978,12 @@ Without a list, or off Linux, no slots are shown. The boss's `up 2h14m` counts
 from when the boss's agent process started (A47), so it survives a daemon
 restart and a `/clear`, while a new session or a handoff to another pane
 starts it again. Where that start cannot be read, as off Linux and darwin, no
-runtime is shown.
+runtime is shown. After its status the boss line names the boss's model: a
+Claude id `claude-<family>-<major>-<minor>` as `<family> <major>.<minor>`
+(`opus 5.5` for `claude-opus-5-5`, a mark such as `[1m]` kept), any other
+id as reported, each cut to 16 cells; before one is reported, the agent herdr
+detects, dim (#280). On a narrow line it gives way after the stage, before the
+item.
 
 ## The team's line in herdr's tab bar
 

@@ -36,6 +36,11 @@ const (
 	OutcomeAlreadyRetired = "already_retired"
 )
 
+// msgNoTabClosed is a plain retire's word to the boss on a row bound to no
+// pane, with its id and project (GitHub #217). It names the tab by its label
+// alone, read from nothing, so it never points at a pane.
+const msgNoTabClosed = "Worker row retired. No tab was closed. If a tab labelled %s is still open in workspace %s, close it by hand once you see it holds nothing."
+
 // RetireResult is worker retire's answer.
 type RetireResult struct {
 	// ID is the worker's logical id; "" for a pane started by hand, which
@@ -50,6 +55,8 @@ type RetireResult struct {
 	// rotation is abandoned, and the worker stays on its own pane with its
 	// inbox released (A33 part 2a).
 	HandoffFailed string `json:"handoff_failed,omitempty"`
+	// Message says, for the boss, whether a tab was closed.
+	Message string `json:"message,omitempty"`
 }
 
 // target is a resolved retire target: a pane, the terminal it showed, and
@@ -159,7 +166,7 @@ func (s *Service) retireTarget(ctx context.Context, tg target, gone, replaced bo
 		if err := s.endRow(ctx, tg.row, store.StatusRetired); err != nil {
 			return RetireResult{}, err
 		}
-		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound}, nil
+		return RetireResult{ID: tg.id, Changed: true, Outcome: OutcomeUnbound, Message: fmt.Sprintf(msgNoTabClosed, tg.id, tg.row.Project)}, nil
 	case tg.unlisted || gone:
 		return s.markGone(ctx, tg)
 	case tg.row == nil && !replaced:

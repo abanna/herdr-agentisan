@@ -12,8 +12,10 @@ herdr-agentisan boss shift check-model --pane "$pane" --terminal "$terminal" \
   --session-id "$uuid" [--pid "$claude_pid" --start "$claude_raw_start"]
 ```
 
-Without `--pid` and `--start` the pane's one foreground Claude must carry
-`--session-id <uuid>` (or `--session-id=<uuid>`); the reply is `identified`,
+Without `--pid` and `--start` exactly one foreground process named `claude` or
+`claude.exe` must carry `--session-id <uuid>` (or `--session-id=<uuid>`); other
+processes may carry it too. If only a process of another name carries it, the
+verdict is `unrecognised_process` and names it in `program`. The reply is `identified`,
 with its `pid` and `start` (the OS's raw unit). With them the call proves that
 process is alive in the recorded terminal and the pane's model report is newer
 than the launch and the process start, under 180 s old, and from this session:
@@ -107,6 +109,8 @@ also stops a lowercase `started` in the caller's environment from failing a good
 - **An identity refusal** (`candidate_changed`). The pane no longer runs the
   launched Claude: abort and open again. If `abort` says it did not close the
   pane, look with `herdr pane list` before closing anything.
+- **An unrecognised process** (`unrecognised_process`). `program` names what
+  carries the launch id in place of Claude: inspect the pane, or abort.
 - **A missing, stale or foreign report.** Wait for the next statusline report,
   fix the hook, or abort. A refused `brief` sent nothing: run it again.
 

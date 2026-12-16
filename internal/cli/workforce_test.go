@@ -238,6 +238,7 @@ func TestWorkforceCommandsAskTheDaemon(t *testing.T) {
 		return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "internal", Message: "boom"}}
 	}
 	const ok = `{"ok":true,"data":{"project":"ha"}}`
+	const retired = `{"ok":true,"data":{"id":"ha-coder-1","changed":true,"outcome":"unbound","message":"Worker row retired. No tab was closed."}}`
 	const unknown = `{"ok":false,"error":{"code":"unknown_project","message":"\"nope\"; configured: ha"}}`
 	tests := map[string]struct {
 		args  []string
@@ -291,6 +292,10 @@ func TestWorkforceCommandsAskTheDaemon(t *testing.T) {
 		"worker retire by pane id": {
 			args: []string{"worker", "retire", "w14:p7"}, reply: ok, pane: "w14:p1",
 			sent: `{"v":1,"op":"worker.retire","args":{"target":"w14:p7"}}`, want: ok,
+		},
+		"worker retire prints the daemon's message (GitHub #217)": {
+			args: []string{"worker", "retire", "ha-coder-1"}, reply: retired, pane: "w14:p1",
+			sent: `{"v":1,"op":"worker.retire","args":{"target":"ha-coder-1"}}`, want: retired,
 		},
 		"--state-dir beats the environment": {
 			args: []string{"team", "status"}, reply: ok, stateDir: true, pane: "w14:p1",

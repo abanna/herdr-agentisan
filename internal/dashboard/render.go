@@ -43,6 +43,8 @@ const (
 	// long stage cannot push the boss's ctx off the line.
 	bossItemCap  = 24
 	bossStageCap = 32
+	// bossModelCells bounds the boss line's model (#280).
+	bossModelCells = 16
 )
 
 // The smallest heading fits a glyph gutter, Worker, and Ctx.
@@ -99,10 +101,11 @@ func (o Options) thresholds() Thresholds {
 
 // Selection addresses one agent: its group's index in the snapshot, whose
 // order the dashboard keeps (the daemon orders the groups), and the agent's
-// index within the group.
+// index within the group. Title addresses the group's title instead (#279).
 type Selection struct {
 	Group int
 	Agent int
+	Title bool
 }
 
 // Frame is everything one frame draws. Render is a pure function of a Frame
@@ -277,6 +280,7 @@ type layout struct {
 	offset       int // the first row drawn
 	sel          Selection
 	selOK        bool
+	title        bool // sel is a group's title
 	cols         columns
 	now          time.Time
 	btop         span
@@ -325,7 +329,7 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 	}
 
 	l.groups = f.Snapshot.Groups
-	l.sel, l.selOK = f.Selection, validSelection(l.groups, f.Selection)
+	l.sel, l.selOK, l.title = f.Selection, validSelection(l.groups, f.Selection), onTitle(l.groups, f.Selection)
 	if g := groupIndex(l.groups, f.Group); f.Group != "" && !f.Search && g >= 0 {
 		l.view = planView(l, g, f.Scroll)
 		l.offset = l.view.offset
@@ -338,6 +342,9 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 	selRow, groupTop, groupBottom := -1, 0, 0
 	for g, grp := range l.groups {
 		top := len(l.rows)
+		if l.title && l.sel.Group == g {
+			selRow, groupTop = top, top
+		}
 		l.rows = append(l.rows, row{kind: rowTop, group: g})
 		if grp.Description != "" {
 			l.rows = append(l.rows, row{kind: rowDesc, group: g})
@@ -354,7 +361,7 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 			l.rows = append(l.rows, row{kind: rowAgent, group: g, agent: a})
 		}
 		l.rows = append(l.rows, row{kind: rowBottom, group: g})
-		if l.selOK && l.sel.Group == g {
+		if (l.selOK || l.title) && l.sel.Group == g {
 			groupBottom = len(l.rows) - 1
 		}
 	}
@@ -469,7 +476,12 @@ func (l layout) outOfView() (above, below int) {
 }
 
 func validSelection(groups []snapshot.Group, s Selection) bool {
-	return s.Group >= 0 && s.Group < len(groups) && s.Agent >= 0 && s.Agent < len(groups[s.Group].Agents)
+	return !s.Title && s.Group >= 0 && s.Group < len(groups) && s.Agent >= 0 && s.Agent < len(groups[s.Group].Agents)
+}
+
+// onTitle reports whether s is the title of one of groups.
+func onTitle(groups []snapshot.Group, s Selection) bool {
+	return s.Title && s.Group >= 0 && s.Group < len(groups)
 }
 
 // rowWidth is the text width inside a box: its borders and one cell of
@@ -662,9 +674,10 @@ func joinParts(parts []line) line {
 	return out
 }
 
-// bossLine is "boss ▸ ◐ working · #867 release · review · ctx ▓▓░░░░░░ 23%
-// · up 2h14m", with the clock at the right, width cells in all. The runtime
-// gives way first, then a stale stage's age, the stage and the item; the
+// bossLine is "boss ▸ ◐ working · opus 4.1 · #867 release · review · ctx
+// ▓▓░░░░░░ 23% · up 2h14m", with the clock at the right, width cells in all.
+// The runtime gives way first, then a stale stage's age, the stage, the
+// model (#280) and the item; the
 // boss's state and ctx stay. The stage is coloured as a row's is. Watchers
 // are not drawn: nothing counts them (ADR-001 A38).
 func bossLine(f Frame, width int, th Thresholds) line {
@@ -695,12 +708,13 @@ const (
 	partStage
 	partRuntime
 	partAge // a stale stage's age, which gives way before the stage
+	partModel
 )
 
 // bossDropOrder is the order the boss line's parts give way. A stale stage's
 // age goes before the stage, which then shows bare, dimmed as old stages are
 // (ADR-001 A42), and drops where even that does not fit.
-var bossDropOrder = []bossPart{partRuntime, partAge, partStage, partItem}
+var bossDropOrder = []bossPart{partRuntime, partAge, partStage, partModel, partItem}
 
 // piece is one part of the boss line and what kind of part it is. bare is
 // the part once its age has given way, nil for a part with none.
@@ -741,6 +755,9 @@ func bossParts(f Frame, th Thresholds) parts {
 		return parts{{kind: partFixed, l: append(head, seg{noBoss, dimStyle})}}
 	}
 	out := parts{{kind: partFixed, l: append(head, seg{StatusIcon(b.Status) + " " + statusLabel(b.Status), statusStyle(b.Status)})}}
+	if model, st := bossModel(b.Agent); model != "" {
+		out = append(out, piece{kind: partModel, l: line{{model, st}}.truncate(bossModelCells)})
+	}
 	if item := clean(b.Item); item != "" {
 		out = append(out, piece{kind: partItem, l: line{{item, plainStyle}}.truncate(bossItemCap)})
 	}
@@ -810,7 +827,7 @@ func (l layout) borderStyle(g int) lipgloss.Style {
 	switch {
 	case counts[snapshot.StatusBlocked] > 0:
 		return errorStyle
-	case l.selOK && l.sel.Group == g:
+	case (l.selOK || l.title) && l.sel.Group == g:
 		return accentStyle
 	default:
 		return dimStyle
@@ -824,8 +841,11 @@ func (l layout) drawRow(r row, th Thresholds, selection selectionMode) line {
 	inner := rowWidth(l.w)
 	switch r.kind {
 	case rowTop:
-		between := max(0, l.w-2)
-		title := slices.Concat(line{{"─ ", border}}, groupTitle(g), line{{" ", border}}).truncate(between)
+		between, lead := max(0, l.w-2), "─ "
+		if l.title && l.sel.Group == r.group {
+			lead = selectionPointer + " "
+		}
+		title := slices.Concat(line{{lead, border}}, groupTitle(g), line{{" ", border}}).truncate(between)
 		return slices.Concat(line{{"╭", border}}, title, line{{strings.Repeat("─", max(0, between-title.width())) + "╮", border}})
 	case rowBottom:
 		return line{{"╰" + strings.Repeat("─", max(0, l.w-2)) + "╯", border}}
@@ -1123,23 +1143,23 @@ func footer(f Frame, l layout) line {
 	return slices.Concat(left.truncate(room).pad(l.w-1-markW), line{{mark, dimStyle}})
 }
 
-// keyHints joins the keys that work, as the footer names them: Enter and
-// the arrows first, only when act is set, since both act on an agent and do
-// nothing with none drawn.
-func keyHints(act bool, keys ...string) string {
-	if act {
-		keys = append([]string{"enter jump", "↑↓ move"}, keys...)
+// keyHints joins the keys that work, as the footer names them: Enter, as
+// act names it, and the arrows first, only when act is set, since both act
+// on an agent or a title and do nothing with neither drawn.
+func keyHints(act string, keys ...string) string {
+	if act != "" {
+		keys = append([]string{act, "↑↓ move"}, keys...)
 	}
 	return strings.Join(keys, sep)
 }
 
 // searchHints are the keys that work while a query is typed.
-func searchHints(act bool) string {
+func searchHints(act string) string {
 	return keyHints(act, "esc clear")
 }
 
 // viewHints are the keys that work in a group's view, as hints names them.
-func viewHints(btop, act bool) string {
+func viewHints(btop bool, act string) string {
 	if btop {
 		return keyHints(act, "b board", "esc back", "m btop", "? help", "q quit")
 	}
@@ -1147,7 +1167,7 @@ func viewHints(btop, act bool) string {
 }
 
 // hints are the overview's footer keys, with btop when herdr is reachable.
-func hints(btop, act bool) string {
+func hints(btop bool, act string) string {
 	if btop {
 		return keyHints(act, "b board", "m btop", "? help", "q quit")
 	}
@@ -1214,7 +1234,13 @@ func footerParts(f Frame, view bool) []seg {
 	if f.Note != "" {
 		parts = append(parts, seg{clean(f.Note), noteStyle})
 	}
-	act := onAgent(f, view)
+	act := ""
+	if onAgent(f, view) {
+		act = "enter jump"
+	}
+	if !view && f.Snapshot != nil && onTitle(f.Snapshot.Groups, f.Selection) {
+		act = "enter open group"
+	}
 	switch {
 	case f.Board.Open && f.Board.Expanded:
 		return append(parts, seg{"↑↓ scroll · pgup/pgdown page · home/end · enter collapse · esc back", dimStyle})
@@ -1236,7 +1262,7 @@ func helpRows(btop bool) [][2]string {
 		{"↑ ↓ / wheel", "move or scroll expanded post"},
 		{"pgup/pgdown", "page through expanded post"},
 		{"home/end", "start/end of expanded post"},
-		{keyEnter, "jump; expand/collapse post"},
+		{keyEnter, "jump, open group/toggle post"},
 		{"click", "jump to agent or open group"},
 		{"1-9", "open that group's view"},
 		{"esc / ←", "back; esc closes post/help"},

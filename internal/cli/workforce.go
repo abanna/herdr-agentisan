@@ -95,7 +95,7 @@ func workforceGroup(use, short string, subs ...*cobra.Command) *cobra.Command {
 }
 
 func newTeamCmd() *cobra.Command {
-	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamStatusCmd(), newTeamUpCmd())
+	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamStatusCmd(), newTeamUpCmd(), newTeamDigestCmd())
 }
 
 func newWorkerCmd() *cobra.Command {
@@ -119,6 +119,9 @@ func newWorkerCtxCmd() *cobra.Command {
 type opFlags struct {
 	stateDir string
 	project  string
+	// render, when set, prints an answer as its text in place of the JSON
+	// envelope; an answer it cannot render is refused as failed.
+	render func(json.RawMessage) (string, error)
 }
 
 func (f *opFlags) add(c *cobra.Command, project bool) {
@@ -182,6 +185,12 @@ func (f *opFlags) runOpThen(cmd *cobra.Command, args []string, op string, req fu
 	data, err := daemon.Workforce(ctx, paths.Socket, op, r)
 	var refused *daemon.RequestError
 	switch {
+	case err == nil && f.render != nil:
+		text, err := f.render(data)
+		if err != nil {
+			return refuseWith(cmd, "failed", err.Error())
+		}
+		return printf(cmd.OutOrStdout(), "%s", text)
 	case err == nil:
 		if err := printEnvelope(cmd.OutOrStdout(), envelope{OK: true, Data: data}); err != nil || then == nil {
 			return err
@@ -310,7 +319,10 @@ func newWorkerRetireCmd() *cobra.Command {
 		Short: "Close a worker's pane, by logical id or pane id",
 		Long: "Closes the worker's pane and records it retired. With --after-handoff it\n" +
 			"first waits until the worker has written its handoff; ask the worker to\n" +
-			"write it before you run this.",
+			"write it before you run this. A lost worker, retired by its logical id,\n" +
+			"has no pane to close: its row is retired, no tab is closed, and the\n" +
+			"answer names its tab by label, for you to check by hand. A pane id still\n" +
+			"closes that pane.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {

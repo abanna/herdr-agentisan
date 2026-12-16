@@ -3,6 +3,7 @@ package dashboard
 import (
 	"image/color"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -396,6 +397,25 @@ func ShortModel(model string) string {
 // (ADR-001 A68); "" when none is reported.
 func kindLabel(a snapshot.Agent) string {
 	return ansi.Truncate(strings.TrimSpace(clean(a.Kind)), modelCells, "")
+}
+
+// claudeID is a Claude model id with its version, and a bracketed suffix
+// such as a context mark: claude-<family>-<major>-<minor>[1m].
+var claudeID = regexp.MustCompile(`^claude-([a-z]+)-([0-9]+)-([0-9]+)(\[[^\]]*\])?$`)
+
+// bossModel is the boss line's model and its style (#280): a Claude id as
+// its family and version, "opus 5.5" for claude-opus-5-5, any suffix kept;
+// any other model as reported; with none, the agent herdr detects, dim, as
+// modelLabel (A68); else "".
+func bossModel(a snapshot.Agent) (string, lipgloss.Style) {
+	m := strings.TrimSpace(clean(a.Model))
+	if p := claudeID.FindStringSubmatch(m); p != nil {
+		return p[1] + " " + p[2] + "." + p[3] + p[4], plainStyle
+	}
+	if m != "" {
+		return m, plainStyle
+	}
+	return kindLabel(a), dimStyle
 }
 
 // modelLabel is an overview row's model column and its style: the model as
