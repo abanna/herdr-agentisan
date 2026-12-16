@@ -666,6 +666,11 @@ Compare `id` and `generation` with the spawn receipt to spot a reused id.
 `team status` includes `generation` even at zero for recorded members and
 every `unbound` row. Boss panes and unrecorded members omit it.
 Just after the daemon starts, the command waits for its first poll.
+After a herdr restart, a lost worker's tab can come back with only a shell.
+`worker retire <id>` by its logical id ends the row and closes no tab: its
+message says so and names the tab by its label, in the row's workspace, for
+you to close by hand once you see it holds nothing. Retiring by a pane id
+still closes that pane. Then spawn or `team up` refills the group.
 
 Each command resolves the project's profile with its repo's committed
 `.herdr-agentisan.toml`. So that file sets only `color`, `github`, a
@@ -976,7 +981,12 @@ Without a list, or off Linux, no slots are shown. The boss's `up 2h14m` counts
 from when the boss's agent process started (A47), so it survives a daemon
 restart and a `/clear`, while a new session or a handoff to another pane
 starts it again. Where that start cannot be read, as off Linux and darwin, no
-runtime is shown.
+runtime is shown. After its status the boss line names the boss's model: a
+Claude id `claude-<family>-<major>-<minor>` as `<family> <major>.<minor>`
+(`opus 5.5` for `claude-opus-5-5`, a mark such as `[1m]` kept), any other
+id as reported, each cut to 16 cells; before one is reported, the agent herdr
+detects, dim (#280). On a narrow line it gives way after the stage, before the
+item.
 
 ## The team's line in herdr's tab bar
 

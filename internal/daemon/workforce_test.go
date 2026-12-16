@@ -140,6 +140,35 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 	assert.True(t, r.alive())
 }
 
+// TestRetireALostWorkerOverTheSocket (GitHub #217): a plain retire of a lost
+// worker by its logical id answers over the socket with its message, naming
+// the tab by its label; a repeat answers already retired with no message key.
+func TestRetireALostWorkerOverTheSocket(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	withTeam(th)
+	stateDir := shortDir(t)
+	seedRow(t, stateDir, th, "ha-coder-2", "w14:p3", "term_gone", 0, 0)
+	execDB(t, stateDir, th, "UPDATE workers SET status = 'lost' WHERE logical_id = 'ha-coder-2'")
+	run(t, teamOpts(t, stateDir, th, workforceConfig(t)))
+	healthy(t, stateDir, th.fakeHerdr)
+	sock := socketPath(t, stateDir, th.path)
+	retire := func() map[string]any {
+		t.Helper()
+		data, err := daemon.Workforce(t.Context(), sock, daemon.OpWorkerRetire, workforce.RetireRequest{Target: "ha-coder-2"})
+		require.NoError(t, err)
+		var res map[string]any
+		require.NoError(t, json.Unmarshal(data, &res))
+		return res
+	}
+	first := retire()
+	assert.Equal(t, "unbound", first["outcome"])
+	assert.Equal(t, "Worker row retired. No tab was closed. If a tab labelled ha-coder-2 is still open in workspace ha, close it by hand once you see it holds nothing.", first["message"])
+	again := retire()
+	assert.Equal(t, "already_retired", again["outcome"])
+	assert.NotContains(t, again, "message")
+}
+
 // TestHandoffReadyOverTheSocket: handoff ready marks a worker's agent pane
 // over the daemon socket, and each mark it changes, set or cleared, is the
 // worker's handoff event; a mark that changes nothing is written again and

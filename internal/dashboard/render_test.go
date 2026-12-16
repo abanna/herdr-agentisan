@@ -508,22 +508,23 @@ func TestRenderContents(t *testing.T) {
 		// not #rrggbb is no colour, never a broken frame.
 		"a colour that is not #rrggbb": {frame: of(withProject(&snapshot.Project{Color: "\x1b[31mred"}), 80, 24), want: []string{"│ t "}, not: []string{"\x1b"}},
 
-		// The boss line: state, item, stage, ctx and runtime, the clock on
-		// the right. The runtime gives way first.
+		// The boss line: state, model (#280), item, stage, ctx and runtime,
+		// the clock on the right. The runtime gives way first, then the
+		// stage, before the model.
 		"the boss line in full": {
 			frame: from("full", 120, 40),
-			match: []string{`│ boss ▸ ◐ working · #867 release · review · ctx ▓▓░░░░░░ 23% · up 2h14m +17:19 │`},
+			match: []string{`│ boss ▸ ◐ working · opus 4.1 · #867 release · review · ctx ▓▓░░░░░░ 23% · up 2h14m +17:19 │`},
 		},
 		"the boss line at 80": {
 			frame: from("full", 80, 24),
-			match: []string{`│ boss ▸ ◐ working · #867 release · review · ctx ▓▓░░░░░░ 23% +17:19 │`},
+			match: []string{`│ boss ▸ ◐ working · opus 4.1 · #867 release · ctx ▓▓░░░░░░ 23% +17:19 │`},
 			not:   []string{"watchers", "up 2h"},
 		},
 		"no boss": {frame: from("blocked", 80, 24), match: []string{`│ boss ▸ not running +17:19 │`}},
 		// Nothing counts watchers, so the boss line never draws them, even
 		// where a fixture carries the v1 key (ADR-001 A38).
 		"watchers are never drawn": {frame: from("full", 200, 60), not: []string{"watchers"}},
-		"nor a count of none":      {frame: from("crowd", 120, 40), want: []string{"│ boss ▸ ● idle · #900 · plan · ctx "}, not: []string{"watchers", " up "}},
+		"nor a count of none":      {frame: from("crowd", 120, 40), want: []string{"│ boss ▸ ● idle · opus · #900 · plan · ctx "}, not: []string{"watchers", " up "}},
 		"a missing ctx is an empty gauge": {
 			frame: of(&snapshot.Snapshot{V: 1, Team: "t", Boss: &snapshot.Boss{Agent: snapshot.Agent{Name: "boss", Status: snapshot.StatusIdle}}, Groups: []snapshot.Group{
 				{Name: "coders", Agents: []snapshot.Agent{{Name: "pee01", Status: snapshot.StatusIdle, Model: "opus"}}},
