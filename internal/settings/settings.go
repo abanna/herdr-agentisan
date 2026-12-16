@@ -181,6 +181,8 @@ type Resolved struct {
 	// defaults, the shared tables, the project's own table and the
 	// overrides: never a repo file, which the daemon does not read.
 	Teams []Team
+	// Warnings name each retired table the shared file holds, which is ignored.
+	Warnings []string
 }
 
 // Leaf is one resolved value and the layer it came from.

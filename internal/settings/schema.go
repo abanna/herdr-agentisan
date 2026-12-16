@@ -39,6 +39,8 @@ type node struct {
 	// secrets marks a subtree in which every key named in secretNames is a
 	// secret field, wherever it sits.
 	secrets bool
+	// retired marks a withdrawn table: checked, then ignored with a warning.
+	retired bool
 }
 
 // secretNames are the keys that hold a secret anywhere under integrations.
@@ -123,6 +125,8 @@ type source struct {
 	values map[string]any
 	// schema is what the values are checked against; nil is profileSchema.
 	schema *node
+	// retired warns of each retired table it holds; the shared file's, its projects' too.
+	retired []string
 }
 
 // at names a key path the way errors report it: as written in the origin,
@@ -212,6 +216,13 @@ func (s *source) table(n *node, raw any, path string) (map[string]any, error) {
 		child, known := n.fields[k]
 		if !known {
 			return nil, fmt.Errorf("%s: %w", s.at(p), ErrUnknownKey)
+		}
+		if child.retired {
+			if _, err := s.normalize(child, m[k], p); err != nil || s.layer == LayerFlag {
+				return nil, fmt.Errorf("%s: %w", s.at(p), ErrUnknownKey)
+			}
+			s.retired = append(s.retired, s.at(p)+" is retired and does nothing (the alert it set is withdrawn): remove it")
+			continue
 		}
 		v, err := s.normalize(child, m[k], p)
 		if err != nil {

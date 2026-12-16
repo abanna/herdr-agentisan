@@ -598,3 +598,24 @@ func TestNoticesTellNoExitForAFailedAgentList(t *testing.T) {
 	waitLine(t, &logs, "pee01 left the team (pane wN:p1)")
 	assert.NotContains(t, strings.Join(noticeLines(&logs), "\n"), "agent exited")
 }
+
+// TestRetiredAttentionTableIsWarnedOfOnce: a configuration that still holds
+// [notices.attention] loads its teams, and the daemon logs one warning naming
+// the table when it reads its settings at start, never at a poll.
+func TestRetiredAttentionTableIsWarnedOfOnce(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	th.setAgents(named("wN:p1", "pee01"))
+	var logs lockedLog
+	noticeRun(t, th, noticesConfig(t, "[notices.attention]\nafter = 600\n"), &logs)
+	waitLine(t, &logs, "the daemon started")
+	polled(t, th.srv, 3)
+	assert.Equal(t, 1, strings.Count(logs.String(), "notices.attention (shared, "), logs.String())
+	warned := 0
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "notices.attention (shared, ") && strings.Contains(line, `"level":"warn"`) {
+			warned++
+		}
+	}
+	assert.Equal(t, 1, warned, "at warn level")
+}

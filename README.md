@@ -465,6 +465,9 @@ coalesced, and its boss gets at most one message every `gap` seconds. The same
 worker and kind again within `repeat` seconds is dropped. `[notices]` in
 `herdr-agentisan.toml`, or `[projects.<p>.notices]`, sets these and `skip`,
 the kinds not told; see the sample. The daemon reads them when it starts.
+A `[notices.attention]` table left from an older sample does nothing: it is
+accepted with a warning, and can be removed. An out-of-range value in it is
+ignored too, with the same warning.
 
 Each message reaches the boss through the inbox (`docs/messaging.md`):
 

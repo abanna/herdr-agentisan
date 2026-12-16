@@ -219,7 +219,7 @@ func TestCoverageRefusesAProfileMissingAPackage(t *testing.T) {
 // whole passes. With binary coverage data (go tool covdata), a package no
 // test binary links writes no data, and this is what still counts it.
 func TestCoverageCommandNamesAPackageMissingFromTheProfile(t *testing.T) {
-	const cut = "github.com/abanna/herdr-agentisan/internal/attention"
+	const cut = "github.com/abanna/herdr-agentisan/internal/logging"
 	out, err := runDev(t, "coverage", "--profile", floorProfile(t, ""), "--min", "0")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "ok")

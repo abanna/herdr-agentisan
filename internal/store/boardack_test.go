@@ -94,9 +94,9 @@ func TestAckPostAcksAnUnreadPostOnce(t *testing.T) {
 	assert.Equal(t, [][]any{{p.Seq, "ha", ackAt.UnixNano()}}, ackRows(t, s), "one record, with the first acknowledgement's time")
 }
 
-// TestAckPostNeedsTheBossNotToHaveReadIt (A74): a post the boss has read is
-// not the alert's to count, so it takes no acknowledgement. The bound is this
-// project's boss's mark, never the user's or another project's.
+// TestAckPostNeedsTheBossNotToHaveReadIt (A74): a post the boss has already
+// read takes no acknowledgement. The bound is this project's boss's mark,
+// never the user's or another project's.
 func TestAckPostNeedsTheBossNotToHaveReadIt(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))

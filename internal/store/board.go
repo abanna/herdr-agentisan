@@ -528,8 +528,8 @@ func (s *Store) PruneBoard(ctx context.Context, now time.Time) (int64, error) {
 // BoardPendingSnapshot is what a board-mode boss has left waiting (ADR-001 A74).
 // NewestCeiling can fall when a held notice drains to the board: held, the
 // row is timed by its last append (updated_at); posted, by its creation (the
-// post takes the row's created_at). A caller that bounds an alert by it keeps
-// the newest it has seen (NERD-5533 bc2157dd).
+// post takes the row's created_at). A caller that needs a value that never
+// falls keeps the newest it has seen (NERD-5533 bc2157dd).
 type BoardPendingSnapshot struct {
 	Pending               int       // posts after the boss's mark
 	Oldest, OldestCeiling time.Time // zero: none
@@ -538,7 +538,7 @@ type BoardPendingSnapshot struct {
 	OldestHeld            time.Time // zero: none
 	OldestHeldCeiling     time.Time // the oldest held daemon row holding ceilingMark; zero: none
 	NewestCeiling         time.Time // the latest ceiling change pending: max(created_at) of the ceiling posts, max(updated_at) of the held daemon rows holding ceilingMark; zero: none
-	NewestCeilingPost     time.Time // max(created_at) of the ceiling posts alone, for rule 5 past a limit (user decision 2026-11-20); zero: none
+	NewestCeilingPost     time.Time // max(created_at) of the ceiling posts alone, which no held notice moves (user decision 2026-11-20); zero: none
 }
 
 // pendingPosts is the posts after the boss's mark on a project's board

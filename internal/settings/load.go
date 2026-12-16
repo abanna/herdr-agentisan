@@ -29,9 +29,7 @@ func defaults() *source {
 		rotationKey: map[string]any{"thresholds": []int{55, 65, 75}},
 		// One message to a boss every 30 s at most, and a repeat dropped for
 		// 5 min (A44), typed into it (A74).
-		"notices": map[string]any{"gap": 30, "repeat": 300, "delivery": DeliveryTyped, "attention": map[string]any{
-			"after": 600, "ceiling_after": 120, "every": 300, "max_every": 1200, "alerts": 0, "busy_grace": 1800, "sound": SoundRequest,
-		}},
+		"notices": map[string]any{"gap": 30, "repeat": 300, "delivery": DeliveryTyped},
 	}}
 }
 
@@ -60,6 +58,10 @@ func Load(opts LoadOptions) (Resolved, error) {
 	if err != nil {
 		return Resolved{}, err
 	}
+	var warnings []string
+	if shared != nil {
+		warnings = shared.retired
+	}
 	flags, err := parseFlags(opts.Set)
 	if err != nil {
 		return Resolved{}, err
@@ -86,7 +88,7 @@ func Load(opts LoadOptions) (Resolved, error) {
 				return Resolved{}, err
 			}
 		}
-		return Resolved{Values: m.values, Sources: m.sources, Projects: names, Teams: teams}, nil
+		return Resolved{Values: m.values, Sources: m.sources, Projects: names, Teams: teams, Warnings: warnings}, nil
 	}
 
 	project, ok := projects[opts.Project]
@@ -130,6 +132,7 @@ func Load(opts LoadOptions) (Resolved, error) {
 		Sources:  m.sources,
 		Projects: names,
 		Teams:    teams,
+		Warnings: warnings,
 	}, nil
 }
 
@@ -238,6 +241,7 @@ func loadShared(path string) (*source, map[string]*source, error) {
 		if err := p.load(body); err != nil {
 			return nil, nil, err
 		}
+		shared.retired = append(shared.retired, p.retired...)
 		projects[name] = p
 	}
 	return shared, projects, nil

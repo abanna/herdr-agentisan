@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,13 +100,6 @@ func TestConfigResolveText(t *testing.T) {
 color = "#123456"  # project
 integrations.github.token = { env = "GITHUB_TOKEN" }  # shared
 integrations.linear.token = { op = "`+linearRef+`" }  # project
-notices.attention.after = 600  # default
-notices.attention.alerts = 0  # default
-notices.attention.busy_grace = 1800  # default
-notices.attention.ceiling_after = 120  # default
-notices.attention.every = 300  # default
-notices.attention.max_every = 1200  # default
-notices.attention.sound = "request"  # default
 notices.delivery = "typed"  # default
 notices.gap = 30  # default
 notices.repeat = 300  # default
@@ -124,13 +118,6 @@ func TestConfigResolveWithoutAProjectListsThem(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `agent.command = ["claude"]  # default
 integrations.github.token = { env = "GITHUB_TOKEN" }  # shared
-notices.attention.after = 600  # default
-notices.attention.alerts = 0  # default
-notices.attention.busy_grace = 1800  # default
-notices.attention.ceiling_after = 120  # default
-notices.attention.every = 300  # default
-notices.attention.max_every = 1200  # default
-notices.attention.sound = "request"  # default
 notices.delivery = "typed"  # default
 notices.gap = 30  # default
 notices.repeat = 300  # default
@@ -142,13 +129,6 @@ projects: alpha, app
 	out, err = runCtx(configCtx(t, nil, nil), "config", "resolve", "--config-dir", t.TempDir())
 	require.NoError(t, err, "no shared file: the defaults alone")
 	assert.Equal(t, `agent.command = ["claude"]  # default
-notices.attention.after = 600  # default
-notices.attention.alerts = 0  # default
-notices.attention.busy_grace = 1800  # default
-notices.attention.ceiling_after = 120  # default
-notices.attention.every = 300  # default
-notices.attention.max_every = 1200  # default
-notices.attention.sound = "request"  # default
 notices.delivery = "typed"  # default
 notices.gap = 30  # default
 notices.repeat = 300  # default
@@ -261,23 +241,16 @@ func TestConfigResolveJSON(t *testing.T) {
 				assert.Equal(t, map[string]any{"env": "GITHUB_TOKEN"}, integrations["github"].(map[string]any)["token"])
 				assert.Equal(t, map[string]any{"op": linearRef}, integrations["linear"].(map[string]any)["token"])
 				assert.Equal(t, map[string]any{
-					"agent.command":                   settings.LayerDefault,
-					"color":                           settings.LayerProject,
-					"integrations.github.token":       settings.LayerShared,
-					"integrations.linear.token":       settings.LayerProject,
-					"notices.attention.after":         settings.LayerDefault,
-					"notices.attention.alerts":        settings.LayerDefault,
-					"notices.attention.busy_grace":    settings.LayerDefault,
-					"notices.attention.ceiling_after": settings.LayerDefault,
-					"notices.attention.every":         settings.LayerDefault,
-					"notices.attention.max_every":     settings.LayerDefault,
-					"notices.attention.sound":         settings.LayerDefault,
-					"notices.delivery":                settings.LayerDefault,
-					"notices.gap":                     settings.LayerDefault,
-					"notices.repeat":                  settings.LayerDefault,
-					"repo":                            settings.LayerProject,
-					"rotation.thresholds":             settings.LayerDefault,
-					"short":                           settings.LayerProject,
+					"agent.command":             settings.LayerDefault,
+					"color":                     settings.LayerProject,
+					"integrations.github.token": settings.LayerShared,
+					"integrations.linear.token": settings.LayerProject,
+					"notices.delivery":          settings.LayerDefault,
+					"notices.gap":               settings.LayerDefault,
+					"notices.repeat":            settings.LayerDefault,
+					"repo":                      settings.LayerProject,
+					"rotation.thresholds":       settings.LayerDefault,
+					"short":                     settings.LayerProject,
 				}, got["sources"])
 				assert.Equal(t, []any{"alpha", "app"}, got["projects"])
 				assert.Equal(t, defaultPolicy(t), got["routing_policy"])
@@ -563,7 +536,7 @@ func TestConfigResolveRendersAnyValue(t *testing.T) {
 			out, err := runCtx(configCtx(t, nil, nil), args...)
 			require.NoError(t, err)
 			assert.Contains(t, out, tc.wantText+"\n")
-			assert.Len(t, strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 19, "one line per leaf, then the routing policy: %q", out)
+			assert.Len(t, strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 12, "one line per leaf, then the routing policy: %q", out)
 
 			out, err = runCtx(configCtx(t, nil, nil), append(args, "--json")...)
 			require.NoError(t, err)
@@ -645,4 +618,83 @@ func TestConfigResolveChecksJevsKeyFile(t *testing.T) {
 			assert.Equal(t, tc.missing, s["reason"] != "")
 		})
 	}
+}
+
+// TestConfigResolveWarnsOfTheRetiredAttentionTable: a file that still holds
+// [notices.attention] resolves as if it did not, stdout unchanged, with one
+// warning on stderr naming the table, its layer and the file, carried from
+// the resolve itself: a --set that repairs the file, or a selection that
+// leaves another project's broken table unread, keeps it.
+func TestConfigResolveWarnsOfTheRetiredAttentionTable(t *testing.T) {
+	t.Parallel()
+	resolve := func(dir string, args ...string) (string, string) {
+		root := cli.Root()
+		var out, errOut bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs(append([]string{"config", "resolve", "--config-dir", dir, "--project", "app"}, args...))
+		require.NoError(t, root.ExecuteContext(configCtx(t, nil, nil)), errOut.String())
+		return out.String(), errOut.String()
+	}
+	clean, cleanRepo := configFixture(t)
+	want, _ := resolve(clean)
+	for name, tc := range map[string]struct {
+		toml, set string
+		tables    []string // each table warned of, in order, after the shared one
+	}{
+		"the table":                   {toml: "\n[notices.attention]\nafter = 600\n"},
+		"a --set repairs the file":    {toml: "\n[notices]\ngap = -1\n\n[notices.attention]\nafter = 600\n", set: "notices.gap=30"},
+		"another project's table bad": {toml: "\n[notices.attention]\nafter = 600\n\n[projects.other]\nrepo = \"/x\"\nshort = \"ot\"\n[projects.other.notices]\ngap = -1\n"},
+		"three tables, projects in reverse order": {
+			toml:   "\n[projects.zz]\nrepo = \"/x\"\nshort = \"zz\"\n[projects.zz.notices.attention]\n\n[notices.attention]\nafter = 600\n\n[projects.app.notices.attention]\nalerts = 0\n",
+			tables: []string{"projects.app.notices.attention (project, ", "projects.zz.notices.attention (project, "},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, repo := configFixture(t)
+			path := filepath.Join(dir, settings.FileName)
+			raw, err := os.ReadFile(path) // #nosec G304 -- this test's own temp file
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, append(raw, tc.toml...), 0o600))
+			var args []string
+			if tc.set != "" {
+				args = []string{"--set", tc.set}
+			}
+			out, errOut := resolve(dir, args...)
+			if tc.set == "" && len(tc.tables) == 0 && !strings.Contains(tc.toml, "other") {
+				assert.Equal(t, strings.ReplaceAll(want, cleanRepo, repo), out, "stdout is as if the table were not there")
+			}
+			assert.NotContains(t, out, "attention")
+			want := ""
+			for _, table := range append([]string{"notices.attention (shared, "}, tc.tables...) {
+				want += "warning: " + table + path + ") is retired and does nothing (the alert it set is withdrawn): remove it\n"
+			}
+			assert.Equal(t, want, errOut, "shared first, then each project's in name order")
+		})
+	}
+}
+
+// failingWriter refuses every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stderr is gone") }
+
+// TestConfigResolveFailsWhenItCannotWarn: a warning stderr does not take
+// fails the resolve, naming it, rather than going unsaid.
+func TestConfigResolveFailsWhenItCannotWarn(t *testing.T) {
+	t.Parallel()
+	dir, _ := configFixture(t)
+	path := filepath.Join(dir, settings.FileName)
+	raw, err := os.ReadFile(path) // #nosec G304 -- this test's own temp file
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(raw, "\n[notices.attention]\n"...), 0o600))
+	root := cli.Root()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(failingWriter{})
+	root.SetArgs([]string{"config", "resolve", "--config-dir", dir, "--project", "app"})
+	err = root.ExecuteContext(configCtx(t, nil, nil))
+	require.ErrorContains(t, err, "config resolve: stderr is gone")
+	assert.Empty(t, out.String(), "nothing is printed once the warning cannot be")
 }
