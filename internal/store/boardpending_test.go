@@ -258,8 +258,9 @@ func TestBoardPendingIgnoresACeilingQuotedInAFailureNotice(t *testing.T) {
 }
 
 // TestBoardPendingHasNoProductionCaller (S3, NERD-5533 34ed8294 and
-// ef44f246): BoardPending has no production caller; the board alert that
-// was to call it is deleted (lane F). No non-test file in internal/ or cmd/ but board.go uses
+// ef44f246): BoardPending's one production caller is #216's warning, which
+// reads Held; the board alert that was to call it is deleted (lane F). No
+// other non-test file in internal/ or cmd/ but board.go uses
 // the name, a selector, a method value or an interface's method alike; and in
 // board.go, where the type is declared and used, only the method's
 // definition is exempt: a selector of it there is a caller too.
@@ -276,6 +277,7 @@ func TestBoardPendingHasNoProductionCaller(t *testing.T) {
 	assert.Greater(t, parsed, 100, "the scan reached the module's packages")
 	assert.NotEmpty(t, uses[own], "the scan finds BoardPending in %s", own)
 	delete(uses, own)
+	delete(uses, "internal/workforce/bossname.go") // #216's unnamed-boss warning
 	assert.Empty(t, uses, "BoardPending is dormant until PR 3b's poll calls it (A74)")
 
 	fset := token.NewFileSet()

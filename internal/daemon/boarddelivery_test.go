@@ -1083,3 +1083,26 @@ func TestBoardQueueDrainsWhenABatchOutlastsItsBudget(t *testing.T) {
 	}
 	assert.Empty(t, r.pr.all(), "never typed")
 }
+
+// TestSendToAnUnnamedBoardBossSeenBeforeIsNotWarned is #216's board case end
+// to end: a daemon that saw its Claude boss named keeps posting once the
+// name goes (A74), so send warns of nothing.
+func TestSendToAnUnnamedBoardBossSeenBeforeIsNotWarned(t *testing.T) {
+	t.Parallel()
+	th, _, dir := haTeam(t)
+	st := stateStore(t, dir, th)
+	run(t, teamOpts(t, dir, th, boardConfig(t)))
+	healthy(t, dir, th.fakeHerdr)
+	polled(t, th.srv, 2)
+	th.setAgents(named("w14:p2", "ha-coder-1"))
+	polled(t, th.srv, 2)
+
+	data, err := daemon.Workforce(t.Context(), socketPath(t, dir, th.path), daemon.OpSend, workforce.SendRequest{To: "boss", Body: "done", CallerPane: "w14:p2"})
+	require.NoError(t, err)
+	var keys map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &keys))
+	assert.NotContains(t, keys, "warnings", "the board still reaches the boss")
+	var res workforce.SendResult
+	require.NoError(t, json.Unmarshal(data, &res))
+	eventuallyState(t, st, res.ID, store.MessageDelivered)
+}

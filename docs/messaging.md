@@ -24,8 +24,14 @@ BODY
 
 The command prints one JSON object, such as
 `{"ok":true,"data":{"id":"<ulid>","state":"queued","to":{"kind":"boss","id":"ha-boss"},"from":{"kind":"worker","id":"ha-coder-1"}}}`.
-`to` and `from` say whom the daemon took the message to be to and from. A
-refusal exits 1:
+`to` and `from` say whom the daemon took the message to be to and from. To
+a boss the daemon holds messages for (A74), it adds `warnings`: nothing
+reaches that boss and how many messages wait for it (#216). When an agent no
+worker is bound to runs in its boss place and none there bears its name, the warning gives `herdr agent rename <the boss's pane> <boss>`
+and names no pane, since nothing tells the boss's pane from a worker's; when a pane bears the name but herdr detects no agent there,
+it gives no command, since the messages wait until that agent is seen. A
+place with no such agent, only a shell or only bound workers, gets no
+warning. A refusal exits 1:
 
 | Code | Why |
 | --- | --- |

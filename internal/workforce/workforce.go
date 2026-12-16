@@ -23,6 +23,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/debugger"
 	"github.com/abanna/herdr-agentisan/internal/herdr"
+	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/preflight"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/settings"
@@ -122,6 +123,9 @@ type Service struct {
 	// Starts is the poll's agent starts, which gate team status's ctx (A61);
 	// nil gates nothing.
 	Starts *team.StartClock
+	// Delivery is the daemon's delivery for a team's boss (A74), which the
+	// unnamed-boss warning follows; nil follows the typed path's name rule.
+	Delivery func(project string) notice.Delivery
 	// Rotations are the same startup thresholds the daemon uses for notices.
 	Rotations settings.RotationSettings
 	// Now is the clock rows are stamped and idle times read with; nil means
