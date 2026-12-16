@@ -663,6 +663,11 @@ Compare `id` and `generation` with the spawn receipt to spot a reused id.
 `team status` includes `generation` even at zero for recorded members and
 every `unbound` row. Boss panes and unrecorded members omit it.
 Just after the daemon starts, the command waits for its first poll.
+After a herdr restart, a lost worker's tab can come back with only a shell.
+`worker retire <id>` by its logical id ends the row and closes no tab: its
+message says so and names the tab by its label, in the row's workspace, for
+you to close by hand once you see it holds nothing. Retiring by a pane id
+still closes that pane. Then spawn or `team up` refills the group.
 
 Each command resolves the project's profile with its repo's committed
 `.herdr-agentisan.toml`. So that file sets only `color`, `github`, a

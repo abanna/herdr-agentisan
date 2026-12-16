@@ -319,7 +319,10 @@ func newWorkerRetireCmd() *cobra.Command {
 		Short: "Close a worker's pane, by logical id or pane id",
 		Long: "Closes the worker's pane and records it retired. With --after-handoff it\n" +
 			"first waits until the worker has written its handoff; ask the worker to\n" +
-			"write it before you run this.",
+			"write it before you run this. A lost worker, retired by its logical id,\n" +
+			"has no pane to close: its row is retired, no tab is closed, and the\n" +
+			"answer names its tab by label, for you to check by hand. A pane id still\n" +
+			"closes that pane.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {

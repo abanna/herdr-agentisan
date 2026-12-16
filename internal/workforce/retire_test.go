@@ -2,7 +2,9 @@ package workforce_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -165,7 +167,8 @@ func TestRetireARowBoundToNoPane(t *testing.T) {
 	for id, after := range map[string]bool{lost.ID: false, "ha-coder-2": false, "ha-qa-1": false, "ha-qa-2": true} {
 		res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: id, AfterHandoff: after})
 		require.NoError(t, err)
-		assert.Equal(t, workforce.RetireResult{ID: id, Changed: true, Outcome: workforce.OutcomeUnbound}, res, "%s, after its handoff: %t, with no pane to wait on", id, after)
+		msg := "Worker row retired. No tab was closed. If a tab labelled " + id + " is still open in workspace herdr-agentisan, close it by hand once you see it holds nothing."
+		assert.Equal(t, workforce.RetireResult{ID: id, Changed: true, Outcome: workforce.OutcomeUnbound, Message: msg}, res, "%s, after its handoff: %t, with no pane to wait on", id, after)
 		assert.Equal(t, store.StatusRetired, f.row(t, id).Status)
 	}
 	assert.Empty(t, f.h.params("pane.close"))
@@ -816,6 +819,92 @@ func TestRetireRereadsTheRowUnderTheLock(t *testing.T) {
 			now := f.row(t, w.ID)
 			assert.True(t, now.RetiredAt.IsZero(), "still live")
 			assert.NotEqual(t, []any{row.Generation, row.TerminalID}, []any{now.Generation, now.TerminalID}, "bound anew")
+		})
+	}
+}
+
+// restored is a lost ha-coder-1 whose tab herdr restored after a restart, as
+// GitHub #217 saw it: the tab's only pane a bare shell on a new terminal.
+func restored(t *testing.T, config string) (*fixture, worker) {
+	t.Helper()
+	f := newFixture(t, config)
+	w := f.worker(t, "ha-coder-1", "coder")
+	f.h.mu.Lock()
+	restart(f.h, w.PaneID)
+	p := f.h.pane(w.PaneID)
+	p.agent, p.name, p.status = "", "", "unknown"
+	f.h.mu.Unlock()
+	f.markLost(t, w.ID)
+	return f, w
+}
+
+// TestRetireNamesALostWorkersTabByLabel (GitHub #217): a plain retire of a
+// lost row by its logical id closes nothing, and its message, on the wire,
+// names the tab that may still be open by its label in the row's own
+// workspace, never a pane: whatever the layout shows, two tabs with the
+// label, a split, a pane another row, the boss or another project holds, or
+// a pane moved after retire read it.
+func TestRetireNamesALostWorkersTabByLabel(t *testing.T) {
+	t.Parallel()
+	relabel := func(f *fixture, from, to string) {
+		tab := f.h.tabByLabel(from)
+		f.h.mu.Lock()
+		tab.label = to
+		f.h.mu.Unlock()
+	}
+	moved := func(nth int) func(*testing.T, *fixture, worker) {
+		return func(_ *testing.T, f *fixture, w worker) {
+			boss, tab := f.h.tabByLabel("ha-boss"), f.h.tabByLabel(w.ID)
+			f.h.mu.Lock()
+			defer f.h.mu.Unlock()
+			f.h.onCall = func(method string) { // under the fake's lock
+				if p := f.h.pane(w.PaneID); p != nil && method == "agent.list" && f.h.calls[method] == nth {
+					tab.label, p.tab = "notes", boss.id
+				}
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		assay bool
+		set   func(t *testing.T, f *fixture, w worker)
+	}{
+		"its restored tab":        {set: func(*testing.T, *fixture, worker) {}},
+		"no tab with its label":   {set: func(_ *testing.T, f *fixture, w worker) { relabel(f, w.ID, "notes") }},
+		"two tabs with its label": {set: func(_ *testing.T, f *fixture, w worker) { f.h.addTab(f.ws, w.ID, "claude", "working") }},
+		"two tabs, the other first": {set: func(_ *testing.T, f *fixture, w worker) {
+			f.h.addTab(f.ws, w.ID, "claude", "working")
+			f.h.mu.Lock()
+			f.h.tabs[1], f.h.tabs[2] = f.h.tabs[2], f.h.tabs[1]
+			f.h.mu.Unlock()
+		}},
+		"a split with an agent":              {set: func(_ *testing.T, f *fixture, w worker) { f.h.addPane(w.PaneID, "claude", "working") }},
+		"its pane bound by another live row": {set: func(t *testing.T, f *fixture, w worker) { f.bindRow(t, "ha-coder-2", "coder", w.PaneID) }},
+		"a row of another project now":       {assay: true, set: func(t *testing.T, f *fixture, w worker) { f.moveProject(t, w.ID, "assay") }},
+		"the boss's tab relabelled with its id": {set: func(_ *testing.T, f *fixture, w worker) {
+			relabel(f, w.ID, "notes")
+			relabel(f, "ha-boss", w.ID)
+		}},
+		"moved into the boss's tab after the first read": {set: moved(0)},
+		"moved into the boss's tab after the last read":  {set: moved(1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			config, workspace := teamConfig, "herdr-agentisan"
+			if tc.assay {
+				config, workspace = teamConfig+"\n[projects.assay]\nrepo = \"REPO\"\nshort = \"as\"\n", "assay"
+			}
+			f, w := restored(t, config)
+			tc.set(t, f, w)
+			res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
+			require.NoError(t, err)
+			msg := "Worker row retired. No tab was closed. If a tab labelled ha-coder-1 is still open in workspace " + workspace + ", close it by hand once you see it holds nothing."
+			assert.Equal(t, workforce.RetireResult{ID: w.ID, Changed: true, Outcome: workforce.OutcomeUnbound, Message: msg}, res)
+			raw, err := json.Marshal(res)
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), `"message":`+strconv.Quote(msg), "on the wire")
+			assert.Empty(t, f.h.params("pane.close"))
+			assert.Empty(t, f.h.params("tab.close"))
+			assert.Equal(t, store.StatusRetired, f.row(t, w.ID).Status)
 		})
 	}
 }
