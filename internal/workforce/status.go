@@ -102,6 +102,8 @@ type StatusResult struct {
 	Boss       []Member      `json:"boss"`
 	// Unbound are the team's live rows no pane is bound to, by id.
 	Unbound []UnboundWorker `json:"unbound"`
+	// Warnings are as worker spawn's: here, a boss nothing reaches (#216).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Status reports a team: every group, configured or found, with its counts
@@ -132,7 +134,7 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 	if i := slices.IndexFunc(m.Projects, func(p team.Project) bool { return p.Name == t.Project }); i >= 0 {
 		pr = m.Projects[i]
 	}
-	out := StatusResult{Project: t.Project, Layout: t.Layout, Workspaces: slices.Clone(pr.Workspaces), Groups: []GroupStatus{}, Boss: []Member{}, Unbound: unbound(t.Project, l, rows)}
+	out := StatusResult{Project: t.Project, Layout: t.Layout, Workspaces: slices.Clone(pr.Workspaces), Groups: []GroupStatus{}, Boss: []Member{}, Unbound: unbound(t.Project, l, rows), Warnings: s.bossUnnamed(ctx, t, pr)}
 	if out.Workspaces == nil {
 		out.Workspaces = []string{}
 	}

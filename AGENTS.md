@@ -134,7 +134,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 - `internal/notice/` — the boss's notices from the team poll, context levels and GitHub, paced, muted and sunk into the inbox or board; pure, so tests build models by hand.
 - `internal/attention/` — the alert that tells the user a board-mode boss has left posts unread, or messages waiting, too long; pure, so tests build its inputs by hand.
 - `internal/daemon/attentioninput/` — projects the alert settings, pending board and inbox counts and the boss pane into the attention tracker's inputs.
-- `internal/workforce/` — the boss's team commands, `team status`, `team up`, `worker spawn`, `worker retire`, `worker ctx`, `send`'s sender and recipient and the handoffs, which the daemon runs; tests drive a fake herdr and a fresh state.db.
+- `internal/workforce/` — the boss's team commands, `team status`, `team up`, `worker spawn`, `worker retire`, `worker ctx`, `send`'s sender and recipient and the handoffs, which the daemon runs, with one warning when nothing reaches an unnamed boss (`bossname.go`, #216); tests drive a fake herdr and a fresh state.db.
 - `internal/settings/` — the versioned `herdr-agentisan.toml` contract behind `config resolve`: layered settings with provenance, secret references, each worker type's agent per provider and what a committed repo file may set.
 - `internal/routing/` — the model and effort each spawned worker starts with, from the embedded routing rules, the `[routing]` facts, the boss's task packet and overrides.
 - `internal/jev/` — the client of TypeSafe's System One, which `worker spawn` asks about a coder: one POST, never retried, with no error carrying the key; tests run an httptest TypeSafe, never the real one.
