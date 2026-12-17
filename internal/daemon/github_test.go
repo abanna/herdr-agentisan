@@ -93,7 +93,7 @@ func TestSnapshotCarriesTheGitHubHeader(t *testing.T) {
 	serving(t, o, th.fakeHerdr)
 
 	got := served(t, socketPath(t, dir, th.path), hasHeader)
-	assert.Equal(t, &snapshot.Project{Color: "#7c3aed", PRs: recordedPRs(), Issues: new(14)}, got.Project)
+	assert.Equal(t, &snapshot.Project{Color: "#7c3aed", GitHub: "abanna/herdr-agentisan", PRs: recordedPRs(), Issues: new(14)}, got.Project)
 	calls(t, f, 4)
 	assert.Equal(t, wantFullTeam().Groups, got.Groups, "the team is served as before")
 	assert.Contains(t, f.Args(t, "pr"), "--repo=acme/other", "every configured repo is collected")
@@ -110,11 +110,55 @@ func TestSnapshotHeaderWithoutAColour(t *testing.T) {
 	serving(t, ghOpts(t, dir, th, cfg, f, nil), th.fakeHerdr)
 
 	got := served(t, socketPath(t, dir, th.path), hasHeader)
-	assert.Equal(t, &snapshot.Project{PRs: []snapshot.PR{}, Issues: new(0)}, got.Project, "none open is reported as none, not left out")
+	assert.Equal(t, &snapshot.Project{GitHub: "acme/app", PRs: []snapshot.PR{}, Issues: new(0)}, got.Project, "none open is reported as none, not left out")
 	assert.Equal(t, []string{
 		"pr", "list", "--repo=acme/app", "--state=open", "--limit=100",
-		"--json=number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup",
+		"--json=number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup,title,isDraft",
 	}, f.Args(t, "pr"))
+}
+
+// TestSnapshotCarriesTheGitView: the project also carries its repo, each
+// PR's title, draft mark and issues it closes, and the open issues with their
+// titles and labels, updated first, for the git view (#278).
+func TestSnapshotCarriesTheGitView(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	cfg := liveConfig(t, "github = \"acme/app\"\n")
+	f := ghtest.New(t)
+	f.Answer(t, `[{"number":12,"title":"fix: it","isDraft":true,"mergeStateStatus":"CLEAN"}]`,
+		`{"data":{"repository":{"pullRequests":{"nodes":[
+			{"number":91,"closingIssuesReferences":{"nodes":[{"number":42,"repository":{"nameWithOwner":"acme/app"}}]}},
+			{"number":12,"closingIssuesReferences":{"nodes":[
+				{"number":9,"repository":{"nameWithOwner":"ACME/app"}},
+				{"number":7,"repository":{"nameWithOwner":"acme/other"}},
+				{"number":9,"repository":{"nameWithOwner":"acme/app"}},
+				{"number":3,"repository":{"nameWithOwner":"acme/app"}}
+			]}}
+		]},"issues":{"totalCount":40,"nodes":[{"number":9,"title":"it breaks","labels":{"nodes":[{"name":"bug"}]}},{"number":3,"title":"old","labels":{"nodes":[]}}]}}}}`)
+	dir := shortDir(t)
+	ticks := make(chan time.Time, 1)
+	c := &clock{now: t0}
+	o := ghOpts(t, dir, th, cfg, f, ticks)
+	o.Now, o.Team.GitHub.Interval = c.Now, time.Minute
+	serving(t, o, th.fakeHerdr)
+	sock := socketPath(t, dir, th.path)
+	got := served(t, sock, hasHeader)
+	assert.Equal(t, &snapshot.Project{
+		GitHub: "acme/app",
+		PRs:    []snapshot.PR{{Number: 12, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean, Title: "fix: it", Draft: true, Closes: []int{9, 3}}},
+		Issues: new(40), IssueList: []snapshot.Issue{{Number: 9, Title: "it breaks", Labels: []string{"bug"}}, {Number: 3, Title: "old"}},
+	}, got.Project)
+
+	// Fresh PRs still arrive after a failed GraphQL read. The issue
+	// numbers they close expire with the issue list.
+	f.CallMode(t, "api", ghtest.ModeFail)
+	c.advance(6 * time.Minute)
+	ticks <- time.Time{}
+	got = served(t, sock, func(s snapshot.Snapshot) bool {
+		return s.Project != nil && len(s.Project.PRs) == 1 && s.Project.Issues == nil && !s.At.Before(c.Now())
+	})
+	assert.Empty(t, got.Project.PRs[0].Closes)
+	assert.Empty(t, got.Project.IssueList)
 }
 
 // TestGitHubPolledOncePerInterval: GitHub is asked once per interval, per
@@ -313,12 +357,12 @@ func TestEachTeamCarriesItsOwnHeader(t *testing.T) {
 		return err == nil && hasHeader(s)
 	}, ready, 5*time.Millisecond, "the tabs team never carried its header: %+v", other.Project)
 	assert.Equal(t, "other", other.Team)
-	assert.Equal(t, &snapshot.Project{PRs: recordedPRs(), Issues: new(14)}, other.Project)
+	assert.Equal(t, &snapshot.Project{GitHub: "acme/other", PRs: recordedPRs(), Issues: new(14)}, other.Project)
 	assert.Contains(t, f.Args(t, "pr"), "--repo=acme/other")
 
 	team := served(t, sock, hasHeader)
 	assert.Equal(t, "agentisan", team.Team)
-	assert.Equal(t, &snapshot.Project{Color: "#7c3aed", PRs: recordedPRs(), Issues: new(14)}, team.Project)
+	assert.Equal(t, &snapshot.Project{Color: "#7c3aed", GitHub: "abanna/herdr-agentisan", PRs: recordedPRs(), Issues: new(14)}, team.Project)
 }
 
 // TestEachTeamCarriesOnlyItsOwnHeader: only the tabs team's project has a

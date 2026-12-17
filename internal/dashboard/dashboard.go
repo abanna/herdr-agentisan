@@ -204,6 +204,7 @@ type Model struct {
 	// gone. The next key or click clears it.
 	groupNote string
 	board     boardPanel
+	git       GitFrame
 }
 
 // The arrow keys, as tea.KeyPressMsg.String names them. Left leaves a
@@ -354,7 +355,12 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.board.Open {
 		return m.boardKey(msg)
 	}
+	if m.git.Open {
+		return m.gitKey(msg)
+	}
 	switch k {
+	case "g":
+		m.help, m.git = false, GitFrame{Open: true}
 	case "b":
 		cmd := m.openBoard()
 		return m, cmd
@@ -417,11 +423,19 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		m.openGroup(l.groups[sel.Group].Name)
 		return m, nil
 	case hitBoard:
+		if m.git.Open {
+			m.git.Selected, m.git.Past = sel.Agent, 0
+			return m, nil
+		}
 		m.board.Selected = sel.Agent
 		m.board.Expanded = false
 		m.board.Scroll = 0
 		return m, nil
 	case hitBack:
+		if m.git.Open {
+			m.git.Open = false
+			return m, nil
+		}
 		if m.board.Open {
 			m.closeBoard()
 			return m, nil
@@ -454,7 +468,7 @@ func (m Model) Frame() Frame {
 	f := Frame{
 		Snapshot: m.snap, Selection: m.sel, Scroll: m.scroll, Now: m.clock,
 		Board: m.board.BoardFrame, Help: m.help, Btop: m.cfg.Btop != nil, Note: m.cfg.Note, NoTeam: m.noTeam,
-		Search: m.search.on, Query: m.search.query, Group: m.group,
+		Search: m.search.on, Query: m.search.query, Group: m.group, Git: m.git,
 	}
 	for _, note := range []string{m.sourceNote, m.groupNote} {
 		if note != "" {
@@ -520,7 +534,15 @@ func (m Model) tick() tea.Cmd {
 // FocusTimeout.
 func (m Model) focus() tea.Cmd {
 	a, ok := m.Selected()
-	if !ok || m.cfg.Focuser == nil {
+	if !ok {
+		return nil
+	}
+	return m.focusOn(a)
+}
+
+// focusOn returns the command focusing a, or nil when focus is off.
+func (m Model) focusOn(a snapshot.Agent) tea.Cmd {
+	if m.cfg.Focuser == nil {
 		return nil
 	}
 	ctx, f, timeout := m.ctx, m.cfg.Focuser, m.cfg.FocusTimeout
@@ -548,7 +570,7 @@ func (m Model) openBtop() tea.Cmd {
 // settle keeps the scroll Render settles on for the current frame: the
 // previous one, moved only as far as the selection needs.
 func (m *Model) settle() {
-	if m.board.Open {
+	if m.board.Open || m.git.Open {
 		return
 	}
 	m.scroll = plan(m.Frame(), m.Width(), m.Height(), false).offset

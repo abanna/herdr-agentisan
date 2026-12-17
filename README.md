@@ -967,6 +967,25 @@ project's name at most 256, the most a GitHub notice to the boss can carry;
 `config resolve` refuses a longer one and says the limit. Every real GitHub
 repo fits.
 
+### The git view
+
+Press `g` to see open PRs and the 100 most recently updated open issues.
+Rows show matching agents. Wide screens also show issue labels.
+Each PR shows its title, CI mark, merge state or `draft`, and the first
+local issue it closes. A draft keeps its CI mark unless it would show
+`✓`, which becomes `…`.
+
+Use ↑↓ to move. On short screens the view scrolls through headings and
+borders between rows. The footer keeps the selected row's GitHub link
+even when the row scrolls out of view. Enter jumps to the first live
+agent whose first item word is the row's `#n`, the PR's `PR#n`, or
+the `#n` of a local issue the PR closes. Press `g`, Esc, ← or `◀ back` to return.
+
+The daemon uses the header's two gh calls. The issue query also reads
+up to ten issue references for each of the newest 100 open PRs. These
+links expire with the issue list. Restart the daemon and reopen all
+dashboards together after upgrading.
+
 ### Test slots and the boss's runtime in the header
 
 The header shows `slots used/total` for the lock files `[tests] locks`

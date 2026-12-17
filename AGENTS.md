@@ -138,10 +138,10 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 - `internal/jev/` — the client of TypeSafe's System One, which `worker spawn` asks about a coder: one POST, never retried, with no error carrying the key; tests run an httptest TypeSafe, never the real one.
 - `internal/store/` — `state.db`, SQLite through `modernc.org/sqlite` with numbered migrations, holding workers, the inbox, handoffs, GitHub notice state, boards and spawn keys; tests open a fresh database and never mock it.
 - `internal/herdr/` — the herdr socket client, with `herdrtest`, the in-process fake server tests must dial, never `HERDR_SOCKET_PATH`, which in a herdr shell is the real socket and would toast a live session.
-- `internal/github/` — the dashboard header's GitHub reads through the gh CLI, with `ghtest`, the stand-in gh tests run, never the real gh or GitHub.
+- `internal/github/` — the dashboard's GitHub reads (the header and the git view) through the gh CLI, with `ghtest`, the stand-in gh tests run, never the real gh or GitHub.
 - `internal/testslots/` — the dashboard header's test slots: which of a project's lock files some process holds, read from `/proc/locks` without opening or locking a lock file; tests hold real locks on temp files.
 - `internal/snapshot/` — the versioned, strictly decoded snapshot contract the daemon's `snapshot` op serves; post text never goes in a snapshot.
-- `internal/dashboard/` — the bubbletea team dashboard and its pure renderer, with search, group views, the board panel, the tab bar's line and the boss's digest; after `go test ./internal/dashboard/ -update` read every golden in `testdata/`, and the user's preview before live activation is mandatory.
+- `internal/dashboard/` — the bubbletea team dashboard and its pure renderer, with search, group views, the board panel, the git view, the tab bar's line and the boss's digest; after `go test ./internal/dashboard/ -update` read every golden in `testdata/`, and the user's preview before live activation is mandatory.
 - `internal/devctl/` — the `devctl` cobra tree: test shard selection, the coverage floor and profile check, docs parity and the large-file ceiling.
 - `internal/preflight/` — the spawn precondition: in a Go repo, `tdaddy` runs from the daemon's PATH and the Taskfile has `tdaddy:index` and `tdaddy:impact`; tests inject PATH, files and the runner.
 - `internal/bundle/` — the client of the installed Agentisan bundle's MCP server, the plugin's only way to the bundle; tests run `bundletest`, its stand-in server, never a real bundle.

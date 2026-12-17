@@ -26,9 +26,9 @@ const slow = 10 * time.Second
 
 const repo = "abanna/herdr-agentisan"
 
-// issuesQuery is the GraphQL the issue count asks, written out here so the
+// issuesQuery is the GraphQL the open issues ask, written out here so the
 // test cannot share a typo with the code.
-const issuesQuery = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN) { totalCount } } }`
+const issuesQuery = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { number title labels(first: 10) { nodes { name } } } } pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } } } } }`
 
 func recorded(t *testing.T, name string) string {
 	t.Helper()
@@ -53,7 +53,7 @@ func TestRunnerPRs(t *testing.T) {
 	assert.Len(t, prs, 5)
 	assert.Equal(t, []string{
 		"pr", "list", "--repo=abanna/herdr-agentisan", "--state=open", "--limit=100",
-		"--json=number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup",
+		"--json=number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup,title,isDraft",
 	}, f.Args(t, "pr"))
 	assert.Equal(t, []string{"pr"}, f.Calls(t), "one call, and no issue count")
 }
@@ -111,9 +111,9 @@ func TestRunnerOpenIssues(t *testing.T) {
 	t.Parallel()
 	f := ghtest.New(t)
 	f.Answer(t, "[]\n", `{"data":{"repository":{"issues":{"totalCount":14}}}}`)
-	n, err := runner(f).OpenIssues(t.Context(), repo)
+	got, err := runner(f).OpenIssues(t.Context(), repo)
 	require.NoError(t, err)
-	assert.Equal(t, 14, n)
+	assert.Equal(t, 14, got.Count)
 	assert.Equal(t, []string{"api", "graphql", "-f", "query=" + issuesQuery, "-f", "owner=abanna", "-f", "name=herdr-agentisan"},
 		f.Args(t, "api"))
 }
@@ -243,9 +243,9 @@ func TestRunnerFollowsASymlink(t *testing.T) {
 	f := ghtest.New(t)
 	r := runner(f)
 	r.Bin = link(t, f.Bin)
-	n, err := r.OpenIssues(t.Context(), repo)
+	got, err := r.OpenIssues(t.Context(), repo)
 	require.NoError(t, err)
-	assert.Zero(t, n)
+	assert.Zero(t, got.Count)
 	assert.Equal(t, []string{"api"}, f.Calls(t))
 }
 
@@ -328,9 +328,9 @@ func TestRunnerStderrOnSuccess(t *testing.T) {
 	prs, err := runner(f).PRs(t.Context(), repo)
 	require.NoError(t, err)
 	assert.Equal(t, []snapshot.PR{}, prs)
-	n, err := runner(f).OpenIssues(t.Context(), repo)
+	got, err := runner(f).OpenIssues(t.Context(), repo)
 	require.NoError(t, err)
-	assert.Zero(t, n)
+	assert.Zero(t, got.Count)
 }
 
 // TestRunnerTimeoutKillsTheGroup: a gh that hangs is killed at the timeout,
@@ -480,5 +480,22 @@ func TestFind(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, github.Find(tc.path))
 		})
+	}
+}
+
+// gh 2.45.0 rejects the entire PR list for a single unknown --json field.
+// Keep to this supported subset so boss notices also work on older gh.
+func TestPRFieldsAreKnownToOldGh(t *testing.T) {
+	t.Parallel()
+	f := ghtest.New(t)
+	f.Answer(t, "[]", "{}")
+	_, err := runner(f).OpenPRs(t.Context(), repo)
+	require.NoError(t, err)
+	args := f.Args(t, "pr")
+	fields, ok := strings.CutPrefix(args[len(args)-1], "--json=")
+	require.True(t, ok)
+	known := strings.Fields("author headRefName headRefOid isDraft latestReviews mergeStateStatus number reactionGroups statusCheckRollup title")
+	for field := range strings.SplitSeq(fields, ",") {
+		assert.Contains(t, known, field)
 	}
 }

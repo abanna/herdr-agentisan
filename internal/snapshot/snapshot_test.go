@@ -330,7 +330,7 @@ func TestDecodeRefuses(t *testing.T) {
 		"codex in another case":           {in: pr(`"codex":"Approved"`), want: snapshot.ErrInvalid},
 		"unknown merge":                   {in: pr(`"merge":"conflicting"`), want: snapshot.ErrInvalid},
 		"merge in another case":           {in: pr(`"merge":"CLEAN"`), want: snapshot.ErrInvalid},
-		"an unknown pr key":               {in: pr(`"title":"x"`), want: snapshot.ErrInvalid, contains: []string{`"title"`}},
+		"an unknown pr key":               {in: pr(`"branch":"x"`), want: snapshot.ErrInvalid, contains: []string{`"branch"`}},
 		"a pr key in another case":        {in: project(`"prs":[{"Number":1,"ci":"success","codex":"approved","merge":"clean"}]`), want: snapshot.ErrInvalid, contains: []string{`"Number"`}},
 		"a duplicate pr key":              {in: project(`"prs":[{"number":1,"number":2,"ci":"success","codex":"approved","merge":"clean"}]`), want: snapshot.ErrInvalid, contains: []string{"twice"}},
 		"issues -1":                       {in: project(`"issues":-1`), want: snapshot.ErrInvalid, contains: []string{"issues -1"}},

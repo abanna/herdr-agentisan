@@ -4,14 +4,23 @@
   "team": "agentisan",
   "project": {
     "color": "#bd93f9",
+    "github": "acme/agentisan",
     "prs": [
-      {"number": 878, "ci": "pending", "codex": "pending", "merge": "blocked"},
-      {"number": 882, "ci": "success", "codex": "findings", "merge": "blocked"},
-      {"number": 884, "ci": "failure", "codex": "pending", "merge": "dirty"},
-      {"number": 886, "ci": "success", "codex": "approved", "merge": "clean"},
-      {"number": 887, "ci": "success", "codex": "approved", "merge": "behind"}
+      {"number": 878, "ci": "pending", "codex": "pending", "merge": "blocked", "title": "feat(release): cut 2.4", "draft": true},
+      {"number": 882, "ci": "success", "codex": "findings", "merge": "blocked", "title": "fix(board): keep the read mark across a restart", "closes": [868]},
+      {"number": 884, "ci": "failure", "codex": "pending", "merge": "dirty", "title": "refactor(store): one write path for the inbox"},
+      {"number": 886, "ci": "success", "codex": "approved", "merge": "clean", "title": "docs: the git view"},
+      {"number": 887, "ci": "success", "codex": "approved", "merge": "behind", "title": "test(daemon): a slower herdr"}
     ],
     "issues": 14,
+    "issue_list": [
+      {"number": 889, "title": "dashboard: a git view of issues and PRs", "labels": ["enhancement"]},
+      {"number": 888, "title": "flaky test in the board peek", "labels": ["bug", "ci"]},
+      {"number": 868, "title": "the board loses its read mark when the daemon restarts", "labels": ["bug"]},
+      {"number": 867, "title": "release 2.4", "labels": ["release"]},
+      {"number": 860, "title": "worker spawn asks Jev before the refusals it makes under its lock"},
+      {"number": 851, "title": "a title long enough that every width cuts it: the team poll, the board, the inbox and the dashboard all read the same snapshot"}
+    ],
     "slots": {"used": 2, "total": 2}
   },
   "boss": {"name": "boss", "pane_id": "w1:p1", "tab_id": "w1:t1", "status": "working", "model": "claude-opus-4-1", "ctx": 23, "item": "#867 release", "stage": "review",

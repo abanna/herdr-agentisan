@@ -376,19 +376,19 @@ func TestParseOpenPRsNumberBounds(t *testing.T) {
 	}
 }
 
-// TestParseOpenIssues is the GraphQL issue count: exact, with no cap, and
+// TestParseIssuesCount is the GraphQL issue count: exact, with no cap, and
 // ErrOutput for anything but a count.
-func TestParseOpenIssues(t *testing.T) {
+func TestParseIssuesCount(t *testing.T) {
 	t.Parallel()
 	recorded, err := os.ReadFile("testdata/issues.json")
 	require.NoError(t, err)
-	n, err := github.ParseOpenIssues(recorded)
+	got, err := github.ParseOpenIssues(recorded, repo)
 	require.NoError(t, err)
-	assert.Equal(t, 0, n, "recorded from abanna/herdr-agentisan on 2026-10-19")
+	assert.Equal(t, 0, got.Count, "recorded from abanna/herdr-agentisan on 2026-10-19")
 
-	n, err = github.ParseOpenIssues([]byte(`{"data":{"repository":{"issues":{"totalCount":1412}}}}`))
+	got, err = github.ParseOpenIssues([]byte(`{"data":{"repository":{"issues":{"totalCount":1412}}}}`), repo)
 	require.NoError(t, err)
-	assert.Equal(t, 1412, n, "more than herdr-status.sh's cap of 300")
+	assert.Equal(t, 1412, got.Count, "more than herdr-status.sh's cap of 300")
 
 	for name, raw := range map[string]string{
 		"empty":               ``,
@@ -407,7 +407,7 @@ func TestParseOpenIssues(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := github.ParseOpenIssues([]byte(raw))
+			_, err := github.ParseOpenIssues([]byte(raw), repo)
 			require.ErrorIs(t, err, github.ErrOutput)
 		})
 	}

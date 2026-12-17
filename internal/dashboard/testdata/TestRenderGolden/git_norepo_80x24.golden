@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ agentisan · PRs 5 · issues 14 · slots 2/2                           [ btop ] │
+│ boss ▸ ◐ working · opus 4.1 · #867 release · ctx ▓▓░░░░░░ 23%          17:19 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+ ◀ back  GIT · repo not reported
+╭─ PULL REQUESTS · 5 open ─────────────────────────────────────────────────────╮
+│▸#878  ⏳ draft    feat(release): cut 2.4               –        –            │
+│ #882  💬 blocked  fix(board): keep the read mark acr…  #868     codex        │
+│ #884  ✗  dirty    refactor(store): one write path fo…  –        –            │
+│ #886  ✓  clean    docs: the git view                   –        –            │
+│ #887  …  behind   test(daemon): a slower herdr         –        –            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ ISSUES · 14 open · updated first ───────────────────────────────────────────╮
+│ #889  dashboard: a git view of issues and PRs                   –            │
+│ #888  flaky test in the board peek                              –            │
+│ #868  the board loses its read mark when the daemon …           codex        │
+│ #867  release 2.4                                               boss         │
+│ #860  worker spawn asks Jev before the refusals it m…           –            │
+│ #851  a title long enough that every width cuts it: …           –            │
+│ +8 more on GitHub                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ move · enter jump · g close · esc back · ? help · q quit

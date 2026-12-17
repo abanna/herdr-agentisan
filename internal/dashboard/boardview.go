@@ -20,6 +20,9 @@ type boardView struct {
 	offset          int
 	scrollMax, room int
 	back            span
+	// fixed are the lines at the top that never scroll: the board's title
+	// and border, the git view's title.
+	fixed int
 }
 
 func (v *boardView) add(ln line, post int) {
@@ -28,7 +31,7 @@ func (v *boardView) add(ln line, post int) {
 }
 
 func planBoard(l layout, b BoardFrame, reverse bool) *boardView {
-	v := &boardView{}
+	v := &boardView{fixed: 2}
 	v.back = span{x0: 1, x1: 1 + ansi.StringWidth(backButton), y: l.top, ok: l.avail > 0 && l.w >= 7}
 	posts := b.posts()
 	n := 0
@@ -178,7 +181,7 @@ func (l layout) drawBoard(canvas []line, selected int, selection selectionMode) 
 	v := l.board
 	for i := range l.avail {
 		idx := i
-		if i >= 2 {
+		if i >= v.fixed {
 			idx += v.offset
 		}
 		if i == l.avail-1 && len(v.rows) > l.avail {
@@ -189,7 +192,7 @@ func (l layout) drawBoard(canvas []line, selected int, selection selectionMode) 
 		}
 		row := v.rows[idx]
 		if selection != selectionReverse && selected >= 0 && v.posts[idx] == selected {
-			first := i == 2 || v.posts[idx-1] != selected
+			first := i == v.fixed || v.posts[idx-1] != selected
 			row = selectBox(row, selection == selectionBar, first)
 		}
 		canvas[l.top+i] = row
@@ -202,7 +205,7 @@ func (l layout) boardHit(x, y int) (target, Selection) {
 		return hitBack, Selection{}
 	}
 	i := y - l.top
-	if i < 2 || i >= l.avail || x < 1 || x >= l.w-1 {
+	if i < v.fixed || i >= l.avail || x < 1 || x >= l.w-1 {
 		return hitNothing, Selection{}
 	}
 	idx := i + v.offset

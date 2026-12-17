@@ -24,6 +24,7 @@ import (
 	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -166,6 +167,9 @@ type Project struct {
 	PRs []PR `json:"prs"`
 	// Issues is the count of open issues. Nil means not reported.
 	Issues *int `json:"issues,omitempty"`
+	// GitHub (owner/name) and IssueList, newest first, are the git view's (#278).
+	GitHub    string  `json:"github,omitempty"`
+	IssueList []Issue `json:"issue_list,omitempty"`
 	// Slots are the test slots. Nil means not reported.
 	Slots *Slots `json:"slots,omitempty"`
 	// BoardUnread counts the posts on the team's board the user has not
@@ -181,7 +185,24 @@ type PR struct {
 	CI     CIState    `json:"ci"`
 	Codex  CodexState `json:"codex"`
 	Merge  MergeState `json:"merge"`
+	// Title is at most MaxTitle bytes; Closes are issues of its own repo (#278).
+	Title  string `json:"title,omitempty"`
+	Draft  bool   `json:"draft,omitempty"`
+	Closes []int  `json:"closes,omitempty"`
 }
+
+// Issue is one open issue (#278).
+type Issue struct {
+	Number int      `json:"number"`
+	Title  string   `json:"title"`
+	Labels []string `json:"labels,omitempty"`
+}
+
+// MaxTitle bounds a PR's or an issue's title, in bytes.
+const MaxTitle = 256
+
+// repoPattern is owner/name as GitHub allows them.
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
 // Slots are the test slots: how many are in use, of how many. Both keys are
 // required. Held is how many of the others a boss's hold keeps (ADR-001
@@ -357,6 +378,12 @@ func (p Project) validate() error {
 	if p.Issues != nil && *p.Issues < 0 {
 		return fmt.Errorf("%w: issues %d", errProject, *p.Issues)
 	}
+	if p.GitHub != "" && !repoPattern.MatchString(p.GitHub) {
+		return fmt.Errorf("%w: github %q is not owner/name", errProject, p.GitHub)
+	}
+	if err := validIssues(p.IssueList); err != nil {
+		return err
+	}
 	if p.BoardUnread < 0 {
 		return fmt.Errorf("%w: board_unread %d", errProject, p.BoardUnread)
 	}
@@ -376,8 +403,22 @@ func (p Project) validate() error {
 			return fmt.Errorf("%w: PR #%d has unknown codex %q", errProject, pr.Number, pr.Codex)
 		case !pr.Merge.Valid():
 			return fmt.Errorf("%w: PR #%d has unknown merge %q", errProject, pr.Number, pr.Merge)
+		case len(pr.Title) > MaxTitle || slices.ContainsFunc(pr.Closes, func(n int) bool { return n < 1 }):
+			return fmt.Errorf("%w: PR #%d has a title past %d bytes or closes an issue below 1", errProject, pr.Number, MaxTitle)
 		}
 		seen[pr.Number] = true
+	}
+	return nil
+}
+
+// validIssues checks each issue is numbered from 1, once, with a short title and short labels.
+func validIssues(issues []Issue) error {
+	seen := map[int]bool{}
+	for _, is := range issues {
+		if is.Number < 1 || seen[is.Number] || len(is.Title) > MaxTitle || slices.ContainsFunc(is.Labels, func(l string) bool { return len(l) > MaxTitle }) {
+			return fmt.Errorf("%w: issue #%d is numbered below 1, listed twice or has a title or label past %d bytes", errProject, is.Number, MaxTitle)
+		}
+		seen[is.Number] = true
 	}
 	return nil
 }
@@ -450,10 +491,12 @@ var (
 	groupShape = &shape{keys: map[string]*shape{
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}
-	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil}}
+	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "title": nil, "draft": nil, "closes": nil}}
+	issueShape   = &shape{keys: map[string]*shape{"number": nil, "title": nil, "labels": nil}}
 	slotsShape   = &shape{keys: map[string]*shape{"used": nil, "total": nil, "held": nil}, required: []string{"used", "total"}}
 	projectShape = &shape{keys: map[string]*shape{
 		"color": nil, "prs": {elem: prShape}, "issues": nil, "slots": slotsShape, "board_unread": nil,
+		"github": nil, "issue_list": {elem: issueShape},
 	}}
 	snapshotShape = &shape{keys: map[string]*shape{
 		"v": nil, "at": timeShape, "team": nil, "project": projectShape, "boss": bossShape, "groups": {elem: groupShape},
