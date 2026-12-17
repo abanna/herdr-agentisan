@@ -120,7 +120,7 @@ The refusal codes, by command:
 Every other code is an unknown outcome, among them `not_ready`, `timeout`,
 `failed`, `daemon_no_answer`, `store_failed`, `pane_changed`, `spawn_failed`,
 `handoff_pending`, `no_handoff`, `handoff_changed`, `stage_mismatch`,
-`worker_starting`, `retry_key_mismatch`, `spawn_unsettled`, and `bad_request`,
+`worker_starting`, and `bad_request`,
 `herdr_failed` or `herdr_gone` from a command whose list lacks it.
 
 When a command is unavailable, never report a team change, never describe the

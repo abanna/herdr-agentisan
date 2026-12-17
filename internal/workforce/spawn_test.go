@@ -69,10 +69,7 @@ func TestSpawnOpensOneTabPerWorker(t *testing.T) {
 	assert.Equal(t, "ha-coder-3", again.Workers[0].ID)
 }
 
-// TestAFreshSpawnAnswersAsOnMain: a spawn with no retry key answers main's
-// JSON byte for byte (A73: no new field until worker spawn takes a key).
-// None of a keyed answer's retry_key, key_state, replayed and answered_at is
-// printed, nor a replay's status and briefs, and pane_id still is.
+// TestAFreshSpawnAnswersAsOnMain pins the JSON of a fresh spawn byte for byte.
 func TestAFreshSpawnAnswersAsOnMain(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, teamConfig)
