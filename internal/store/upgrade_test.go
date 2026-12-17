@@ -395,7 +395,10 @@ func TestUpgradeToTheAcks(t *testing.T) {
 		"capture_id": "gh1:pending", "version": 1, "receipt_version": 1, "subject": ledgerRepo + "#71", "worker": "ha-coder-1",
 		"observed_at": 1, "text": "#71 CI failed", "bytes": 13, "digest": strings.Repeat("0123456789abcdef", 4),
 	}))
-	require.NoError(t, v11.BeginSpawn(ctx, spawnKey(func(k *store.SpawnKey) { k.Count = 1 }), []string{"ha-coder-1"}, spawnAt))
+	_, err = db11.ExecContext(ctx, "INSERT INTO spawn_requests (retry_key, project, grp, count, model, effort, provider, task_digest, state, created_at) VALUES (?, 'ha', 'coder', 1, '', '', '', '', 'running', 1)", strings.Repeat("a", 32))
+	require.NoError(t, err)
+	_, err = db11.ExecContext(ctx, "INSERT INTO spawn_request_workers (retry_key, seq, logical_id) VALUES (?, 1, 'ha-coder-1')", strings.Repeat("a", 32))
+	require.NoError(t, err)
 	ledger := func(db *sql.DB) [][][]any {
 		return [][][]any{
 			queryRows(t, db, "SELECT * FROM notice_identities ORDER BY rowid"),
