@@ -60,27 +60,29 @@ type headerCache struct {
 type header struct {
 	prs      []snapshot.PR
 	prsAt    time.Time
-	issues   int
+	issues   github.Issues
 	issuesAt time.Time
+	// repo is the project's repo, owner/name, the git view links to (#278).
+	repo string
 }
 
 func newHeaderCache(g GitHubOptions) *headerCache {
 	return &headerCache{keep: githubKeep * g.interval(), by: map[string]header{}}
 }
 
-func (c *headerCache) putPRs(project string, prs []snapshot.PR, at time.Time) {
+func (c *headerCache) putPRs(project, repo string, prs []snapshot.PR, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	h := c.by[project]
-	h.prs, h.prsAt = prs, at
+	h.prs, h.prsAt, h.repo = prs, at, repo
 	c.by[project] = h
 }
 
-func (c *headerCache) putIssues(project string, n int, at time.Time) {
+func (c *headerCache) putIssues(project, repo string, is github.Issues, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	h := c.by[project]
-	h.issues, h.issuesAt = n, at
+	h.issues, h.issuesAt, h.repo = is, at, repo
 	c.by[project] = h
 }
 
@@ -100,8 +102,12 @@ func (c *headerCache) fill(project string, s *snapshot.Snapshot, now time.Time) 
 		prs = slices.Clone(h.prs)
 	}
 	var issues *int
+	var list []snapshot.Issue
 	if fresh(h.issuesAt) {
-		issues = new(h.issues)
+		issues, list = new(h.issues.Count), slices.Clone(h.issues.List)
+		for i := range prs {
+			prs[i].Closes = slices.Clone(h.issues.Closes[prs[i].Number])
+		}
 	}
 	if prs == nil && issues == nil {
 		return
@@ -109,7 +115,7 @@ func (c *headerCache) fill(project string, s *snapshot.Snapshot, now time.Time) 
 	if s.Project == nil {
 		s.Project = &snapshot.Project{}
 	}
-	s.Project.PRs, s.Project.Issues = prs, issues
+	s.Project.PRs, s.Project.Issues, s.Project.IssueList, s.Project.GitHub = prs, issues, list, h.repo
 }
 
 // collectGitHub collects every configured repo's PRs and open-issue count
@@ -154,14 +160,14 @@ func (o Options) collectGitHub(ctx context.Context, c *headerCache, notices *git
 			}
 			listed := o.noteGitHub(failing, h, "prs", err)
 			if listed {
-				c.putPRs(h.Project, open.Headers(), o.Now())
+				c.putPRs(h.Project, h.GitHub, open.Headers(), o.Now())
 			}
-			n, err := gh.OpenIssues(ctx, h.GitHub)
+			is, err := gh.OpenIssues(ctx, h.GitHub)
 			if ctx.Err() != nil {
 				return
 			}
 			if o.noteGitHub(failing, h, "issues", err) {
-				c.putIssues(h.Project, n, o.Now())
+				c.putIssues(h.Project, h.GitHub, is, o.Now())
 			}
 			if listed {
 				notices.collected(ctx, gh, h, open)

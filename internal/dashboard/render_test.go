@@ -158,6 +158,32 @@ func TestRenderGolden(t *testing.T) {
 		// footer says Enter opens the group.
 		"full_title_coders_120x40":  {frame: pressed(120, 40, keyUp), w: 120, h: 40},
 		"full_title_precheck_80x24": {frame: pressed(80, 24, repeat(keyDown, 9)...), w: 80, h: 24},
+		// The git view (#278): the PRs and the issues, the first PR
+		// selected, at both sizes, and with no repo and no PRs reported.
+		"git_120x40": {frame: pressed(120, 40, keyG), w: 120, h: 40},
+		"git_80x24":  {frame: pressed(80, 24, keyG), w: 80, h: 24},
+		"git_norepo_80x24": {
+			frame: func(t *testing.T) dashboard.Frame {
+				t.Helper()
+				f := pressed(80, 24, keyG)(t)
+				p := *f.Snapshot.Project
+				p.GitHub = ""
+				f.Snapshot = &snapshot.Snapshot{V: f.Snapshot.V, At: f.Snapshot.At, Team: f.Snapshot.Team, Project: &p, Boss: f.Snapshot.Boss, Groups: f.Snapshot.Groups}
+				return f
+			},
+			w: 80, h: 24,
+		},
+		"git_noprs_80x24": {
+			frame: func(t *testing.T) dashboard.Frame {
+				t.Helper()
+				f := pressed(80, 24, keyG)(t)
+				p := *f.Snapshot.Project
+				p.PRs = []snapshot.PR{}
+				f.Snapshot = &snapshot.Snapshot{V: f.Snapshot.V, At: f.Snapshot.At, Team: f.Snapshot.Team, Project: &p, Boss: f.Snapshot.Boss, Groups: f.Snapshot.Groups}
+				return f
+			},
+			w: 80, h: 24,
+		},
 		"help_80x24": {
 			frame: func(t *testing.T) dashboard.Frame {
 				t.Helper()
