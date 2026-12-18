@@ -266,15 +266,14 @@ func (s *Store) BindWorker(ctx context.Context, w Worker, at time.Time) (int64, 
 }
 
 // checkWorker refuses a worker no bind can record, ErrInvalid: its ids and
-// its provider. BindWorker and BindSpawned check it first, before the time
+// its provider. BindWorker checks it first, before the time
 // and the connection.
 func checkWorker(w Worker) error {
 	return errors.Join(checkID(KindWorker, w.LogicalID), checkID(KindPane, w.PaneID), checkTerminal(w.TerminalID), checkProvider(w.Provider))
 }
 
 // bindTx is BindWorker's bind of w, which checkWorker passed, through tx,
-// as of ns, which BindSpawned shares, so the arguments around the SQL
-// cannot drift apart: the row upserted with its routing, and the handoffs
+// as of ns: the row upserted with its routing, and the handoffs
 // an earlier generation left pending failed. It returns the row's
 // generation.
 func bindTx(ctx context.Context, tx *sql.Tx, w Worker, ns int64) (int64, error) {

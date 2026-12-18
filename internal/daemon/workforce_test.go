@@ -609,21 +609,35 @@ func TestAnOpPastItsBudgetIsATimeout(t *testing.T) {
 	for name, tc := range map[string]struct {
 		code   string
 		budget time.Duration
+		cancel bool
 		run    func(context.Context) (any, error)
 		want   string
+		msg    string
 	}{
 		"a call that failed":    {code: "herdr_failed", budget: 200 * time.Millisecond, run: waitThenFail, want: "timeout"},
+		"a store that failed":   {code: "store_failed", budget: 200 * time.Millisecond, run: waitThenFail, want: "timeout"},
+		"explicit cancellation": {code: "herdr_failed", budget: time.Minute, cancel: true, run: waitThenFail, want: "herdr_failed", msg: "list panes: context canceled"},
 		"an error with no code": {code: "failed", budget: 200 * time.Millisecond, run: waitThenFail, want: "timeout"},
 		"a handoff not written": {code: "handoff_timeout", budget: 200 * time.Millisecond, run: waitThenFail, want: "handoff_timeout"},
 		"a replaced herdr":      {code: "herdr_gone", budget: 200 * time.Millisecond, run: waitThenFail, want: "herdr_gone"},
 		"an inner call's deadline": {code: "herdr_failed", budget: time.Minute, run: func(context.Context) (any, error) {
 			return nil, fmt.Errorf("list panes: %w", context.DeadlineExceeded)
 		}, want: "herdr_failed"},
+		"canceled op with an inner deadline": {code: "herdr_failed", budget: time.Minute, cancel: true, run: func(context.Context) (any, error) {
+			return nil, fmt.Errorf("list panes: %w", context.DeadlineExceeded)
+		}, want: "herdr_failed", msg: "list panes: context deadline exceeded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			sock := filepath.Join(shortDir(t), "d.sock")
-			stop, err := daemon.ServeOp(t.Context(), sock, "op", tc.code, tc.budget, tc.run)
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			stop, err := daemon.ServeOp(ctx, sock, "op", tc.code, tc.budget, func(ctx context.Context) (any, error) {
+				if tc.cancel {
+					cancel()
+				}
+				return tc.run(ctx)
+			})
 			require.NoError(t, err)
 			t.Cleanup(stop)
 
@@ -632,6 +646,9 @@ func TestAnOpPastItsBudgetIsATimeout(t *testing.T) {
 			require.ErrorAs(t, err, &re)
 			assert.Equal(t, tc.want, re.Code)
 			assert.Contains(t, re.Message, "list panes")
+			if tc.msg != "" {
+				assert.Equal(t, tc.msg, re.Message)
+			}
 			if tc.want == "timeout" {
 				assert.Contains(t, re.Message, "op ran past its 200ms budget")
 			}
@@ -876,29 +893,9 @@ func TestWorkforceCodes(t *testing.T) {
 		workforce.ErrHerdr:                                                       "herdr_failed",
 		store.ErrStore:                                                           "store_failed",
 		errors.New("anything else"):                                              "failed",
-		// A73: the retry keys' codes.
-		workforce.ErrRetryKeyReused:                                                                     "retry_key_mismatch",
-		workforce.ErrSpawnUnsettled:                                                                     "spawn_unsettled",
-		fmt.Errorf("finish a spawn: %w", store.ErrSpawnKeyChanged):                                      "spawn_unsettled",
-		fmt.Errorf("begin a spawn: %w", store.ErrSpawnKeyExists):                                        "store_failed",
-		fmt.Errorf("replay: %w", workforce.ErrStoredAnswerUnreadable):                                   "store_failed",
-		fmt.Errorf("bind a spawned worker: %w", store.ErrNoSpawnKey):                                    "failed",
-		&workforce.RefusalError{Code: "slot_cap", Err: store.ErrStore}:                                  "slot_cap",
-		fmt.Errorf("spawn: %w", &workforce.RefusalError{Code: "pane_changed", Err: workforce.ErrHerdr}): "pane_changed",
 	} {
 		assert.Equal(t, code, daemon.WorkforceCode(err), err.Error())
 	}
-	// retry_key_mismatch comes from one sentinel alone, and spawn_unsettled
-	// from the workforce's and the store's changed record: a hand-edited
-	// store never answers a mismatch.
-	from := map[string][]error{}
-	for _, row := range daemon.WorkforceCodeRows() {
-		from[row.Code] = append(from[row.Code], row.Err)
-	}
-	assert.Equal(t, []error{workforce.ErrRetryKeyReused}, from["retry_key_mismatch"])
-	assert.ElementsMatch(t, []error{workforce.ErrSpawnUnsettled, store.ErrSpawnKeyChanged}, from["spawn_unsettled"])
-	assert.Contains(t, from["store_failed"], store.ErrSpawnKeyExists)
-	assert.Contains(t, from["store_failed"], workforce.ErrStoredAnswerUnreadable)
 }
 
 // TestOpBudgets: team status, retire, send and handoff ready get 10 s, spawn

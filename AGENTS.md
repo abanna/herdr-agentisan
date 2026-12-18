@@ -136,7 +136,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 - `internal/settings/` — the versioned `herdr-agentisan.toml` contract behind `config resolve`: layered settings with provenance, secret references, each worker type's agent per provider and what a committed repo file may set.
 - `internal/routing/` — the model and effort each spawned worker starts with, from the embedded routing rules, the `[routing]` facts, the boss's task packet and overrides.
 - `internal/jev/` — the client of TypeSafe's System One, which `worker spawn` asks about a coder: one POST, never retried, with no error carrying the key; tests run an httptest TypeSafe, never the real one.
-- `internal/store/` — `state.db`, SQLite through `modernc.org/sqlite` with numbered migrations, holding workers, the inbox, handoffs, GitHub notice state, boards and spawn keys; tests open a fresh database and never mock it.
+- `internal/store/` — `state.db`, SQLite through `modernc.org/sqlite` with numbered migrations, holding workers, the inbox, handoffs, GitHub notice state and boards; tests open a fresh database and never mock it.
 - `internal/herdr/` — the herdr socket client, with `herdrtest`, the in-process fake server tests must dial, never `HERDR_SOCKET_PATH`, which in a herdr shell is the real socket and would toast a live session.
 - `internal/github/` — the dashboard's GitHub reads (the header and the git view) through the gh CLI, with `ghtest`, the stand-in gh tests run, never the real gh or GitHub.
 - `internal/testslots/` — the dashboard header's test slots: which of a project's lock files some process holds, read from `/proc/locks` without opening or locking a lock file; tests hold real locks on temp files.

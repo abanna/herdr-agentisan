@@ -54,8 +54,7 @@ var (
 // bare name alike) and each string literal naming one of wantTables, in any
 // case, as SQL reads it, once for each table it names, with that table's
 // name. It also returns each of those literals that contains REPLACE, in any
-// case and in any file, and how many files it parsed. The ledger's dormancy
-// test and the retry keys' share it.
+// case and in any file, and how many files it parsed.
 func productionUses(t *testing.T, root, dir string, wantNames, wantTables []string) (names, tables map[string][]string, replaces []string, files int) {
 	t.Helper()
 	names, tables = map[string][]string{}, map[string][]string{}
