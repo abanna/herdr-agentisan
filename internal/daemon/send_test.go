@@ -101,7 +101,6 @@ func TestSendOverTheSocket(t *testing.T) {
 		"no sender":                {req: workforce.SendRequest{To: "ha-boss", Body: "x"}, code: "unknown_sender"},
 		"an empty body":            {req: workforce.SendRequest{To: "ha-boss", CallerPane: "w14:p2"}, code: "bad_request"},
 		"no recipient":             {req: workforce.SendRequest{Body: "x", CallerPane: "w14:p2"}, code: "bad_request"},
-		"a body over the cap":      {req: workforce.SendRequest{To: "ha-boss", Body: strings.Repeat("x", store.MaxBody+1), CallerPane: "w14:p2"}, code: "too_large"},
 		"a recipient with a break": {req: workforce.SendRequest{To: "ha-boss\n", Body: "x", CallerPane: "w14:p2"}, code: "unknown_recipient"},
 	}
 	for name, tc := range tests {
@@ -113,6 +112,15 @@ func TestSendOverTheSocket(t *testing.T) {
 			assert.NotEmpty(t, re.Message)
 		})
 	}
+	t.Run("oversize_names_file_command", func(t *testing.T) {
+		req := workforce.SendRequest{To: "ha-boss", Body: strings.Repeat("x", store.MaxBody+1), CallerPane: "w14:p2"}
+		_, err := daemon.Workforce(t.Context(), sock, daemon.OpSend, req)
+		var re *daemon.RequestError
+		require.ErrorAs(t, err, &re)
+		assert.Equal(t, "too_large", re.Code)
+		assert.Contains(t, re.Message, "message body too large")
+		assert.Contains(t, re.Message, "herdr-agentisan send <to> --file <path>")
+	})
 	n := 0
 	for _, e := range rec.Events() {
 		if e.Name == telemetry.EventMessageQueued {
