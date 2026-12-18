@@ -891,6 +891,8 @@ func TestWorkforceCodes(t *testing.T) {
 		fmt.Errorf("%w: %w", workforce.ErrSpawnFailed, workforce.ErrHerdr):       "spawn_failed",
 		fmt.Errorf("%w: %w", workforce.ErrHerdr, daemon.ErrHerdrGone):            "herdr_gone",
 		workforce.ErrHerdr:                                                       "herdr_failed",
+		store.ErrIDConflict:                                                      "message_id_conflict",
+		store.ErrNoMessage:                                                       "message_unavailable",
 		store.ErrStore:                                                           "store_failed",
 		errors.New("anything else"):                                              "failed",
 	} {
@@ -917,6 +919,7 @@ func TestOpBudgets(t *testing.T) {
 		{daemon.OpWorkerRetire, `{"target":"x"}`, 10 * time.Second},
 		{daemon.OpWorkerRetire, `{"target":"x","after_handoff":true}`, 1500 * time.Second},
 		{daemon.OpWorkerRetire, `not json`, 10 * time.Second},
+		{"message.status", `{}`, 10 * time.Second},
 		{daemon.OpSend, `{"to":"boss","body":"hi"}`, 10 * time.Second},
 		{daemon.OpHandoffReady, `{"target":"x"}`, 10 * time.Second},
 		{daemon.OpHandoffAck, `{"target":"x"}`, 10 * time.Second},
@@ -926,7 +929,7 @@ func TestOpBudgets(t *testing.T) {
 		assert.Equal(t, tc.want, daemon.ServedBudget(tc.op, args), "the budget the daemon enforces: %s %s", tc.op, tc.args)
 	}
 	assert.Zero(t, daemon.OpBudget("health", nil))
-	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, daemon.OpSend, daemon.OpTeamStatus, daemon.OpTeamUp, "worker.ctx", daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
+	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, "message.status", daemon.OpSend, daemon.OpTeamStatus, daemon.OpTeamUp, "worker.ctx", daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
 	for _, op := range daemon.WorkforceOpNames() {
 		assert.Positive(t, daemon.ServedBudget(op, nil), "%s has a budget in the table, not a nil one", op)
 		assert.Equal(t, daemon.ServedBudget(op, nil), daemon.OpBudget(op, nil), "%s: the client waits the budget the daemon enforces", op)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/debugger"
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/jev"
+	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/routing"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
@@ -31,6 +33,8 @@ const (
 	OpWorkerRetire = "worker.retire"
 	// OpSend queues a message (A30).
 	OpSend = "send"
+	// OpMessageStatus reads one message without initiating delivery.
+	OpMessageStatus = "message.status"
 	// OpHandoffReady writes a worker's handoff token (A33).
 	OpHandoffReady = "handoff.ready"
 	// OpHandoffAck completes a worker's rotation onto its replacement (A33
@@ -76,6 +80,8 @@ var opBudgets = map[string]func(json.RawMessage) time.Duration{
 	OpSend:         fixed(SendBudget),
 	OpHandoffReady: fixed(HandoffReadyBudget),
 	OpHandoffAck:   fixed(HandoffAckBudget),
+	// Read-only message lookup.
+	OpMessageStatus: fixed(StatusBudget),
 	// The notices ops (A44), which the daemon serves beside the workforce's.
 	OpNoticesMute:   fixed(NoticesBudget),
 	OpNoticesUnmute: fixed(NoticesBudget),
@@ -123,6 +129,8 @@ var workforceCodes = []struct {
 	{workforce.ErrSpawnFailed, "spawn_failed"},
 	{workforce.ErrUnknownRecipient, "unknown_recipient"},
 	{workforce.ErrUnknownSender, "unknown_sender"},
+	{store.ErrIDConflict, "message_id_conflict"},
+	{store.ErrNoMessage, "message_unavailable"},
 	{store.ErrTooLarge, "too_large"},
 	{store.ErrInvalid, codeBadRequest},
 	{ErrHerdrGone, "herdr_gone"},
@@ -195,12 +203,28 @@ func workforceOps(svc *workforce.Service, ready *atomic.Bool, queued func(contex
 			}
 			return svc.Retire(ctx, req)
 		}},
-		OpSend: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
-			var req workforce.SendRequest
+		OpMessageStatus: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			var req struct{ ID string }
 			if err := decodeArgs(args, &req); err != nil {
 				return nil, err
 			}
-			res, err := svc.Send(ctx, req)
+			return svc.MessageStatus(ctx, req.ID, messageCaller(ctx, svc.Herdr))
+		}},
+		OpSend: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			var req struct {
+				workforce.SendRequest
+				ID json.RawMessage `json:"message_id"`
+			}
+			if err := decodeArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if req.ID != nil {
+				if json.Unmarshal(req.ID, &req.MessageID) != nil || !store.ValidMessageID(req.MessageID) {
+					return nil, fmt.Errorf("%w: invalid message ID", workforce.ErrBadRequest)
+				}
+				req.Prove = messageCaller(ctx, svc.Herdr)
+			}
+			res, err := svc.Send(ctx, req.SendRequest)
 			if err != nil {
 				return nil, err //nolint:wrapcheck // workforce wraps it, and workforceCode maps its sentinel
 			}
@@ -391,4 +415,31 @@ func Workforce(ctx context.Context, socket, op string, args any) (json.RawMessag
 func deadlinePassed(ctx context.Context) bool {
 	d, ok := ctx.Deadline()
 	return ok && !time.Now().Before(d)
+}
+
+// messageCaller trusts only the socket peer and a unique process match.
+// No environment anchors or caller-supplied pane hints participate.
+func messageCaller(ctx context.Context, h herdr.Client) workforce.MessageCaller {
+	return func(panes []herdr.PaneInfo) (string, error) {
+		p := peerFrom(ctx)
+		stat := report.SystemStat()
+		if !p.Known || int64(p.UID) != int64(os.Getuid()) || stat == nil {
+			return "", workforce.ErrUnknownSender
+		}
+		lineage := report.ReadLineage(p.PID, stat)
+		var found string
+		for _, pane := range panes {
+			info, err := h.PaneProcessInfo(ctx, pane.PaneID)
+			if err != nil {
+				return "", fmt.Errorf("%w: probe sender: %w", workforce.ErrHerdr, err)
+			}
+			if lineage.RunsIn(info) {
+				if found != "" || runsDashboard(info) || pane.TerminalID == "" {
+					return "", workforce.ErrUnknownSender
+				}
+				found = pane.PaneID
+			}
+		}
+		return found, nil
+	}
 }

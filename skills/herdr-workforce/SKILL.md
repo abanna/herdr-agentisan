@@ -90,6 +90,11 @@ The workforce commands are:
 `team status`, `team up` and `worker spawn` take `--project <p>` when the
 pane you run them from does not select the team.
 
+Before sending an order, run `herdr-agentisan message new-id` locally.
+Save its successful `data.id` with the order, sender, recipient and time
+in your handoff record before `herdr-agentisan send --message-id <id> -- <to> <body|->`.
+Use a fresh ID per order. If the build lacks the flag, stop and tell the user.
+
 ## Read the result
 
 Each workforce command prints one JSON object on stdout:
@@ -115,7 +120,12 @@ The refusal codes, by command:
   `unknown_worker`, `not_a_worker`, `handoff_timeout`
 - `send`: `bad_request`, `too_large`, `caller_unverified`, `unknown_sender`,
   `unknown_recipient`, `herdr_failed`, `herdr_gone`, `config_invalid`,
-  `bypasses_agentisan`
+  `bypasses_agentisan`, `message_id_conflict`
+- `message status`: `message_unavailable`, `bad_request`, `caller_unverified`,
+  `unknown_sender`, `herdr_failed`, `herdr_gone`, `config_invalid`, `bypasses_agentisan`
+
+A conflict or unavailable status leaves the original order uncertain.
+Do not send again. Tell the user what happened.
 
 Every other code is an unknown outcome, among them `not_ready`, `timeout`,
 `failed`, `daemon_no_answer`, `store_failed`, `pane_changed`, `spawn_failed`,
@@ -134,15 +144,16 @@ unknown outcome.
 
 The outcome is unknown when your command is interrupted, killed, ends
 without a JSON answer or answers a code not among its refusals above; the
-daemon runs each request to its end even then. No request carries
-a key, and nothing you can read afterwards (`team status`, a pane, the
-board) identifies that one request: a worker's tab can be renamed out of
-the team, a pane id is not a worker id, and the same text can be sent
-twice. So after an unknown outcome of `team up`, `worker spawn`,
+daemon runs each request to its end even then. For a send with a saved ID,
+read `herdr-agentisan message status <id>` on the same server. Check the
+parties and report the row's state and any return. A read proves only
+what was recorded for that ID. A miss (`message_unavailable`) can race
+the send. A conflict (`message_id_conflict`) cannot identify the body.
+Without a saved ID or a conclusive read, report the outcome as unknown.
+Matching text never proves delivery. After an unknown outcome of `team up`, `worker spawn`,
 `worker retire` or `send`:
 
-- never run it again, and draw no conclusion from what you read: its
-  outcome stays unknown;
+- never run it again, even after an inconclusive read;
 - after `team up` or `worker spawn`, run nothing else that changes the
   group (for `team up`, the groups it fills); after `worker retire` or
   `send`, nothing else that changes that worker (for `send`, its
@@ -152,7 +163,7 @@ twice. So after an unknown outcome of `team up`, `worker spawn`,
   where your team keeps what waits on the user, if it keeps such a place.
   Then wait for their decision on that group or worker.
 
-`team status` and `board wait` change nothing: run them again freely. A
+`message status`, `team status` and `board wait` change nothing: run them again freely. A
 lost `board read` has its own recovery:
 [A lost board read](#a-lost-board-read).
 
@@ -187,7 +198,7 @@ the recipient acted. A boss in board mode reads its messages on the board,
 not in its pane: see [Board loop](#board-loop). After sending to an idle
 worker, its pane shows whether a turn is running, not which message started
 it. After an unknown outcome the message may be queued already,
-and `send` has no key: a second `send` is a second message, and no body
+and a second plain `send` is a second message. No body
 you see shows which message it belongs to. Do not resend: follow
 [After an unknown outcome](#after-an-unknown-outcome). Never use
 `herdr agent prompt` for it. The direct command, its receipt and its
