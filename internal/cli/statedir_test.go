@@ -62,6 +62,7 @@ func TestClientOpsFindHerdrsStateDir(t *testing.T) {
 		"back":                         {args: []string{"back"}, reply: `{"ok":true,"data":{"to":"w1:p1","from":"w1:p2"}}`, op: "back", out: "back to w1:p1 from w1:p2\n"},
 		"status line":                  {args: []string{"status", "line"}, reply: statusSnapshot, op: "snapshot", out: "PRs #886✓ · slots 1/2 · issues 4\n"},
 		"team digest":                  {args: []string{"team", "digest", "--project", "herdr-agentisan"}, reply: statusSnapshot, op: "snapshot", out: digestText},
+		"team digest board":            {args: []string{"team", "digest", "--board"}, reply: statusSnapshot, op: daemon.OpBoardPeek, out: digestBoard + digestText},
 		"status line, XDG_STATE_HOME":  {args: []string{"status", "line"}, xdg: true, reply: statusSnapshot, op: "snapshot", out: "PRs #886✓ · slots 1/2 · issues 4\n"},
 		"daemon health":                {args: []string{"daemon", "health"}, reply: `{"ok":true,"data":{"pid":42,"version":"v","commit":"c","uptime_s":5,"herdr_protocol":22,"herdr_socket":"/h","store_version":3,"focus_rows":7}}`, op: "health", out: "daemon pid 42, up 5s, v (c), herdr protocol 22 at /h, state schema 3, 7 focus rows\n"},
 		"daemon stop, with none there": {args: []string{"daemon", "stop"}, out: "no daemon running\n"},
@@ -71,7 +72,9 @@ func TestClientOpsFindHerdrsStateDir(t *testing.T) {
 			t.Parallel()
 			e, lookup := paneShell(t, paneHerdr("w14:p1"), tc.xdg)
 			var asked <-chan string
-			if tc.reply != "" {
+			if tc.op == daemon.OpBoardPeek {
+				asked = digestDaemon(t, e, digestPeek, tc.reply)
+			} else if tc.reply != "" {
 				asked = fakeDaemon(t, e, tc.reply)
 			}
 			ctx := cli.WithDaemonHooks(t.Context(), refuseSpawn(t))
