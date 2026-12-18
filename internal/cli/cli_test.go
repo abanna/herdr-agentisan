@@ -334,7 +334,7 @@ func runReport(ctx context.Context, stdin string, args ...string) (string, error
 // stampedCtx checks a report's ctx_at, the command's own clock's stamp,
 // between before and now (A61), and returns the params without it, for the
 // rest to be compared exactly.
-func stampedCtx(t *testing.T, params []byte, before time.Time) string {
+func stampedCtx(t *testing.T, params []byte, before time.Time, want string) string {
 	t.Helper()
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(params, &m))
@@ -344,6 +344,14 @@ func stampedCtx(t *testing.T, params []byte, before time.Time) string {
 	require.True(t, ok, "ctx_at is Unix milliseconds: %q", raw)
 	assert.False(t, at.Before(before.Truncate(time.Millisecond)), "stamped during the report")
 	assert.False(t, at.After(time.Now()), "stamped during the report")
+	stamp := ""
+	if want != "" {
+		stamp = raw
+	}
+	assert.Equal(t, want, tokens["ctx_window"])
+	assert.Equal(t, stamp, tokens["ctx_window_at"])
+	delete(tokens, "ctx_window")
+	delete(tokens, "ctx_window_at")
 	delete(tokens, report.CtxAtKey)
 	out, err := json.Marshal(m)
 	require.NoError(t, err)
@@ -366,7 +374,7 @@ func TestReportStatuslinePushesCtx(t *testing.T) {
 	require.Len(t, reqs, 2, "check the pane runs this process, then report")
 	assert.Equal(t, "pane.process_info", reqs[0].Method)
 	assert.Equal(t, "pane.report_metadata", reqs[1].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43"},"ttl_ms":180000}`, stampedCtx(t, reqs[1].Params, before))
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43"},"ttl_ms":180000}`, stampedCtx(t, reqs[1].Params, before, ""))
 	assert.Contains(t, logs.String(), `"ctx":43`)
 }
 

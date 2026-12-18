@@ -70,7 +70,7 @@ func TestReportCodexPushesCtx(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 2)
 	assert.Equal(t, "pane.report_metadata", reqs[1].Method)
-	params := stampedCtx(t, reqs[1].Params, before)
+	params := stampedCtx(t, reqs[1].Params, before, "258400")
 	assert.JSONEq(t, `{"pane_id":"w15:p4","source":"agentisan","tokens":{"ctx":"5"},"ttl_ms":86400000}`, params)
 	assert.Contains(t, logs.String(), `"ctx":5`)
 }

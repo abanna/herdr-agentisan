@@ -1,6 +1,7 @@
 package team
 
 import (
+	"strconv"
 	"sync"
 	"time"
 
@@ -47,6 +48,20 @@ func ctxAtOf(p herdr.PaneInfo) time.Time {
 	}
 	at, _ := report.ParseCtxAt(p.Tokens[report.CtxAtKey])
 	return at
+}
+
+// ctxWindowOf requires a valid ctx stamp even for legacy reports. A newer
+// ctx from an older hook must never pick up a previous window.
+func ctxWindowOf(p herdr.PaneInfo, at time.Time) int64 {
+	if at.IsZero() || p.Tokens[report.CtxWindowAtKey] != p.Tokens[report.CtxAtKey] {
+		return 0
+	}
+	raw := p.Tokens[report.CtxWindowKey]
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != raw {
+		return 0
+	}
+	return n
 }
 
 // StartClock holds, for each agent pane of the teams the poll last saw, the
