@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -69,6 +70,27 @@ func Digest(s snapshot.Snapshot, now time.Time) string {
 		line("SLOTS  %d/%d used, %d held", p.Slots.Used, p.Slots.Total, p.Slots.Held)
 	default:
 		line("SLOTS  %d/%d used", p.Slots.Used, p.Slots.Total)
+	}
+	return b.String()
+}
+
+// ReadInDigest adds the cache caveat and the seats in digest order. Keep
+// pane and model outside the line cut, even when the stage fills its row.
+func ReadInDigest(s snapshot.Snapshot, now time.Time) string {
+	var b strings.Builder
+	b.WriteString(Digest(s, now))
+	b.WriteString("PRs cached, possibly incomplete. Snapshot time does not date checks.\n")
+	seat := func(a snapshot.Agent) {
+		fmt.Fprintf(&b, "%s pane=%s model=%s\n", clean(a.Name),
+			cmp.Or(clean(a.PaneID), "unknown"), cmp.Or(clean(a.Model), "unknown"))
+	}
+	if s.Boss != nil {
+		seat(s.Boss.Agent)
+	}
+	for _, group := range s.Groups {
+		for _, a := range group.Agents {
+			seat(a)
+		}
 	}
 	return b.String()
 }

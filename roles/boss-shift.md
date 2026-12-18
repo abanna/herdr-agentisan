@@ -15,9 +15,14 @@ proves the candidate's model and nothing more.
    is absent or the model differs, put the problem in the attempt directory and
    wait. Keep nested agents out of the review so their reports cannot replace yours.
 2. Read the team's working rules and `STANDING.md` in the parent of your attempt
-   directory. Follow its pointers to the shift board, owner questions and past
-   corrections. Verify workers and their obligations, PR heads and checks, the
-   inbox, lanes and other live sources. Record any divergence and its source.
+   directory. If the team has adopted the [short read-in](../README.md),
+   replace that bulk reading with
+   `herdr-agentisan team digest --project P --read-in ID`. Ask the outgoing
+   boss for any missing material. Follow relevant pointers to owner questions
+   and past corrections. Treat the handoff as a dated claim and the PR list
+   as a cache. Independently verify workers and generations, obligations,
+   PR heads and checks, lanes and other live sources. Check board and inbox
+   claims with the outgoing boss. Record any divergence and its source.
 3. Publish `account-1.md` (see Publication) covering workers and context, PR and
    branch owners and blockers, owner requests, surprising rules, five first
    actions and questions.
@@ -43,6 +48,11 @@ to the outgoing boss. Keep input out of the outgoing pane.
 Include this in worker briefs. Run `herdr-agentisan worker ctx` in your pane
 for measured context, report age in seconds and rotation thresholds. Tell
 the boss if the reading is unknown or unavailable. Never estimate it.
+
+For teams using the short read-in, replace the leading handoff for this
+attempt with dated owner requests, decisions, holds, first actions and gaps.
+Name each PR's head, next owner, pane or generation when known and blocker.
+Include outstanding reports and lane holds with pointers to their sources.
 
 Update the shift board and standing facts with sources, and route urgent work
 before opening. Wait for the account with the team script's `wait`; it answers

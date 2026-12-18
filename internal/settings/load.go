@@ -247,6 +247,23 @@ func loadShared(path string) (*source, map[string]*source, error) {
 	return shared, projects, nil
 }
 
+// ReadInPaths reads only the named project's own keys in the shared file.
+// A pane with no config directory or no such project has neither file.
+func ReadInPaths(dir, project string) (rules, progress string, err error) {
+	if dir == "" {
+		return "", "", nil
+	}
+	if !filepath.IsAbs(dir) {
+		return "", "", fmt.Errorf("%w: want an absolute config directory", ErrInvalid)
+	}
+	_, projects, err := loadShared(filepath.Join(dir, FileName))
+	if err != nil {
+		return "", "", err
+	}
+	m := merge(projects[project])
+	return m.str("read_in.rules"), m.str("read_in.progress"), nil
+}
+
 // loadRepoFile reads a project's overlay; nil when there is none.
 func loadRepoFile(path string) (*source, error) {
 	doc, found, err := readTOML(path)

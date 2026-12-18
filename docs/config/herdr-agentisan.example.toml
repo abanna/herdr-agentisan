@@ -309,6 +309,11 @@ color = "#7c3aed"
 github = "nerds-run/agentisan-skills"
 verify = [["task", "check"]]
 
+# Optional local files for team digest --read-in, only in this project's table.
+# [projects.agentisan.read_in]
+# rules = "/path/to/current-rules.md"
+# progress = "/path/to/shift-notes.md"
+
 # The project's own test slots replace the shared [tests] locks for its team
 # (A40); locks = [] shows none.
 [projects.agentisan.tests]
