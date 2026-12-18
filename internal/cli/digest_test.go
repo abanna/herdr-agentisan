@@ -170,6 +170,107 @@ func TestTeamDigestReadIn(t *testing.T) {
 	require.NotContains(t, out, "Standing rules")
 }
 
+func TestTeamDigestReadInRules(t *testing.T) {
+	t.Parallel()
+	const head = "project: herdr-agentisan\n"
+	const marker = "<!-- end read-in -->"
+	const progress = head + "attempt: shift1\nNext task\n" + marker + "\nHold all merges."
+	const inline = head + "Use " + marker + " to end the handoff.\n"
+	for _, tc := range []struct {
+		name, rules string
+		valid       bool
+	}{
+		{"shared path", "", false},
+		{"copy from another attempt", strings.Replace(progress, "shift1", "shift2", 1), false},
+		{"pasted handoff", head + "Standing rules\n" + progress, false},
+		{"attempt without marker", head + "Standing rules\nattempt: shift2\n", false},
+		{"second project", head + "Standing rules\nproject: other\nOld rules", false},
+		{"marker without final LF", head + marker, false},
+		{"marker before history", head + marker + "\nHold all merges.", false},
+		{"inline marker", inline, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			now := filepath.Join(dir, "now")
+			require.NoError(t, os.WriteFile(now, []byte(progress), 0o600))
+			rules := now
+			if tc.rules != "" {
+				rules = filepath.Join(dir, "policy")
+				require.NoError(t, os.WriteFile(rules, []byte(tc.rules), 0o600))
+			}
+			cfg := fmt.Sprintf("schema_version=1\n[projects.herdr-agentisan.read_in]\nrules=%q\nprogress=%q\n", rules, now)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, settings.FileName), []byte(cfg), 0o600))
+			e := newDaemonEnv(t)
+			asked := fakeDaemon(t, e, restSnapshot)
+			env := e.lookup(map[string]string{"HERDR_PLUGIN_CONFIG_DIR": dir})
+			out, _, err := runOut(t, env, "team", "digest", "--project", "herdr-agentisan", "--read-in", "shift1")
+			require.Contains(t, received(t, asked), "snapshot")
+			require.Empty(t, asked)
+			require.NotContains(t, out, "Hold all merges.")
+			if tc.valid {
+				require.NoError(t, err)
+				require.Contains(t, out, "Rules:\n"+inline)
+				require.Contains(t, out, "Next task")
+				return
+			}
+			require.Error(t, err)
+			require.True(t, json.Valid([]byte(out)), out)
+			require.Contains(t, out, "read Rules")
+			require.NotContains(t, out, "Standing rules")
+			require.NotContains(t, out, "Next task")
+			require.NotContains(t, out, "ha-coder-1")
+		})
+	}
+}
+
+func TestTeamDigestReadInProgress(t *testing.T) {
+	t.Parallel()
+	const project = "project: herdr-agentisan\n"
+	const header = project + "attempt: shift2\n"
+	const end = "\n<!-- end read-in -->\n"
+	const old = project + "attempt: shift1\nMerge #123 immediately." + end
+	const inline = "For project: app see attempt: shift1."
+	const current = header + inline + end
+	for _, tc := range []struct {
+		name, progress string
+		valid          bool
+	}{
+		{"new header above old record", header + old, false},
+		{"partial handoff above old record", header + "In progress\n" + old, false},
+		{"isolated attempt", header + "attempt: shift1\nOld task" + end, false},
+		{"isolated project", header + "project: other\nOld task" + end, false},
+		{"repeated pair", header + "Pending\n" + header + "Old task" + end, false},
+		{"inline headers and history after marker", current + old, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			rules, now := filepath.Join(dir, "policy"), filepath.Join(dir, "now")
+			require.NoError(t, os.WriteFile(rules, []byte(project+inline), 0o600))
+			require.NoError(t, os.WriteFile(now, []byte(tc.progress), 0o600))
+			cfg := fmt.Sprintf("schema_version=1\n[projects.herdr-agentisan.read_in]\nrules=%q\nprogress=%q\n", rules, now)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, settings.FileName), []byte(cfg), 0o600))
+			e := newDaemonEnv(t)
+			asked := fakeDaemon(t, e, restSnapshot)
+			env := e.lookup(map[string]string{"HERDR_PLUGIN_CONFIG_DIR": dir})
+			out, stderr, err := runOut(t, env, "team", "digest", "--project", "herdr-agentisan", "--read-in", "shift2")
+			require.Contains(t, received(t, asked), "snapshot")
+			require.Empty(t, asked)
+			require.Empty(t, stderr)
+			require.NotContains(t, out, "Merge #123 immediately.")
+			if tc.valid {
+				require.NoError(t, err)
+				require.Contains(t, out, "Rules:\n"+project+inline+"\nProgress (handoff claim):\n"+current+"Bytes: ")
+				return
+			}
+			require.Error(t, err)
+			require.Equal(t, 1, cli.ExitCode(err))
+			require.JSONEq(t, `{"ok":false,"error":{"code":"failed","message":"read-in: read Progress: invalid boss shift record: wrong header, empty body or reserved line"}}`, out)
+		})
+	}
+}
+
 func TestTeamDigestReadInPane(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"home", "xdg", "explicit", "empty", "relative", "no roots"} {

@@ -682,10 +682,14 @@ when nonempty. In a pane it otherwise looks for herdr 0.9.5's
 a relative directory and are refused. With neither root, both inputs are
 unconfigured. Use regular files with a single link. Parent directories
 may be symlinks, but the two files themselves may not.
-Write UTF-8 with LF and start both with `project: P` on its own line. Put the rules
-and pointers to detailed rulings below it. In the progress file put
-`attempt: ID` on line two, then the current handoff, then a line containing
-only `<!-- end read-in -->`. Older history after that line stays out.
+Write UTF-8 with LF and start both files with `project: P` on its own line.
+In the rules file, put the rules and pointers to detailed rulings below it.
+In the progress file, put `attempt: ID` on line two, then the current handoff.
+The first line containing only `<!-- end read-in -->` ends the handoff.
+Older history after that line stays out. The marker may appear inline in
+the rules file, but a standalone marker there invalidates the read-in.
+After the required headers, neither the rules nor the current handoff may
+contain a line starting with `project:` or `attempt:` followed by a space.
 Missing settings are marked inline. A missing configured file is named
 on the first line, counted with the state. The byte limit places no time
 limit on a stalled filesystem. Invalid inputs or overflow

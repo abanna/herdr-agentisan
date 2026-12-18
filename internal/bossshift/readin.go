@@ -64,8 +64,9 @@ func section(text, label, header string, handoff bool) (string, error) {
 		return "", fmt.Errorf("%w: exceeds %d bytes", ErrRecord, readInLimit)
 	}
 	body, ok := strings.CutPrefix(content, header)
-	if !ok || strings.TrimSpace(body) == "" {
-		return "", fmt.Errorf("%w: wrong header or empty body", ErrRecord)
+	nested := strings.Contains(content, "\nproject: ") || strings.Contains("\n"+body, "\nattempt: ")
+	if !ok || strings.TrimSpace(body) == "" || nested || strings.Contains(content, endReadIn) {
+		return "", fmt.Errorf("%w: wrong header, empty body or reserved line", ErrRecord)
 	}
 	unsafe := func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) }
 	if !utf8.ValidString(text) || strings.ContainsFunc(text, unsafe) {
