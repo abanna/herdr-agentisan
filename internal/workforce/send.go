@@ -2,10 +2,20 @@ package workforce
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/settings"
@@ -24,12 +34,59 @@ var (
 	ErrUnknownSender = errors.New("no sender can be found")
 )
 
+// FileHint tells a sender how to send an oversized brief.
+const FileHint = ". Save the original brief in a shared file and run herdr-agentisan send <to> --file <path>"
+
 // BossAlias is the recipient that means the sender's own team's boss (UQ2).
 const BossAlias = "boss"
 
 // WorkerEnv names the variable a spawned worker's shell carries its logical
 // id in (A23).
 const WorkerEnv = "HERDR_AGENTISAN_WORKER"
+
+// FileReference streams a shared regular file and returns its send body.
+func FileReference(name string) (string, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	defer f.Close() //nolint:errcheck // read only
+	var before, after unix.Stat_t
+	err = unix.Fstat(int(f.Fd()), &before)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFREG {
+		return "", fmt.Errorf("%w: expected a regular file", ErrBadRequest)
+	}
+	target, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	path, err := filepath.Abs(target)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	if !utf8.ValidString(path) || strings.ContainsFunc(path, unicode.IsControl) {
+		return "", fmt.Errorf("%w: need a UTF-8 path without controls", ErrBadRequest)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, f)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	}
+	err = unix.Stat(path, &after)
+	if err != nil || before.Dev != after.Dev || before.Ino != after.Ino ||
+		before.Size != n || after.Size != n || before.Mtim != after.Mtim || before.Ctim != after.Ctim {
+		return "", fmt.Errorf("%w: file changed while hashing", ErrBadRequest)
+	}
+	quoted, _ := json.Marshal(path)
+	body := fmt.Sprintf(`File {"path":%s,"bytes":%d,"sha256":"%x"}`, quoted, n, hash.Sum(nil))
+	if err := store.CheckBody(body); err != nil {
+		return "", fmt.Errorf("%w: use a shorter file path: %w", ErrBadRequest, err)
+	}
+	return body, nil
+}
 
 // SendRequest is send: Body, from the command's caller to To.
 type SendRequest struct {
@@ -99,6 +156,9 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendResult, error)
 		return SendResult{}, err
 	}
 	m, err := s.Store.Send(ctx, to, from, req.Body, s.now())
+	if errors.Is(err, store.ErrTooLarge) {
+		return SendResult{}, fmt.Errorf("queue the message: %w%s", err, FileHint)
+	}
 	if errors.Is(err, store.ErrNotBound) {
 		return SendResult{}, fmt.Errorf("%w: %w", ErrUnknownRecipient, err)
 	}
