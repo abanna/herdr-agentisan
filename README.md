@@ -553,6 +553,7 @@ herdr-agentisan board read --all      # the newest posts, newest first, marking 
 herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
+herdr-agentisan board wait --skip ci_passed,approved  # boss only, still wakes on every turn and soft context notice
 ```
 
 Use `board peek [--after N] [--limit L]` to page through posts without
