@@ -59,11 +59,16 @@ func FileReference(name string) (string, error) {
 	if before.Mode&unix.S_IFMT != unix.S_IFREG {
 		return "", fmt.Errorf("%w: expected a regular file", ErrBadRequest)
 	}
-	target, err := filepath.EvalSymlinks(name)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+	if !filepath.IsAbs(name) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
+		}
+		// The working directory can itself contain symlinks. Join would
+		// clean away a link followed by .. before we could resolve it.
+		name = wd + "/" + name
 	}
-	path, err := filepath.Abs(target)
+	path, err := filepath.EvalSymlinks(name)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}

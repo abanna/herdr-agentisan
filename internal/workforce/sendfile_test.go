@@ -36,6 +36,25 @@ func TestSendFileReferenceIsVerifiable(t *testing.T) {
 	assert.Contains(t, body, "real/")
 }
 
+func TestSendFileFromSymlinkedWorkingDirectory(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	real := filepath.Join(dir, "shared", "project")
+	alias := filepath.Join(dir, "alias")
+	require.NoError(t, os.MkdirAll(real, 0o700))
+	require.NoError(t, os.Symlink(real, alias))
+	t.Chdir(alias)
+	for _, name := range []string{"brief", "../brief"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(real, name)
+			require.NoError(t, os.WriteFile(path, nil, 0o600))
+			body, err := workforce.FileReference(name)
+			require.NoError(t, err)
+			assert.Equal(t, fmt.Sprintf(`File {"path":%q,"bytes":0,"sha256":"%x"}`, path, sha256.Sum256(nil)), body)
+		})
+	}
+}
+
 func TestSendFileRefusesNonRegularInputWithoutBlocking(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
