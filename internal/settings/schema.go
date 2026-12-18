@@ -106,6 +106,10 @@ var projectSchema = func() *node {
 	fields := maps.Clone(profileSchema.fields)
 	fields["short"] = leafOf(kindString)
 	fields["layout"] = leafOf(kindLayout)
+	fields["read_in"] = &node{kind: kindTable, fields: map[string]*node{
+		"rules":    leafOf(kindString),
+		"progress": leafOf(kindString),
+	}}
 	fields["notices"] = noticesSchema
 	fields["tests"] = testsSchema
 	return &node{kind: kindTable, fields: fields}
