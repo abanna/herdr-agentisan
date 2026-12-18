@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
+	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
 // DigestWidth is the most characters a line of the digest holds; a longer
@@ -116,4 +118,24 @@ func digestSeat(name string, a snapshot.Agent, now time.Time) string {
 		stage = "(old) " + stage
 	}
 	return fmt.Sprintf(seatRow, "  "+name, agent, ctx, a.Status, or(Elapsed(a.IdleSince, now)), or(a.Item), stage)
+}
+
+// DigestBoard previews a peek from the reader's own mark. Sequences span
+// projects, so count the posts on this page and those left after it.
+func DigestBoard(page daemon.BoardReadResult) string {
+	var b strings.Builder
+	line := func(format string, args ...any) {
+		b.WriteString(cutRunes(clean(fmt.Sprintf(format, args...)), DigestWidth))
+		b.WriteByte('\n')
+	}
+	line("BOARD  %s mark %d · newest %d · %d unread · %d more · no mark moved",
+		page.Reader, page.Mark, page.Newest, len(page.Posts)+page.More, page.More)
+	for _, p := range page.Posts {
+		who := p.Author
+		if p.Channel == store.ChannelDaemon {
+			who = p.Kind
+		}
+		line("  %d %s %s  %s", p.Seq, p.Channel, who, p.Body)
+	}
+	return b.String()
 }
