@@ -664,6 +664,7 @@ drives them.
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records; `warnings` when nothing reaches the boss: an agent no worker is bound to runs in its boss place and none there bears its name, or a held board boss's named pane shows no agent (#216) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
+| `team digest --project P --read-in ID` | Adds each seat's pane and model, the team's rules and the handoff for shift ID. Text only, up to 25,000 UTF-8 bytes including the size line |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
 | `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
 | `handoff ready [<id>] [--clear]` | Marks a worker ready to be replaced, once it has written its handoff: the daemon sets the `handoff` token on its agent pane, by logical id, tab label or pane id, or this pane with none; `--clear` takes it off (ADR-001 A33) |
@@ -686,6 +687,30 @@ After a herdr restart, a lost worker's tab can come back with only a shell.
 message says so and names the tab by its label, in the row's workspace, for
 you to close by hand once you see it holds nothing. Retiring by a pane id
 still closes that pane. Then spawn or `team up` refills the group.
+
+For a shift read-in, set `rules` and `progress` to absolute paths under
+`[projects.P.read_in]` in the plugin's `herdr-agentisan.toml`. Only this
+project table can supply them. The read-in uses `HERDR_PLUGIN_CONFIG_DIR`
+when nonempty. In a pane it otherwise looks for herdr 0.9.5's
+`herdr/plugins/config/nerdsrun.agentisan` under `XDG_CONFIG_HOME`, or under
+`$HOME/.config` when that variable is unset. Empty or relative roots yield
+a relative directory and are refused. With neither root, both inputs are
+unconfigured. Use regular files with a single link. Parent directories
+may be symlinks, but the two files themselves may not.
+Write UTF-8 with LF and start both files with `project: P` on its own line.
+In the rules file, put the rules and pointers to detailed rulings below it.
+In the progress file, put `attempt: ID` on line two, then the current handoff.
+The first line containing only `<!-- end read-in -->` ends the handoff.
+Older history after that line stays out. The marker may appear inline in
+the rules file, but a standalone marker there invalidates the read-in.
+After the required headers, neither the rules nor the current handoff may
+contain a line starting with `project:` or `attempt:` followed by a space.
+Missing settings are marked inline. A missing configured file is named
+on the first line, counted with the state. The byte limit places no time
+limit on a stalled filesystem. Invalid inputs or overflow
+return a JSON error without a partial block. The digest's 120-character
+cut leaves the added lines intact. A seat's model may come from its launch
+when a current report is unavailable. See [Boss shift](roles/boss-shift.md).
 
 Each command resolves the project's profile with its repo's committed
 `.herdr-agentisan.toml`. So that file sets only `color`, `github`, a

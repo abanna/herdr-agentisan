@@ -16,6 +16,31 @@ import (
 // digestNow is the instant every digest is rendered at.
 var digestNow = time.Date(2026, 12, 14, 22, 6, 0, 0, time.UTC)
 
+func TestReadInDigest(t *testing.T) {
+	t.Parallel()
+	s := snapshot.Snapshot{Team: "app", At: digestNow}
+	check := func(rows string) {
+		t.Helper()
+		got := dashboard.ReadInDigest(s, digestNow)
+		want := dashboard.Digest(s, digestNow) + "PRs cached, possibly incomplete. Snapshot time does not date checks.\n" + rows
+		assert.Equal(t, want, got)
+	}
+	check("")
+	boss := digestSeat("a-boss")
+	boss.Model = "opus"
+	s.Boss = &snapshot.Boss{Agent: boss}
+	const first = "a-boss pane=w1:p1 model=opus\n"
+	check(first)
+	a, b := digestSeat("a-coder"), digestSeat("a-qa")
+	a.PaneID, a.Model = "w1:p2", strings.Repeat("x", 160)
+	b.PaneID = ""
+	s.Groups = []snapshot.Group{{Name: "coder", Agents: []snapshot.Agent{a}}, {Name: "qa", Agents: []snapshot.Agent{b}}}
+	check(first + "a-coder pane=w1:p2 model=" + a.Model + "\na-qa pane=unknown model=unknown\n")
+	s.Boss = nil
+	s.Groups[0].Agents[0] = snapshot.Agent{Name: "a\nb", PaneID: "p\r", Model: "\x1bx"}
+	check("a b pane=p  model= x\na-qa pane=unknown model=unknown\n")
+}
+
 // digestSeat is an agent row with every field the digest shows set, at rest
 // for 90 s; each case changes what it tests.
 func digestSeat(name string) snapshot.Agent {

@@ -45,15 +45,27 @@ func StateDir(flag string, lookup func(string) (string, bool)) (dir string, deri
 // fall back to its platform's temporary directory, which a pane shell, one
 // herdr always gives HOME, never reaches.
 func HerdrStateDir(lookup func(string) (string, bool)) string {
+	return herdrDir(lookup, "XDG_STATE_HOME", ".local/state", "")
+}
+
+// ConfigDir finds the read-in's config as herdr 0.9.5 does in plugin_paths.rs:44.
+func ConfigDir(lookup func(string) (string, bool)) string {
+	if dir, _ := lookup("HERDR_PLUGIN_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	return herdrDir(lookup, "XDG_CONFIG_HOME", ".config", "config")
+}
+
+func herdrDir(lookup func(string) (string, bool), key, fallback, subdir string) string {
 	set := func(k string) (string, bool) {
 		v, ok := lookup(k)
 		return v, ok && utf8.ValidString(v)
 	}
-	if xdg, ok := set("XDG_STATE_HOME"); ok {
-		return filepath.Join(xdg, "herdr", "plugins", ID)
+	if xdg, ok := set(key); ok {
+		return filepath.Join(xdg, "herdr", "plugins", subdir, ID)
 	}
 	if home, ok := set("HOME"); ok {
-		return filepath.Join(home, ".local", "state", "herdr", "plugins", ID)
+		return filepath.Join(home, fallback, "herdr", "plugins", subdir, ID)
 	}
 	return ""
 }
