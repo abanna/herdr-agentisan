@@ -46,7 +46,7 @@ const WorkerEnv = "HERDR_AGENTISAN_WORKER"
 
 // FileReference streams a shared regular file and returns its send body.
 func FileReference(name string) (string, error) {
-	f, err := os.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	f, err := os.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0) // #nosec G304 -- the sender names the file with --file for read-only hashing.
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}
