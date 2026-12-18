@@ -34,6 +34,14 @@ type ghPR struct {
 	MergeStateStatus  string     `json:"mergeStateStatus"`
 	ReactionGroups    []ghGroup  `json:"reactionGroups"`
 	StatusCheckRollup []ghCheck  `json:"statusCheckRollup"`
+	Title             string     `json:"title"`
+	IsDraft           bool       `json:"isDraft"`
+}
+
+// ghRef is an issue a PR closes, with the repo it is in.
+type ghRef struct {
+	Number     int                            `json:"number"`
+	Repository struct{ NameWithOwner string } `json:"repository"`
 }
 
 // ghGroup is one reaction and how many users gave it.
@@ -132,7 +140,10 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 			author = p.Author.Login
 		}
 		out.PRs = append(out.PRs, OpenPR{
-			PR:   snapshot.PR{Number: p.Number, CI: state, Codex: codex(p.ReactionGroups), Merge: merge(p.MergeStateStatus)},
+			PR: snapshot.PR{
+				Number: p.Number, CI: state, Codex: codex(p.ReactionGroups), Merge: merge(p.MergeStateStatus),
+				Title: title(p.Title), Draft: p.IsDraft,
+			},
 			Head: head, Checks: len(p.StatusCheckRollup), Failed: failed, Reviews: reviews(p.LatestReviews, author),
 		})
 	}
@@ -243,29 +254,31 @@ func ParsePRView(raw []byte) (PRState, error) {
 	return out, nil
 }
 
-// ParseOpenIssues reads the issue count GraphQL answers. Anything but a
-// count of zero or more is ErrOutput.
-func ParseOpenIssues(raw []byte) (int, error) {
+// ParseOpenIssues reads the issue count GraphQL answers, and the newest
+// issues (#278). Anything but a count of zero or more is ErrOutput.
+func ParseOpenIssues(raw []byte, repo string) (Issues, error) {
 	var answer struct {
 		Data *struct {
 			Repository *struct {
 				Issues struct {
-					TotalCount *int `json:"totalCount"`
+					TotalCount *int      `json:"totalCount"`
+					Nodes      []ghIssue `json:"nodes"`
 				} `json:"issues"`
+				PullRequests struct{ Nodes []ghLinks } `json:"pullRequests"`
 			} `json:"repository"`
 		} `json:"data"`
 	}
 	if err := decodeOne(raw, &answer); err != nil {
-		return 0, err
+		return Issues{}, err
 	}
 	if answer.Data == nil || answer.Data.Repository == nil || answer.Data.Repository.Issues.TotalCount == nil {
-		return 0, fmt.Errorf("%w: no open-issue count in the answer", ErrOutput)
+		return Issues{}, fmt.Errorf("%w: no open-issue count in the answer", ErrOutput)
 	}
 	n := *answer.Data.Repository.Issues.TotalCount
 	if n < 0 {
-		return 0, fmt.Errorf("%w: %d open issues", ErrOutput, n)
+		return Issues{}, fmt.Errorf("%w: %d open issues", ErrOutput, n)
 	}
-	return n, nil
+	return issueList(n, answer.Data.Repository.Issues.Nodes, answer.Data.Repository.PullRequests.Nodes, repo)
 }
 
 // decodeOne decodes exactly one JSON value from raw into v.

@@ -147,6 +147,8 @@ type Frame struct {
 	Group string
 	// Board is the open board panel, replacing the agent rows.
 	Board BoardFrame
+	// Git is the git view (#278), replacing the agent rows as the board does.
+	Git GitFrame
 }
 
 // Render draws f for a w x h terminal: exactly h lines, none wider than w,
@@ -181,6 +183,9 @@ func Render(f Frame, w, h int, opts Options) string {
 	l.drawHeader(canvas, f, th, light)
 	switch {
 	case l.avail == 0:
+	case l.board != nil && f.Git.Open && !f.Board.Open:
+		_, sel, _ := gitSelected(f)
+		l.drawBoard(canvas, sel, selection)
 	case l.board != nil:
 		l.drawBoard(canvas, f.Board.Selected, selection)
 	case f.Snapshot == nil && f.NoTeam != nil:
@@ -325,6 +330,10 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 		return l
 	}
 	if f.Snapshot == nil {
+		return l
+	}
+	if f.Git.Open {
+		l.board = planGit(l, f, reverseBoard)
 		return l
 	}
 
@@ -1246,6 +1255,11 @@ func footerParts(f Frame, view bool) []seg {
 		return append(parts, seg{"↑↓ scroll · pgup/pgdown page · home/end · enter collapse · esc back", dimStyle})
 	case f.Board.Open:
 		return append(parts, seg{"↑↓ move · enter expand · t team · d daemon · esc back · ? help · q quit", dimStyle})
+	case f.Git.Open && f.Snapshot != nil:
+		if link := gitLink(f); link != "" {
+			parts = append(parts, seg{link, plainStyle})
+		}
+		return append(parts, seg{"↑↓ move · enter jump · g close · esc back · ? help · q quit", dimStyle})
 	case f.Search:
 		return append(parts, seg{searchHints(act), dimStyle})
 	case view:
@@ -1269,6 +1283,7 @@ func helpRows(btop bool) [][2]string {
 		{"/", "search name/group/item/stage"},
 		{"b", "open or close the board"},
 		{"t / d", "board team / daemon filter"},
+		{"g", "open or close the git view"},
 	}
 	if btop {
 		rows = append(rows, [2]string{"m / click", "btop in a herdr popup"})

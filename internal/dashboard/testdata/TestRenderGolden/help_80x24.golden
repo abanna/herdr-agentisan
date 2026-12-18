@@ -11,14 +11,14 @@
 │ ● pee03      idl│ /           search name/group/item/stage │           1h39m │
 │ ◐ pee04      wor│ b           open or close the board      │              3m │
 │ ⚠ pee05      blo│ t / d       board team / daemon filter   │n boss     1h09m │
-│ ● pee06      idl│ m / click   btop in a herdr popup        │                 │
-│ ✔ pee07      don│ ?           close this help              │           2d08h │
-│ ⟳ pee08      rea│ q           quit                         │ead           0m │
-│ ◐ pee09      wor│ ◐ working   ● idle                       │ tdaddy …        │
-╰─────────────────│ ⚠ blocked   ✔ done                       │─────────────────╯
-╭─ PRECHECK · 2 ◐1│ ⟳ ready     ? unknown                    │─────────────────╮
-│   Worker     Sta│ ▸ shell                                  │             Age │
-│ ◐ precheck   wor╰──────────────────────────────────────────╯              8m │
-│ ● precheck2  idle     son   ▓░░░░  10%                                       │
+│ ● pee06      idl│ g           open or close the git view   │                 │
+│ ✔ pee07      don│ m / click   btop in a herdr popup        │           2d08h │
+│ ⟳ pee08      rea│ ?           close this help              │ead           0m │
+│ ◐ pee09      wor│ q           quit                         │ tdaddy …        │
+╰─────────────────│ ◐ working   ● idle                       │─────────────────╯
+╭─ PRECHECK · 2 ◐1│ ⚠ blocked   ✔ done                       │─────────────────╮
+│   Worker     Sta│ ⟳ ready     ? unknown                    │             Age │
+│ ◐ precheck   wor│ ▸ shell                                  │              8m │
+│ ● precheck2  idl╰──────────────────────────────────────────╯                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  enter jump · ↑↓ move · b board · m btop · ? help · q quit                   ↓4

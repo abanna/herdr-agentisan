@@ -42,11 +42,13 @@ const maxReason = 200
 // The fields `gh pr list` is asked for: what herdr-status.sh asked for, the
 // head commit and each reviewer's latest review the boss's notices are keyed
 // by, and the PR's author, whose own reviews they leave out (A45).
-const prFields = "number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup"
+// The git view adds the title and the draft mark (#278).
+const prFields = "number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup,title,isDraft"
 
-// issuesQuery counts a repo's open issues exactly; `gh issue list` caps
-// what it lists.
-const issuesQuery = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN) { totalCount } } }`
+// issuesQuery counts open issues exactly and lists the 100 most recently
+// updated. Ask for PR links here because older gh rejects the entire
+// pr list if --json includes closingIssuesReferences (#278).
+const issuesQuery = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { number title labels(first: 10) { nodes { name } } } } pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } } } } }`
 
 // repoPattern is owner/name as GitHub allows them: an owner of at most 39
 // characters, a name of at most 100. Settings checks the same shape,
@@ -144,17 +146,17 @@ func (r Runner) PRView(ctx context.Context, repo string, n int) (PRState, error)
 	return ParsePRView(out)
 }
 
-// OpenIssues counts repo's open issues, exactly.
-func (r Runner) OpenIssues(ctx context.Context, repo string) (int, error) {
+// OpenIssues counts repo's open issues, exactly, and lists the most recently updated.
+func (r Runner) OpenIssues(ctx context.Context, repo string) (Issues, error) {
 	if err := checkRepo(repo); err != nil {
-		return 0, err
+		return Issues{}, err
 	}
 	owner, name, _ := strings.Cut(repo, "/")
 	out, err := r.run(ctx, "api", "graphql", "-f", "query="+issuesQuery, "-f", "owner="+owner, "-f", "name="+name)
 	if err != nil {
-		return 0, err
+		return Issues{}, err
 	}
-	return ParseOpenIssues(out)
+	return ParseOpenIssues(out, repo)
 }
 
 func checkRepo(repo string) error {

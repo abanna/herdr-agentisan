@@ -1,0 +1,40 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ agentisan · PRs #878⏳ #882💬 #884✗ #886✓ #887… · issues 14 · slots 2/2                                     [ btop ] │
+│ boss ▸ ◐ working · opus 4.1 · #867 release · review · ctx ▓▓░░░░░░ 23% · up 2h14m                              17:19 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ◀ back  GIT · acme/agentisan
+╭─ PULL REQUESTS · 5 open ─────────────────────────────────────────────────────────────────────────────────────────────╮
+│▸#878  ⏳ pending  pending   draft    feat(release): cut 2.4                    –              –                      │
+│ #882  💬 success  findings  blocked  fix(board): keep the read mark across a…  #868           codex                  │
+│ #884  ✗  failure  pending   dirty    refactor(store): one write path for the…  –              –                      │
+│ #886  ✓  success  approved  clean    docs: the git view                        –              –                      │
+│ #887  …  success  approved  behind   test(daemon): a slower herdr              –              –                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ ISSUES · 14 open · updated first ───────────────────────────────────────────────────────────────────────────────────╮
+│ #889  dashboard: a git view of issues and PRs                                  enhancement    –                      │
+│ #888  flaky test in the board peek                                             bug, ci        –                      │
+│ #868  the board loses its read mark when the daemon restarts                   bug            codex                  │
+│ #867  release 2.4                                                              release        boss                   │
+│ #860  worker spawn asks Jev before the refusals it makes under its lock                       –                      │
+│ #851  a title long enough that every width cuts it: the team poll, the board…                 –                      │
+│ +8 more on GitHub                                                                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ https://github.com/acme/agentisan/pull/878 · ↑↓ move · enter jump · g close · esc back · ? help · q quit
