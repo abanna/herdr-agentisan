@@ -1,18 +1,66 @@
 package cli_test
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/abanna/herdr-agentisan/internal/cli"
 	"github.com/abanna/herdr-agentisan/internal/settings"
+)
+
+const (
+	digestPeek  = `{"ok":true,"data":{"project":"herdr-agentisan","reader":"boss","mark":3,"after":3,"newest":8,"posts":[{"seq":8,"channel":"team","author":"qa","body":"ready"}],"more":0}}`
+	digestBoard = "BOARD  boss mark 3 · newest 8 · 1 unread · 0 more · no mark moved\n  8 team qa  ready\n"
+)
+
+// digestDaemon serves one reply per connection, recording requests in order.
+func digestDaemon(t *testing.T, e daemonEnv, replies ...string) <-chan string {
+	t.Helper()
+	sock := e.daemonSocket(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	ln, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	got := make(chan string, len(replies))
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		_ = ln.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("digest daemon did not stop")
+		}
+	})
+	go func() {
+		defer close(done)
+		for _, reply := range replies {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			got <- line
+			_, _ = conn.Write([]byte(reply + "\n"))
+			_ = conn.Close()
+		}
+	}()
+	return got
+}
+
+// Keep the second placed team independent of the read-in's project.
+const (
+	orchardSnapshot = `{"ok":true,"data":{"v":1,"at":"2026-10-21T06:00:00Z","team":"orchard","groups":[{"name":"coder","agents":[{"name":"ha-coder-1","pane_id":"w1:p2","status":"idle","idle_since":"2000-01-01T00:00:00Z"}]}]}}`
+	orchardText     = "orchard · snapshot 2026-10-21T06:00:00Z\nPRS    not reported\nSEATS             agent   ctx  status     idle  item     stage\n  ha-coder-1      –         –  idle       >99d  –        –\nSLOTS  not reported\n"
 )
 
 // digestText is statusSnapshot as `team digest` prints it.
@@ -25,19 +73,19 @@ const restSnapshot = `{"ok":true,"data":{"v":1,"at":"2026-10-21T06:00:00Z","team
 // restText is restSnapshot as `team digest` prints it.
 const restText = "herdr-agentisan · snapshot 2026-10-21T06:00:00Z\nPRS    not reported\nSEATS             agent   ctx  status     idle  item     stage\n  ha-coder-1      –         –  idle       >99d  –        –\nSLOTS  not reported\n"
 
-// TestTeamDigestPrintsTextAndRefusesInJSON: `team digest` asks the daemon's
-// snapshot op for --project's team, else HERDR_WORKSPACE_ID's, and prints
-// the block; with --json, the op's answer. A refusal, a missing daemon or a
-// stray argument is one JSON object and exit 1, as the workforce commands'.
+// Only --board places the caller. Neither a failed snapshot nor a failed
+// peek may print part of the block before the JSON refusal.
 func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 	t.Parallel()
+	board := []string{"team", "digest", "--board"}
 	const noTeam = `{"ok":false,"error":{"code":"no_team","message":"workspace w9 is no team's"}}`
 	tests := map[string]struct {
 		args  []string
-		reply string            // the daemon's answer; "" for no daemon
+		peek  string            // optional first reply
+		reply string            // snapshot reply
 		env   map[string]string // more of the pane's environment
-		asks  string            // the snapshot op's args; "" when the daemon is not asked
-		out   string            // stdout, exactly; JSON compared as JSON
+		asks  string            // snapshot args, empty when no snapshot is allowed
+		out   string            // stdout, exactly; add LF for JSON
 		json  bool
 		code  string // the refusal's code, when out is not given
 		msg   string // the start of the refusal's message, when given
@@ -45,6 +93,17 @@ func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 		"the pane's workspace":   {args: []string{"team", "digest"}, reply: statusSnapshot, asks: `{"workspace_id":"w1"}`, out: digestText},
 		"--project":              {args: []string{"team", "digest", "--project", "herdr-agentisan"}, reply: statusSnapshot, asks: `{"project":"herdr-agentisan"}`, out: digestText},
 		"--json":                 {args: []string{"team", "digest", "--json"}, reply: statusSnapshot, asks: `{"workspace_id":"w1"}`, out: statusSnapshot, json: true},
+		"--json at rest":         {args: []string{"team", "digest", "--json"}, reply: orchardSnapshot, asks: `{"workspace_id":"w1"}`, out: orchardSnapshot, json: true},
+		"board disabled":         {args: []string{"team", "digest", "--board=false", "--project="}, reply: statusSnapshot, asks: `{"workspace_id":"w1"}`, out: digestText},
+		"placed team":            {args: board, peek: digestPeek, reply: statusSnapshot, asks: `{"project":"herdr-agentisan"}`, out: digestBoard + digestText},
+		"zero unread":            {args: board, peek: `{"ok":true,"data":{"project":"orchard","reader":"user","mark":4,"after":4,"newest":4,"posts":[],"more":0}}`, reply: orchardSnapshot, asks: `{"project":"orchard"}`, out: "BOARD  user mark 4 · newest 4 · 0 unread · 0 more · no mark moved\n" + orchardText},
+		"board refused snapshot": {args: board, peek: digestPeek, reply: noTeam, asks: `{"project":"herdr-agentisan"}`, code: "no_team"},
+		"board bad snapshot":     {args: board, peek: digestPeek, reply: `{"ok":true,"data":{"v":2}}`, asks: `{"project":"herdr-agentisan"}`, code: "failed", msg: "daemon protocol violation: snapshot: "},
+		"worker":                 {args: board, peek: `{"ok":false,"error":{"code":"not_allowed","message":"worker"}}`, code: "not_allowed"},
+		"missing project":        {args: board, peek: `{"ok":true,"data":{"mark":3,"after":3,"posts":[],"reader":"boss","newest":3,"more":0}}`, code: "failed"},
+		"missing after":          {args: board, peek: `{"ok":true,"data":{"project":"orchard","mark":3,"posts":[],"reader":"boss","newest":3,"more":0}}`, code: "failed"},
+		"unequal after":          {args: board, peek: `{"ok":true,"data":{"project":"orchard","mark":3,"after":2,"posts":[],"reader":"boss","newest":3,"more":0}}`, code: "failed"},
+		"too many posts":         {args: board, peek: `{"ok":true,"data":{"project":"orchard","mark":0,"after":0,"posts":[{"seq":1},{"seq":2},{"seq":3},{"seq":4},{"seq":5},{"seq":6},{"seq":7},{"seq":8},{"seq":9},{"seq":10},{"seq":11}],"reader":"boss","newest":11,"more":0}}`, code: "failed"},
 		"refused":                {args: []string{"team", "digest"}, reply: noTeam, asks: `{"workspace_id":"w1"}`, code: "no_team"},
 		"no daemon":              {args: []string{"team", "digest"}, code: "daemon_unavailable"},
 		"outside herdr":          {args: []string{"team", "digest"}, env: map[string]string{"HERDR_SOCKET_PATH": ""}, code: "daemon_unavailable"},
@@ -67,7 +126,9 @@ func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 				return pane(k)
 			}
 			var asked <-chan string
-			if tc.reply != "" {
+			if tc.peek != "" {
+				asked = digestDaemon(t, e, tc.peek, tc.reply)
+			} else if tc.reply != "" {
 				asked = fakeDaemon(t, e, tc.reply)
 			}
 			stdout, _, err := runOutCtx(t, cli.WithDaemonHooks(t.Context(), refuseSpawn(t)), lookup, tc.args...)
@@ -79,7 +140,7 @@ func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 			}
 			switch {
 			case tc.json:
-				assert.JSONEq(t, tc.out, stdout)
+				assert.Equal(t, tc.out+"\n", stdout)
 			case tc.out != "":
 				assert.Equal(t, tc.out, stdout)
 			default:
@@ -95,6 +156,12 @@ func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 				assert.Equal(t, tc.code, refusal.Error.Code)
 				if tc.msg != "" {
 					assert.True(t, strings.HasPrefix(refusal.Error.Message, tc.msg), "message %q", refusal.Error.Message)
+				}
+			}
+			if tc.peek != "" {
+				assert.JSONEq(t, `{"v":1,"op":"board.peek","args":{"limit":10}}`, received(t, asked))
+				if tc.asks == "" {
+					assert.Empty(t, asked)
 				}
 			}
 			if tc.asks != "" {
@@ -121,6 +188,49 @@ func TestTeamDigestWaitsOutNotReady(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, digestText, out)
 	assert.Equal(t, int32(3), asks.Load())
+}
+
+func TestTeamDigestBoardFlags(t *testing.T) {
+	t.Parallel()
+	const conflict = "--board cannot be combined with --project, --read-in or --json"
+	for _, tc := range []struct {
+		extra []string
+		msg   string
+	}{
+		{[]string{"--project", "herdr-agentisan"}, conflict},
+		{[]string{"--project="}, conflict},
+		{[]string{"--json"}, conflict},
+		{[]string{"--read-in", "a", "--project", "herdr-agentisan"}, conflict},
+		{[]string{"--read-in", "a"}, "--read-in needs an attempt and --project, without --json"},
+	} {
+		t.Run(strings.Join(tc.extra, " "), func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnv(t)
+			asked := fakeDaemon(t, e, digestPeek)
+			args := append([]string{"team", "digest", "--board"}, tc.extra...)
+			out, _, err := runOut(t, e.lookup(nil), args...)
+			require.Error(t, err)
+			assert.Equal(t, 1, cli.ExitCode(err))
+			assert.JSONEq(t, `{"ok":false,"error":{"code":"bad_request","message":"`+tc.msg+`"}}`, out)
+			assert.Empty(t, asked)
+		})
+	}
+}
+
+func TestTeamDigestBoardRetriesBothOps(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	const retry = `{"ok":false,"error":{"code":"not_ready","message":"starting"}}`
+	asks := digestDaemon(t, e, retry, digestPeek, retry, statusSnapshot)
+	out, _, err := runOut(t, e.lookup(nil), "team", "digest", "--board")
+	require.NoError(t, err)
+	assert.Equal(t, digestBoard+digestText, out)
+	for range 2 {
+		assert.JSONEq(t, `{"v":1,"op":"board.peek","args":{"limit":10}}`, received(t, asks))
+	}
+	for range 2 {
+		assert.JSONEq(t, `{"v":1,"op":"snapshot","args":{"project":"herdr-agentisan"}}`, received(t, asks))
+	}
 }
 
 func TestTeamDigestReadIn(t *testing.T) {
