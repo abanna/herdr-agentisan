@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/dashboard"
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 )
@@ -137,8 +138,21 @@ func TestDigestKeepsTheSnapshotOrder(t *testing.T) {
 	assert.Equal(t, "t · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS             agent   ctx  status     idle  item     stage\n  ha-boss (boss)  claude  43%  idle         1m  #267     planning\n  ha-qa-1         claude  43%  idle         1m  #267     planning\n  ha-coder-1      claude  43%  idle         1m  #267     planning\n  ha-coder-2      claude  43%  idle         1m  #267     planning\nSLOTS  not reported\n", dashboard.Digest(s, digestNow))
 }
 
-// TestDigestFitsAScreen: a team of twelve seats, each with a long stage,
-// and eight open PRs is at most 40 lines, none past DigestWidth.
+func TestDigestBoard(t *testing.T) {
+	t.Parallel()
+	page := daemon.BoardReadResult{Reader: "user", Mark: 4, Newest: 4}
+	assert.Equal(t, "BOARD  user mark 4 · newest 4 · 0 unread · 0 more · no mark moved\n", dashboard.DigestBoard(page))
+	page.Reader, page.Newest, page.More = "boss", 87, 3
+	page.Posts = []daemon.BoardPostView{
+		{Seq: 7, Channel: "team", Author: "ha-qa-1", Body: "red\nthen\tgreen"},
+		{Seq: 11, Channel: "daemon", Kind: "blocked", Body: "help\x1b!"},
+	}
+	assert.Equal(t, "BOARD  boss mark 4 · newest 87 · 5 unread · 3 more · no mark moved\n"+
+		"  7 team ha-qa-1  red then green\n  11 daemon blocked  help !\n", dashboard.DigestBoard(page))
+}
+
+// TestDigestFitsAScreen: ten previews, twelve seats with long stages
+// and eight open PRs fit in 40 lines, none past DigestWidth.
 func TestDigestFitsAScreen(t *testing.T) {
 	t.Parallel()
 	agents := make([]snapshot.Agent, 0, 11)
@@ -156,7 +170,16 @@ func TestDigestFitsAScreen(t *testing.T) {
 		Project: &snapshot.Project{PRs: prs, Slots: &snapshot.Slots{Used: 2, Total: 2}},
 		Groups:  []snapshot.Group{{Name: "coder", Agents: agents}},
 	}
-	out := dashboard.Digest(s, digestNow)
+	page := daemon.BoardReadResult{Reader: "boss", Newest: 10}
+	for i := range 10 {
+		page.Posts = append(page.Posts, daemon.BoardPostView{
+			Seq: int64(i + 1), Channel: "team", Author: "ha-qa-1", Body: strings.Repeat("é\n", 100),
+		})
+	}
+	board := dashboard.DigestBoard(page)
+	assert.Equal(t, 10, strings.Count(board, "…\n"))
+	out := board + dashboard.Digest(s, digestNow)
+	assert.Contains(t, out, "\n  ha-coder-11 ")
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	assert.LessOrEqual(t, len(lines), 40)
 	for _, l := range lines {
