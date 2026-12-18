@@ -26,15 +26,15 @@ type gitRow struct {
 	closes []int
 }
 
-func gitRows(p *snapshot.Project) []gitRow {
+func gitRows(s *snapshot.Snapshot) []gitRow {
 	var out []gitRow
-	if p == nil {
+	if s == nil || s.Project == nil {
 		return nil
 	}
-	for _, pr := range p.PRs {
+	for _, pr := range s.Project.PRs {
 		out = append(out, gitRow{pr: true, n: pr.Number, closes: pr.Closes})
 	}
-	for _, is := range p.IssueList {
+	for _, is := range s.Project.IssueList {
 		out = append(out, gitRow{n: is.Number})
 	}
 	return out
@@ -75,10 +75,7 @@ func seatsText(as []snapshot.Agent) string {
 }
 
 func gitSelected(f Frame) (gitRow, int, bool) {
-	var rows []gitRow
-	if f.Snapshot != nil {
-		rows = gitRows(f.Snapshot.Project)
-	}
+	rows := gitRows(f.Snapshot)
 	if len(rows) == 0 {
 		return gitRow{}, 0, false
 	}
@@ -101,10 +98,7 @@ func gitLink(f Frame) string {
 // planGit lays the git view out as the board's rows, each naming its gitRows index.
 func planGit(l layout, f Frame, reverse bool) *boardView {
 	v := &boardView{fixed: 1, back: span{x0: 1, x1: 1 + ansi.StringWidth(backButton), y: l.top, ok: l.avail > 0 && l.w >= 7}}
-	p := f.Snapshot.Project
-	if p == nil {
-		p = &snapshot.Project{}
-	}
+	p := cmp.Or(f.Snapshot.Project, &snapshot.Project{})
 	v.add(line{{" " + backButton + "  GIT" + sep + clean(cmp.Or(p.GitHub, "repo not reported")), boldStyle}}, -1)
 	_, sel, _ := gitSelected(f)
 	box := func(title []string, rows []line, first int, more []line) {
@@ -120,7 +114,7 @@ func planGit(l layout, f Frame, reverse bool) *boardView {
 		}
 		v.add(line{{"╰" + strings.Repeat("─", max(0, l.w-2)) + "╯", dimStyle}}, -1)
 	}
-	w, rows := rowWidth(l.w), gitRows(p)
+	w, rows := rowWidth(l.w), gitRows(f.Snapshot)
 	prs := make([]line, 0, len(p.PRs))
 	for i, pr := range p.PRs {
 		prs = append(prs, gitPRRow(pr, seats(f.Snapshot, rows[i]), w))

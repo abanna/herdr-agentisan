@@ -3,10 +3,12 @@ package dashboard_test
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
@@ -97,6 +99,152 @@ func TestGitViewKeys(t *testing.T) {
 		closed, _ := press(t, m, k)
 		assert.False(t, closed.Frame().Git.Open, "%s closes it", k.String())
 	}
+}
+
+func TestGitViewRefresh(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		down int
+		edit func(*snapshot.Project)
+		want int
+		link string
+	}{
+		"PR shifts":             {1, func(p *snapshot.Project) { p.PRs = p.PRs[1:] }, 0, "/pull/882"},
+		"PR closes above issue": {7, func(p *snapshot.Project) { p.PRs = p.PRs[1:] }, 6, "/issues/868"},
+		"issue promoted": {7, func(p *snapshot.Project) {
+			p.IssueList[0], p.IssueList[2] = p.IssueList[2], p.IssueList[0]
+			p.PRs[0].Number = 868 // same number, different kind
+		}, 5, "/issues/868"},
+		"selected gone": {7, func(p *snapshot.Project) { p.IssueList = slices.Delete(p.IssueList, 2, 3) }, 7, "/issues/867"},
+		"last gone":     {10, func(p *snapshot.Project) { p.IssueList = p.IssueList[:5] }, 9, "/issues/860"},
+		"empty":         {7, func(p *snapshot.Project) { p.PRs, p.IssueList = nil, nil }, 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			next := fixture(t, "full")
+			tc.edit(next.Project)
+			f := &namesFocuser{}
+			src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full")), serve(next)}}
+			cfg := config(src, f)
+			cfg.Interval = time.Millisecond
+			m, tick := startedPolling(t, cfg, 120, 40)
+			m, _ = press(t, m, keyG)
+			m, _ = press(t, m, repeat(keyDown, tc.down)...)
+			require.Equal(t, tc.down, m.Frame().Git.Selected)
+			m, _ = pollOnce(t, m, tick)
+			assert.Equal(t, dashboard.GitFrame{Open: true, Selected: tc.want}, m.Frame().Git)
+			_, cmd := press(t, m, keyEnter)
+			if tc.link == "" {
+				assert.NotContains(t, view(m), "https://")
+				assert.Nil(t, cmd)
+				return
+			}
+			assert.Contains(t, view(m), "https://github.com/acme/agentisan"+tc.link)
+			if tc.link == "/issues/868" {
+				require.NotNil(t, cmd)
+				cmd()
+				assert.Equal(t, []string{"codex"}, f.got)
+			}
+		})
+	}
+}
+
+func TestGitViewRefreshScroll(t *testing.T) {
+	t.Parallel()
+	snap, next := fixture(t, "full"), fixture(t, "full")
+	next.Project.PRs = next.Project.PRs[1:]
+	src := &script{steps: []func() (snapshot.Snapshot, error){serve(snap), serve(snap), serve(next)}}
+	cfg := config(src, nil)
+	cfg.Interval = time.Millisecond
+	m, tick := startedPolling(t, cfg, 80, 9)
+	m, _ = press(t, m, keyG)
+	m, _ = press(t, m, repeat(keyDown, 30)...)
+	before := m.Frame().Git
+	require.Positive(t, before.Past)
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, before, m.Frame().Git)
+	m, _ = pollOnce(t, m, tick)
+	assert.Zero(t, m.Frame().Git.Past)
+	assert.Contains(t, view(m), "▸#851")
+}
+
+func openPollingGit(t *testing.T, height int, steps ...func() (snapshot.Snapshot, error)) (dashboard.Model, tea.Cmd, *namesFocuser) {
+	t.Helper()
+	f := &namesFocuser{}
+	cfg := config(&script{steps: steps}, f)
+	cfg.Interval = time.Millisecond
+	m, tick := startedPolling(t, cfg, 120, height)
+	m, _ = press(t, m, keyG)
+	require.True(t, m.Frame().Git.Open)
+	return m, tick, f
+}
+
+func TestGitViewRefreshFailedPoll(t *testing.T) {
+	t.Parallel()
+	m, tick, f := openPollingGit(t, 40, serve(fixture(t, "full")), fail(snapshot.ErrUnavailable))
+	m, _ = press(t, m, repeat(keyDown, 7)...)
+	before := m.Frame()
+	require.Contains(t, view(m), "/issues/868")
+	m, _ = pollOnce(t, m, tick)
+	assert.Same(t, before.Snapshot, m.Frame().Snapshot)
+	assert.Equal(t, before.Git, m.Frame().Git)
+	assert.Contains(t, view(m), "/issues/868")
+	_, cmd := press(t, m, keyEnter)
+	require.NotNil(t, cmd)
+	cmd()
+	assert.Equal(t, []string{"codex"}, f.got)
+}
+
+func TestGitViewRefreshPRLinks(t *testing.T) {
+	t.Parallel()
+	next := fixture(t, "full")
+	prs := next.Project.PRs
+	prs[1], prs[3] = prs[3], prs[1]
+	prs[3].Title, prs[3].Draft, prs[3].Closes = "updated release", true, []int{867}
+	m, tick, f := openPollingGit(t, 40, serve(fixture(t, "full")), serve(next))
+	m, _ = press(t, m, keyDown)
+	require.Contains(t, view(m), "/pull/882")
+	m, _ = pollOnce(t, m, tick)
+	assert.Equal(t, 3, m.Frame().Git.Selected)
+	assert.Contains(t, view(m), "/pull/882")
+	assert.Contains(t, gitRowOf(view(m), "#882"), "updated release")
+	_, cmd := press(t, m, keyEnter)
+	require.NotNil(t, cmd)
+	cmd()
+	assert.Equal(t, []string{"boss"}, f.got)
+}
+
+func TestGitViewRefreshEmptyScroll(t *testing.T) {
+	t.Parallel()
+	empty := fixture(t, "full")
+	empty.Project = &snapshot.Project{}
+	m, tick, _ := openPollingGit(t, 9, serve(empty), serve(empty), serve(fixture(t, "full")))
+	m, _ = press(t, m, keyDown, keyDown)
+	before := m.Frame().Git
+	require.Positive(t, before.Past)
+	m, tick = pollOnce(t, m, tick)
+	assert.Equal(t, before, m.Frame().Git)
+	m, _ = pollOnce(t, m, tick)
+	assert.Zero(t, m.Frame().Git.Past)
+	assert.Contains(t, view(m), "▸#878")
+}
+
+func TestGitViewRefreshWithoutSnapshot(t *testing.T) {
+	t.Parallel()
+	m, tick, _ := openPollingGit(t, 40, fail(snapshot.ErrUnavailable), serve(fixture(t, "full")))
+	require.Nil(t, m.Frame().Snapshot)
+	m, _ = pollOnce(t, m, tick)
+	assert.Contains(t, view(m), "/pull/878")
+}
+
+func TestGitViewRefreshWithoutProject(t *testing.T) {
+	t.Parallel()
+	missing := fixture(t, "full")
+	missing.Project = nil
+	m, tick, _ := openPollingGit(t, 40, serve(missing), serve(fixture(t, "full")))
+	assert.Contains(t, view(m), "repo not reported")
+	m, _ = pollOnce(t, m, tick)
+	assert.Contains(t, view(m), "/pull/878")
 }
 
 // TestGitViewClicks (#278): a click on a row selects it, and on ◀ back

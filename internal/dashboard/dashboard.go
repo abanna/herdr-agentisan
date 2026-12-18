@@ -305,6 +305,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		s := msg.snap
 		m.sourceErr, m.noTeam = nil, nil
+		if m.git.Open {
+			old, i, ok := gitSelected(m.Frame())
+			rows := gitRows(&s)
+			j := slices.IndexFunc(rows, func(r gitRow) bool { return r.pr == old.pr && r.n == old.n })
+			if j != i && (ok || len(rows) > 0) {
+				if j < 0 {
+					j = max(0, min(i, len(rows)-1))
+				}
+				m.git.Selected, m.git.Past = j, 0
+			}
+		}
 		m.show(&s)
 		m.refollow()
 		m.settle()
