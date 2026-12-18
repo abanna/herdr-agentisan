@@ -75,6 +75,8 @@ model = "gpt-6.2-sol"
 # daemon starts, from this file, the project's table and the repo file.
 [rotation]
 thresholds = [55, 65, 75]
+# Optional positive token limit, applied per pane with a reported window.
+# token_ceiling = 400000
 
 # What the daemon tells each team's boss from its team poll (ADR-001 A44): a
 # worker's turn ended, it turned blocked or no longer is, it turned unknown,
@@ -163,6 +165,7 @@ workers = 1
 slots = 1
 # A librarian reads a lot, so it is rotated sooner.
 rotation = { thresholds = [45, 55, 65] }
+# To override the limit here, add token_ceiling = 300000 inside the braces above.
 
 [groups.debugger]
 workers = 0

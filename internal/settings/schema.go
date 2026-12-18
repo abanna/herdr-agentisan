@@ -93,7 +93,8 @@ var sharedSchema = func() *node {
 // sets (A33).
 func rotationSchema() *node {
 	return &node{kind: kindTable, fields: map[string]*node{
-		"thresholds": leafOf(kindInts),
+		"thresholds":    leafOf(kindInts),
+		"token_ceiling": leafOf(kindInt),
 	}}
 }
 

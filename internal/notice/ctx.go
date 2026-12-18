@@ -33,15 +33,15 @@ const CeilingMark = "% context (ceiling: "
 // terminal, which a reissued pane id does not carry over (A35), and is held
 // in memory only, so a restarted daemon tells each level crossed once more.
 type CtxWatch struct {
-	thresholds func(project, group string) []int
+	thresholds func(project, group, agent string, window int64) []int
 	// told is each terminal's highest level told and still armed.
 	told map[string]team.Level
 }
 
 // NewCtxWatch is a CtxWatch that has told nothing yet. thresholds gives a
 // pane's soft, hard and ceiling percentages by its team's project and its
-// group, "" for the boss.
-func NewCtxWatch(thresholds func(project, group string) []int) *CtxWatch {
+// group ("" for the boss) and reported context window, zero if unknown.
+func NewCtxWatch(thresholds func(project, group, agent string, window int64) []int) *CtxWatch {
 	return &CtxWatch{thresholds: thresholds, told: map[string]team.Level{}}
 }
 
@@ -97,7 +97,7 @@ func (w *CtxWatch) observe(project, group string, boss bool, wk team.Worker, see
 	if !ok || !wk.Pane.IsAgent() {
 		return Crossing{}, false
 	}
-	ts := w.thresholds(project, group)
+	ts := w.thresholds(project, group, wk.Pane.Agent, wk.Pane.CtxWindow)
 	told := w.told[term]
 	for told > team.LevelNone && int(told) <= len(ts) && n <= ts[told-1]-Rearm {
 		told--

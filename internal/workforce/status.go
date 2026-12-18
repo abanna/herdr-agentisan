@@ -276,12 +276,16 @@ func (s *Service) WorkerCtx(ctx context.Context, caller string) (WorkerCtxResult
 	if err := s.provePane(ctx, pane); err != nil {
 		return res, err
 	}
-	ts := s.Rotations.For(place.Project).For(place.Group)
+	res.Ctx = s.member(worker, l, rows).Ctx
+	var window int64
+	if res.Ctx != nil {
+		window = worker.Pane.CtxWindow
+	}
+	ts := s.Rotations.For(place.Project).ForWindow(place.Group, worker.Pane.Agent, window)
 	if len(ts) != 3 {
 		return res, fmt.Errorf("%w: missing rotation thresholds", ErrConfig)
 	}
 	res.Soft, res.Hard, res.Ceiling = ts[0], ts[1], ts[2]
-	res.Ctx = s.member(worker, l, rows).Ctx
 	at := worker.Pane.CtxAt
 	if age := s.now().Sub(at); res.Ctx != nil && !at.IsZero() && age >= 0 {
 		seconds := int64(age / time.Second)
