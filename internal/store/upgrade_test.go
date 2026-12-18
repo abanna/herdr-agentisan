@@ -40,7 +40,7 @@ func TestUpgradeFromTheFirstSchema(t *testing.T) {
 
 	s := open(t, path)
 	assert.Equal(t, store.SchemaVersion(), s.UserVersion())
-	assert.Equal(t, 12, s.UserVersion())
+	assert.Equal(t, 13, s.UserVersion())
 	row, err := s.WorkerRow(t.Context(), "w")
 	require.NoError(t, err)
 	assert.Nil(t, row.Routing, "a worker bound before 0005 was not launched by routing")
@@ -137,7 +137,7 @@ INSERT INTO github_seen VALUES ('agentisan', 'nerds-run/agentisan-skills', 1006,
 }
 
 // TestUpgradeFrom8 (A10) is the live state.db's path into 0009 and 0010: a
-// database at schema 8 with rows in every table migrates to 12 with every
+// database at schema 8 with rows in every table migrates to 13 with every
 // row and every object it had unchanged, and an empty ledger, which then
 // imports what github_seen already held and admits the rest.
 func TestUpgradeFrom8(t *testing.T) {
@@ -173,14 +173,14 @@ func TestUpgradeFrom8(t *testing.T) {
 		require.NotEmpty(t, rows, "%s has a row before the upgrade", table)
 	}
 	schema := func(db *sql.DB) [][]any {
-		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('notice_identities', 'notice_payloads', 'notice_counts', 'notice_store_counts', 'board_acks', 'board_held_acks', 'spawn_requests', 'spawn_request_workers') ORDER BY type, name")
+		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('send_origins', 'notice_identities', 'notice_payloads', 'notice_counts', 'notice_store_counts', 'board_acks', 'board_held_acks', 'spawn_requests', 'spawn_request_workers') ORDER BY type, name")
 	}
 	objectsBefore := schema(store.DB(v8))
 	require.NoError(t, v8.Close())
 
 	s := open(t, path)
-	assert.Equal(t, 12, s.UserVersion())
-	assert.Equal(t, before, withoutSpawnKeys(t, withoutBoardAcks(t, otherTables(t, store.DB(s)))), "every row of schema 8 survives as it was")
+	assert.Equal(t, 13, s.UserVersion())
+	assert.Equal(t, before, withoutSpawnKeys(t, withoutAcksAndOrigins(t, otherTables(t, store.DB(s)))), "every row of schema 8 survives as it was")
 	assert.Equal(t, objectsBefore, schema(store.DB(s)), "every object of schema 8 is as it was")
 	assert.Equal(t, [2]int{0, 0}, ledgerRows(t, s), "the ledger starts empty")
 	var check string
@@ -199,7 +199,7 @@ func TestUpgradeFrom8(t *testing.T) {
 }
 
 // TestUpgradeFrom7 is the live state.db's own path: it is at schema 7, so
-// one Open applies 0008, 0009, 0010, 0011 and 0012. An event github_seen held at 7 is
+// one Open applies 0008, 0009, 0010, 0011, 0012 and 0013. An event github_seen held at 7 is
 // then imported, never told again, and an unseen one admits as pending.
 func TestUpgradeFrom7(t *testing.T) {
 	t.Parallel()
@@ -223,7 +223,7 @@ func TestUpgradeFrom7(t *testing.T) {
 	require.NoError(t, v7.Close())
 
 	s := open(t, path)
-	assert.Equal(t, 12, s.UserVersion(), "one Open applies 0008, 0009, 0010, 0011 and 0012")
+	assert.Equal(t, 13, s.UserVersion(), "one Open applies 0008, 0009, 0010, 0011 and 0012")
 	told := admissible(t)
 	assert.Equal(t, store.NoticeAdmission{CaptureID: told.CaptureID, State: "imported", Imported: true}, admit(t, s, told))
 	fresh := admissible(t, func(e *store.NoticeEnvelope) { e.Receipt.PR = 51 })
@@ -236,7 +236,7 @@ func TestUpgradeFrom7(t *testing.T) {
 
 // TestUpgradeFrom9 (K3) is the path into 0010: a database at schema 9 whose
 // ledger holds GitHub rows in each state, the pending one with its payload,
-// and a daemon row in the empty project, migrates to 12 with its totals
+// and a daemon row in the empty project, migrates to 13 with its totals
 // backfilled from those rows and every row and object of 9 unchanged. The
 // rows are raw SQL, not AdmitNotice, so the test holds once the quotas make
 // AdmitNotice read the totals, which do not exist at 9.
@@ -286,7 +286,7 @@ func TestUpgradeFrom9(t *testing.T) {
 	// triggers, which are on notice_identities.
 	schema := func(db *sql.DB) [][]any {
 		return queryRows(t, db, `SELECT type, name, tbl_name, sql FROM sqlite_schema
-WHERE tbl_name NOT IN ('notice_counts', 'notice_store_counts', 'board_acks', 'board_held_acks', 'spawn_requests', 'spawn_request_workers')
+WHERE tbl_name NOT IN ('send_origins', 'notice_counts', 'notice_store_counts', 'board_acks', 'board_held_acks', 'spawn_requests', 'spawn_request_workers')
 AND name NOT IN ('notice_counts_insert', 'notice_counts_delete', 'notice_counts_move') ORDER BY type, name`)
 	}
 	ledgerBefore, othersBefore, objectsBefore := ledger(db9), otherTables(t, db9), schema(db9)
@@ -296,13 +296,13 @@ AND name NOT IN ('notice_counts_insert', 'notice_counts_delete', 'notice_counts_
 
 	s := open(t, path)
 	db := store.DB(s)
-	assert.Equal(t, 12, s.UserVersion())
+	assert.Equal(t, 13, s.UserVersion())
 	assertNoticeTotals(t, db)
 	projects, total := noticeTotals(t, db)
 	assert.Equal(t, map[string]int64{"": 1, "ha": 4}, projects, "every state counts")
 	assert.Equal(t, int64(5), total)
 	assert.Equal(t, ledgerBefore, ledger(db), "every ledger row of schema 9 survives as it was")
-	assert.Equal(t, othersBefore, withoutSpawnKeys(t, withoutBoardAcks(t, otherTables(t, db))), "every other row of schema 9 survives as it was")
+	assert.Equal(t, othersBefore, withoutSpawnKeys(t, withoutAcksAndOrigins(t, otherTables(t, db))), "every other row of schema 9 survives as it was")
 	assert.Equal(t, objectsBefore, schema(db), "every object of schema 9 is as it was")
 	var check string
 	require.NoError(t, db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check))
@@ -316,12 +316,12 @@ AND name NOT IN ('notice_counts_insert', 'notice_counts_delete', 'notice_counts_
 	assertNoticeTotals(t, db)
 }
 
-// withoutBoardAcks is tables, every table's rows by name, less the two the
-// acknowledgements' migration adds, which it asserts are there and empty: an
+// withoutAcksAndOrigins is tables, every table's rows by name, less the three
+// tables migrations 0012 and 0013 add, which it asserts are there and empty: an
 // upgrade from before that migration starts them empty.
-func withoutBoardAcks(t *testing.T, tables map[string][][]any) map[string][][]any {
+func withoutAcksAndOrigins(t *testing.T, tables map[string][][]any) map[string][][]any {
 	t.Helper()
-	for _, name := range []string{"board_acks", "board_held_acks"} {
+	for _, name := range []string{"board_acks", "board_held_acks", "send_origins"} {
 		rows, ok := tables[name]
 		assert.True(t, ok, "the upgrade made %s", name)
 		assert.Empty(t, rows, "%s starts empty", name)
@@ -408,7 +408,7 @@ func TestUpgradeToTheAcks(t *testing.T) {
 		}
 	}
 	schema := func(db *sql.DB) [][]any {
-		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('board_acks', 'board_held_acks') ORDER BY type, name")
+		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('send_origins', 'board_acks', 'board_held_acks') ORDER BY type, name")
 	}
 	ledgerBefore, othersBefore, objectsBefore := ledger(db11), otherTables(t, db11), schema(db11)
 	for table, rows := range othersBefore {
@@ -421,9 +421,9 @@ func TestUpgradeToTheAcks(t *testing.T) {
 
 	s := open(t, path)
 	db := store.DB(s)
-	assert.Equal(t, 12, s.UserVersion())
+	assert.Equal(t, 13, s.UserVersion())
 	assert.Equal(t, ledgerBefore, ledger(db), "every ledger row of schema 11 survives as it was, its totals included")
-	assert.Equal(t, othersBefore, withoutBoardAcks(t, otherTables(t, db)), "every other row of schema 11, the retry keys' included, survives as it was")
+	assert.Equal(t, othersBefore, withoutAcksAndOrigins(t, otherTables(t, db)), "every other row of schema 11, the retry keys' included, survives as it was")
 	assert.Equal(t, objectsBefore, schema(db), "every object of schema 11 is as it was")
 	assert.Equal(t, [][]any{
 		{"index", "board_acks_by_project", "board_acks", ackIndexSQL},
@@ -453,7 +453,7 @@ func withoutSpawnKeys(t *testing.T, tables map[string][][]any) map[string][][]an
 
 // TestUpgradeFrom10 (A1) is the path into the retry keys' migration (0011,
 // NERD-5254): a database at schema 10 with rows in every table, the notice
-// ledger's and its totals included, migrates to 12 (0011, then the
+// ledger's and its totals included, migrates to 13 (0011, then the
 // acknowledgements' 0012) with every row and every object of 10 unchanged,
 // and the four new tables empty. The ledger's rows are raw SQL, as
 // TestUpgradeFrom9's are.
@@ -505,7 +505,7 @@ func TestUpgradeFrom10(t *testing.T) {
 		}
 	}
 	schema := func(db *sql.DB) [][]any {
-		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('spawn_requests', 'spawn_request_workers', 'board_acks', 'board_held_acks') ORDER BY type, name")
+		return queryRows(t, db, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('send_origins', 'spawn_requests', 'spawn_request_workers', 'board_acks', 'board_held_acks') ORDER BY type, name")
 	}
 	ledgerBefore, othersBefore, objectsBefore := ledger(db10), otherTables(t, db10), schema(db10)
 	for table, rows := range othersBefore {
@@ -518,9 +518,9 @@ func TestUpgradeFrom10(t *testing.T) {
 
 	s := open(t, path)
 	db := store.DB(s)
-	assert.Equal(t, 12, s.UserVersion())
+	assert.Equal(t, 13, s.UserVersion())
 	assert.Equal(t, ledgerBefore, ledger(db), "every ledger row of schema 10 survives as it was, its totals included")
-	assert.Equal(t, othersBefore, withoutBoardAcks(t, withoutSpawnKeys(t, otherTables(t, db))), "every other row of schema 10 survives as it was")
+	assert.Equal(t, othersBefore, withoutAcksAndOrigins(t, withoutSpawnKeys(t, otherTables(t, db))), "every other row of schema 10 survives as it was")
 	assert.Equal(t, objectsBefore, schema(db), "every object of schema 10 is as it was")
 	var check string
 	require.NoError(t, db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check))
@@ -539,4 +539,34 @@ FROM workers WHERE logical_id = ?4 AND retired_at IS NULL`, boss.ID, body, t1.Un
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
+}
+
+func TestUpgradeFrom12DoesNotGuessTheSendingProject(t *testing.T) {
+	t.Parallel()
+	twelve := fstest.MapFS{}
+	for _, name := range []string{
+		"0001_init.sql", "0002_messages.sql", "0003_worker_identity.sql", "0004_github_notices.sql",
+		"0005_worker_routing.sql", "0006_github_seeded_kinds.sql", "0007_board.sql", "0008_worker_provider.sql",
+		"0009_notice_ledger.sql", "0010_notice_counts.sql", "0011_spawn_retry_keys.sql", "0012_board_acks.sql",
+	} {
+		raw, err := os.ReadFile(filepath.Join("migrations", name)) // #nosec G304 -- this package's own migrations
+		require.NoError(t, err)
+		twelve[name] = &fstest.MapFile{Data: raw}
+	}
+	ctx := t.Context()
+	path := dbPath(t)
+	old, err := store.OpenWith(ctx, path, twelve)
+	require.NoError(t, err)
+	seedWorker(t, old, "w", "p", 1)
+	sendBefore12(t, old, "w", "private")
+	_, err = store.DB(old).ExecContext(ctx, "UPDATE messages SET id = ?", chosenID)
+	require.NoError(t, err)
+	before := message(t, old, chosenID)
+	require.NoError(t, old.Close())
+	s := open(t, path)
+	assert.Equal(t, 13, s.UserVersion())
+	assert.Equal(t, before, message(t, s, chosenID))
+	assert.Empty(t, queryRows(t, store.DB(s), "SELECT * FROM send_origins"))
+	_, err = s.MessageStatus(ctx, chosenID, boss, store.Origin{Project: "agentisan"})
+	require.ErrorIs(t, err, store.ErrNoMessage)
 }

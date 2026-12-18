@@ -273,15 +273,7 @@ func isNT1(id, digest string) bool {
 		return false
 	}
 	ulid, suffix, ok := strings.Cut(rest, ":")
-	if !ok || len(ulid) != 26 || ulid[0] > '7' || suffix != digest {
-		return false
-	}
-	for i := range len(ulid) {
-		if strings.IndexByte(crockford, ulid[i]) < 0 {
-			return false
-		}
-	}
-	return true
+	return ok && suffix == digest && ValidMessageID(ulid)
 }
 
 // admitDaemonNotice is AdmitNotice's daemon path. It checks e and at before
