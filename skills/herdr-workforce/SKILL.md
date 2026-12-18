@@ -230,6 +230,13 @@ Check a board command directly with `herdr-agentisan board wait --help` (or
 
 ### The loop
 
+For a preview, `herdr-agentisan team digest --board` shows your mark, newest
+seq, unread count and up to ten unread posts, oldest first, with the count
+left. The team's cached PRs, seats and test slots follow. No mark moves.
+Use `board read` below to consume posts. If unread posts remain, the next
+wait returns immediately. Use `--board` without `--project`, `--read-in` or
+`--json`. Plain `team digest` and its JSON form read only the snapshot.
+
 - Keep one `herdr-agentisan board wait` running in the background.
 - When it ends:
   - exit 0: run `herdr-agentisan board read` (again while `more` > 0), act,
@@ -246,7 +253,7 @@ Check a board command directly with `herdr-agentisan board wait --help` (or
     `daemon_unavailable`: follow [A lost board read](#a-lost-board-read)
     before you read again. A read can move your mark and still fail.
 - Another program in your tab can read the board as you do (ADR-001 A60),
-  and every read moves the one mark you share: a post it takes never
+  and each consuming `board read` moves the one mark you share. A post it takes never
   reaches you. No answer names what was taken: the `mark` that `board wait`
   and `board read` report shows only that your mark moved (#232). At each
   session start, tell the user so, in your final message of the turn and
