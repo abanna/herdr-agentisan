@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -154,4 +156,79 @@ func TestBoardPeekReadsFromTheMarkOrAfterASeq(t *testing.T) {
 	assert.JSONEq(t, reply, out)
 	require.Len(t, sent, 1)
 	assert.JSONEq(t, `{"v":1,"op":"board.peek","args":{"after":0,"limit":50}}`, <-sent)
+}
+
+const waitHit = `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[{"seq":6,"id":"p","body":"help"}],"through":7,"more":1,"mark":5,"newest":8,"unread":3}}`
+
+type waitOutput struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (w *waitOutput) Write(p []byte) (int, error) {
+	w.cancel()
+	return w.Buffer.Write(p)
+}
+
+func TestWaitMarksOnlyAfterOutput(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"ok", "broken stdout", "cancel after print"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newDaemonEnvWith(t, failingHerdr)
+			sent := fakeDaemon(t, e, waitHit)
+			root := cli.Root()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := &waitOutput{cancel: func() {}}
+			root.SetOut(out)
+			if mode == "broken stdout" {
+				root.SetOut(failingWriter{})
+			}
+			if mode == "cancel after print" {
+				out.cancel = cancel
+			}
+			root.SetArgs([]string{"board", "wait", "--skip", "ci_passed,approved"})
+			err := root.ExecuteContext(cli.WithLookupEnv(ctx, e.lookup(nil)))
+			require.NotEmpty(t, sent)
+			assert.JSONEq(t, `{"v":1,"op":"board.wait","args":{"timeout":1800000000000,"skip":["ci_passed","approved"]}}`, <-sent)
+			if mode != "broken stdout" {
+				assert.JSONEq(t, waitHit, out.String())
+				oneJSONObject(t, out.String())
+			}
+			if mode != "ok" {
+				require.Error(t, err)
+				if mode == "cancel after print" {
+					assert.ErrorContains(t, err, "seen")
+				}
+				assert.Empty(t, sent)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, sent, 1)
+			assert.JSONEq(t, `{"v":1,"op":"board.seen","args":{"upto":7,"boss_project":"ha"}}`, <-sent)
+		})
+	}
+}
+
+func TestWaitNeverMarksInvalidReplies(t *testing.T) {
+	t.Parallel()
+	for _, reply := range []string{
+		strings.Replace(waitHit, `"through":7`, `"through":9`, 1),
+		strings.Replace(waitHit, `"seq":6`, `"seq":5`, 1),
+		strings.Replace(waitHit, `"boss"`, `"user"`, 1),
+		`{"ok":true,"data":{"project":"ha","reader":"boss","through":7,"posts":[]}}`,
+	} {
+		e := newDaemonEnvWith(t, failingHerdr)
+		sent := fakeDaemon(t, e, reply)
+		out, _, err := runOut(t, e.lookup(nil), "board", "wait", "--skip", "approved")
+		require.Error(t, err)
+		assert.JSONEq(t, reply, out)
+		assert.Len(t, sent, 1)
+	}
+	e := newDaemonEnvWith(t, failingHerdr)
+	sent := fakeDaemon(t, e, waitHit)
+	out, _, err := runOut(t, e.lookup(nil), "board", "wait", "--skip", "approved", "--after", "0")
+	require.Error(t, err)
+	assert.Contains(t, out, "bad_request")
+	assert.Empty(t, sent)
 }

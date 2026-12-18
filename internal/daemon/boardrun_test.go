@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
@@ -249,4 +251,63 @@ func TestBoardPlacesTheConnectingProcess(t *testing.T) {
 		assert.NotContains(t, raw, marker, tc.name)
 		assert.Contains(t, raw, "not_allowed", tc.name)
 	}
+}
+
+func TestFilteredWaitLostReplyLeavesHitUnread(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, stop, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	body := strings.Repeat("<", store.MaxBody)
+	for range 40 {
+		boardPost(t, st, "ha", body)
+	}
+	c, err := net.DialTimeout("unix", socket, time.Second)
+	require.NoError(t, err)
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.SetDeadline(time.Now().Add(8*time.Second)))
+	_, err = fmt.Fprintln(c, `{"v":1,"op":"board.wait","args":{"skip":["approved"]}}`)
+	require.NoError(t, err)
+	var first [1]byte
+	_, err = c.Read(first[:])
+	require.NoError(t, err)
+	start := time.Now()
+	stop()
+	assert.Less(t, time.Since(start), 7*time.Second)
+	state, err := st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
+	require.NoError(t, err)
+	assert.Equal(t, 40, state.Unread)
+}
+
+func TestFilteredWaitRechecksPlacement(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	var calls int
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
+		calls++
+		if calls == 1 {
+			return theBoss, nil
+		}
+		return theUser, nil
+	})
+	boardPost(t, st, "ha", "boss only")
+	_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardWait, skipWait(time.Second))
+	assert.Equal(t, "not_allowed", refusedWith(t, err))
+}
+
+func TestFilteredWaitEscapedPageFitsReply(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	body := strings.Repeat("<", store.MaxBody)
+	for range store.MaxBoardRead {
+		boardPost(t, st, "ha", body)
+	}
+	next := boardPost(t, st, "ha", "later")
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(5*time.Second))
+	require.NoError(t, err)
+	require.Len(t, got.Posts, store.MaxBoardRead)
+	assert.Equal(t, body, got.Posts[store.MaxBoardRead-1].Body)
+	require.NotNil(t, got.More)
+	assert.Equal(t, 1, *got.More)
+	assert.Equal(t, next.Seq-1, got.Through)
 }

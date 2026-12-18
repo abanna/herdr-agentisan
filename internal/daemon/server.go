@@ -198,6 +198,8 @@ func (s *server) handle(conn net.Conn) {
 	// as the kernel knows it (A60).
 	resp := s.dispatch(line, err, peerOf(conn), func(budget time.Duration) { _ = conn.SetDeadline(time.Now().Add(budget + ioTimeout)) })
 	raw, _ := json.Marshal(resp)
+	// A stalled reader must not keep a large reply open for the wait budget.
+	_ = conn.SetWriteDeadline(time.Now().Add(ioTimeout))
 	if _, err := conn.Write(append(raw, '\n')); err != nil {
 		s.log.Debug().Err(err).Msg("daemon socket: write answer")
 	}
@@ -378,7 +380,7 @@ func callWith(ctx context.Context, socket, op string, args json.RawMessage, time
 		return nil, exchangeFailed(ctx, op, err)
 	}
 	limit := maxMessage
-	if op == OpBoardRead || op == OpBoardPeek {
+	if op == OpBoardRead || op == OpBoardPeek || op == OpBoardWait {
 		limit = maxBoardReply
 	}
 	line, err := readMessage(conn, limit)
