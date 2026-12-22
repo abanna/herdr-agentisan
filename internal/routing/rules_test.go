@@ -194,7 +194,7 @@ func TestPolicyVersion(t *testing.T) {
 	}
 	raw, err := os.ReadFile(rulesFile)
 	require.NoError(t, err)
-	edited := bytes.Replace(raw, []byte("Fable current version is 5.1"), []byte("Fable current version is 5.2"), 1)
+	edited := bytes.Replace(raw, []byte("These rules use claude-fable-5-2"), []byte("These rules use claude-fable-5-1"), 1)
 	require.NotEqual(t, raw, edited)
 	other, err := routing.ParseRules(edited)
 	require.NoError(t, err)

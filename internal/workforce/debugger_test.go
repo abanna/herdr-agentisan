@@ -170,7 +170,7 @@ func TestSpawnRoutesTheDebugger(t *testing.T) {
 	starts := f.h.params("agent.start")
 	require.Len(t, starts, 1)
 	assert.Equal(t, "claude", starts[0]["kind"])
-	assertDebuggerArgs(t, want.Args, starts[0]["args"], "--model", "claude-opus-5-5", "--effort", "high", "--name", "ha-debugger-1")
+	assertDebuggerArgs(t, want.Args, starts[0]["args"], "--model", "claude-opus-5-6", "--effort", "high", "--name", "ha-debugger-1")
 	require.Len(t, rec.all(), 1)
 	r := routingOf(t, f, "ha-debugger-1")
 	require.NotNil(t, r)

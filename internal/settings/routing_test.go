@@ -498,7 +498,7 @@ func TestRoutingOverrideLists(t *testing.T) {
 	require.NoError(t, err)
 	lp, err := live.Policy()
 	require.NoError(t, err)
-	assert.Equal(t, "v1-959f149a4e64", lp.Version(), "the string override has its current policy version")
+	assert.Equal(t, "v1-3b84d81cd375", lp.Version(), "the string override has its current policy version")
 	one, err := loadRouting(t, "[routing]\nenabled = true\n[routing.overrides]\ncoder = [\"claude_strong\"]\n", "", nil, true)
 	require.NoError(t, err)
 	op, err := one.Policy()

@@ -288,7 +288,7 @@ func TestApplyJev(t *testing.T) {
 		}
 		got := p.ApplyJev(d, model, tc.answers, tc.err)
 		assert.Equal(t, tc.binding, got.SelectedBinding, name)
-		assert.Equal(t, map[string]string{"claude_mid": "claude-sonnet-5-5", "claude_strong": "claude-opus-5-5"}[tc.binding], got.ModelID, name)
+		assert.Equal(t, map[string]string{"claude_mid": "claude-sonnet-5-6", "claude_strong": "claude-opus-5-6"}[tc.binding], got.ModelID, name)
 		assert.Equal(t, "high", got.Effort, name)
 		assert.Equal(t, tc.why, got.FallbackReason, name)
 		assert.Equal(t, model, got.JevModelReturned, name)
@@ -381,7 +381,7 @@ func TestJevThroughTypeSafe(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, body, sent)
 		assert.Equal(t, int32(1), hits)
-		assert.Equal(t, []string{"claude_strong", "claude-opus-5-5", "high", "jev-1.13.0"}, []string{got.SelectedBinding, got.ModelID, got.Effort, got.JevModelReturned})
+		assert.Equal(t, []string{"claude_strong", "claude-opus-5-6", "high", "jev-1.13.0"}, []string{got.SelectedBinding, got.ModelID, got.Effort, got.JevModelReturned})
 		assert.Equal(t, routing.ReasonNone, got.FallbackReason)
 	})
 	for _, code := range []int{http.StatusUnauthorized, http.StatusUnprocessableEntity, http.StatusTooManyRequests, 529} {
@@ -582,9 +582,9 @@ func TestJevLeavesEarlierVersionsAlone(t *testing.T) {
 	t.Parallel()
 	off := false
 	for want, d := range map[string]routing.Deployment{
-		"v1-33e9ba2a9420": {},
-		"v1-959f149a4e64": {Enabled: true, Overrides: map[string]routing.RoleOverride{"coder": {"claude_strong"}}},
-		"v1-cfb393eb74c7": {Enabled: true, Bindings: map[string]routing.Facts{"claude_strong": {Enabled: &off}}},
+		"v1-cf202d3a71fc": {},
+		"v1-3b84d81cd375": {Enabled: true, Overrides: map[string]routing.RoleOverride{"coder": {"claude_strong"}}},
+		"v1-4e82075f2d86": {Enabled: true, Bindings: map[string]routing.Facts{"claude_strong": {Enabled: &off}}},
 	} {
 		assert.Equal(t, want, policy(t, d).Version())
 	}

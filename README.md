@@ -795,11 +795,11 @@ route. A model override skips Jev. `team up` uses defaults. A Codex coder
 defaults to Sol 6.2 at medium.
 A demanding answer that meets the thresholds raises it to high. With no
 qualifying answer, including when Jev is off, unreachable, or missing its
-key, the coder keeps its default. Claude coders default to Sonnet 5.5 at high
-and can move to Opus 5.5 at high. The routed event's `fallback_reason` and
+key, the coder keeps its default. Claude coders default to Sonnet 5.6 at high
+and can move to Opus 5.6 at high. The routed event's `fallback_reason` and
 `jev_error` record any fallback.
 
-Research defaults to Sonnet 5.5 at high or Sol 6.2 at medium. Librarians
+Research defaults to Sonnet 5.6 at high or Sol 6.2 at medium. Librarians
 default to Haiku 5.5 or Luna 6 at low. For small jobs, bosses can choose an
 allowed model per spawn, such as `--model claude_small` for a Claude coder
 or `--provider codex --model codex_terra` for a Codex coder. Those bindings
