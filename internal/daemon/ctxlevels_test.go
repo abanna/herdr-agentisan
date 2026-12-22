@@ -70,6 +70,62 @@ func jsonOf(v any) string {
 	return string(raw)
 }
 
+// TestCodexCeilingUsesDisplayScale follows TestTranscriptContextMatchesTheTUI
+// across the first displayed 3%, then the 24,610-token sample on the boss.
+func TestCodexCeilingUsesDisplayScale(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	th.setAgents(named("wJ:p1", liveShort+"-boss"), named("wN:p1", "pee01"))
+	for _, id := range []string{"wJ:p1", "wN:p1"} {
+		th.setPane(id, "agent", "codex")
+		th.setToken(id, "ctx", "2") // 18,160
+		th.setToken(id, "ctx_at", "4000000000000")
+		th.setToken(id, "ctx_window", "258400")
+		th.setToken(id, "ctx_window_at", "4000000000000")
+	}
+	var logs lockedLog
+	cfg := noticesConfig(t, "gap = 0\n[rotation]\ntoken_ceiling = 20000\n")
+	_, rec := ctxRun(t, teamOpts(t, shortDir(t), th, cfg), &logs)
+	waitLine(t, &logs, "the daemon started")
+	assert.Empty(t, toasts(t, th))
+	th.setToken("wN:p1", "ctx", "3") // 18,161 through 20,000
+	waitLine(t, &logs, "pee01 is at 3% context (ceiling: 3%)")
+	th.setToken("wJ:p1", "ctx", "5") // 24,610
+	waitLine(t, &logs, "you are at 5% context (ceiling: 3%)")
+	assert.Len(t, toasts(t, th), 2)
+	assert.Equal(t, []string{
+		"wN:p1 worker ceiling 3 3 true true",
+		"wJ:p1 boss ceiling 5 3 true true",
+	}, ctxEvents(rec))
+}
+
+func TestBossAndWorkerWindowCeilings(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	th.setAgents(named("wJ:p1", liveShort+"-boss"), named("wN:p1", "pee01"))
+	th.setPane("wJ:p1", "agent", "claude")
+	th.setPane("wN:p1", "agent", "codex")
+	for id, size := range map[string]string{"wJ:p1": "1000000", "wN:p1": "600000"} {
+		th.setToken(id, "ctx", "10")
+		th.setToken(id, "ctx_at", "4000000000000")
+		th.setToken(id, "ctx_window", size)
+		th.setToken(id, "ctx_window_at", "4000000000000")
+	}
+	var logs lockedLog
+	cfg := noticesConfig(t, "gap = 0\n[rotation]\ntoken_ceiling = 400000\n")
+	_, rec := ctxRun(t, teamOpts(t, shortDir(t), th, cfg), &logs)
+	waitLine(t, &logs, "the daemon started")
+	th.setToken("wJ:p1", "ctx", "40")
+	waitLine(t, &logs, "you are at 40% context (ceiling: 40%): hand off now; the user has been alerted")
+	th.setToken("wN:p1", "ctx", "66")
+	waitLine(t, &logs, "pee01 is at 66% context (ceiling: 65%): act now; the user has been alerted")
+	assert.Len(t, toasts(t, th), 2)
+	assert.Equal(t, []string{
+		"wJ:p1 boss ceiling 40 40 true true",
+		"wN:p1 worker ceiling 66 65 true true",
+	}, ctxEvents(rec))
+}
+
 // TestCtxLevelsReachTheBoss is A33's notices end to end on herdrtest: a
 // worker's ctx crossing each level is told to its boss once, the ceiling
 // after a toast that alerts the user, once; the boss is told about its own

@@ -36,6 +36,30 @@ func TestPaneReadsCtxAt(t *testing.T) {
 	assert.Equal(t, "70", got["wN:p4"].Ctx, "a ctx with no ctx_at is still read")
 }
 
+func TestWindowNeedsCurrentCtxStamp(t *testing.T) {
+	t.Parallel()
+	when := report.FormatModelAt(modelAt)
+	for name, tc := range map[string]struct {
+		agent, size, stamp, at string
+		want                   int64
+	}{
+		"fresh":     {"codex", "258400", when, when, 258400},
+		"shell":     {"", "258400", when, when, 0},
+		"older":     {"claude", "1000000", "1", when, 0},
+		"newer":     {"codex", "258400", when, "1", 0},
+		"no stamp":  {"codex", "258400", "", "", 0},
+		"bad stamp": {"codex", "258400", "?", "?", 0},
+		"zero":      {"claude", "0", when, when, 0},
+		"negative":  {"claude", "-1", when, when, 0},
+		"padded":    {"claude", "03", when, when, 0},
+		"wrapped":   {"claude", "9223372036854775808", when, when, 0},
+	} {
+		tokens := map[string]string{"ctx": "50", "ctx_at": tc.at, "ctx_window": tc.size, "ctx_window_at": tc.stamp}
+		_, got := modelPanes(inTeam(pane("wN:p1", "", tc.agent, "idle", tokens), "coder-1"))
+		assert.Equal(t, tc.want, got["wN:p1"].CtxWindow, name)
+	}
+}
+
 // TestCurrentCtx is A61's rule, in A56's shape: a ctx counts while it is not
 // older than the pane's agent process; one reported before the agent
 // started is a previous agent's, and is none. With no start known, or a ctx

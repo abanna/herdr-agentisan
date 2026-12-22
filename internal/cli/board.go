@@ -99,6 +99,7 @@ func newBoardWaitCmd() *cobra.Command {
 		f       opFlags
 		after   int64
 		timeout time.Duration
+		skip    []string
 	)
 	c := &cobra.Command{
 		Use:   "wait",
@@ -111,16 +112,38 @@ func newBoardWaitCmd() *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := daemon.BoardWaitRequest{Timeout: timeout}
+			if cmd.Flags().Changed("skip") {
+				if cmd.Flags().Changed("after") {
+					return badRequest(cmd, errors.New("--skip cannot be combined with --after"))
+				}
+				req.Skip = &skip
+			}
 			if cmd.Flags().Changed("after") {
 				req.After = &after
 			}
-			return f.runOpThen(cmd, args, daemon.OpBoardWait, func() (any, error) { return req, nil }, func(data json.RawMessage) error {
+			return f.runOpThen(cmd, args, daemon.OpBoardWait, func() (any, error) { return req, nil }, func(socket string, data json.RawMessage) error {
 				var res daemon.BoardStateResult
 				if err := json.Unmarshal(data, &res); err != nil {
 					return fmt.Errorf("read the daemon's answer: %w", err)
 				}
 				if res.TimedOut {
 					return fmt.Errorf("%w: %s", ErrWaitTimedOut, timeout)
+				}
+				if req.Skip != nil {
+					prev := res.Mark
+					for _, p := range res.Posts {
+						if p.Seq <= prev || p.Seq > res.Through || p.ID == "" || p.Body == "" {
+							return errors.New("invalid wait post, not marked seen")
+						}
+						prev = p.Seq
+					}
+					if res.Project == "" || res.Reader != store.ReaderBoss || len(res.Posts) == 0 || res.Through > res.Newest || res.More == nil || *res.More < 0 {
+						return errors.New("invalid wait page, not marked seen")
+					}
+					_, err := daemon.Workforce(cmd.Context(), socket, daemon.OpBoardSeen, daemon.BoardSeenRequest{Upto: res.Through, BossProject: &res.Project})
+					if err != nil {
+						return fmt.Errorf("wait printed, seen status uncertain: %w", err)
+					}
 				}
 				return nil
 			})
@@ -129,5 +152,6 @@ func newBoardWaitCmd() *cobra.Command {
 	f.add(c, false)
 	c.Flags().Int64Var(&after, "after", 0, "answer once a post past this seq is on the board (default: your read mark)")
 	c.Flags().DurationVar(&timeout, "timeout", daemon.DefaultBoardWait, "how long to wait, at most "+daemon.MaxBoardWait.String())
+	c.Flags().StringSliceVar(&skip, "skip", nil, "boss only: skip ci_passed, approved or both and mark matching posts seen after printing")
 	return c
 }

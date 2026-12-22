@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
+	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/store"
@@ -112,7 +113,8 @@ type BoardReadResult struct {
 
 // BoardSeenRequest is board.seen's args: every post up to Upto was shown.
 type BoardSeenRequest struct {
-	Upto int64 `json:"upto"`
+	Upto        int64   `json:"upto"`
+	BossProject *string `json:"boss_project,omitempty"`
 }
 
 // BoardStateResult is board.seen's answer, and board.wait's: where the
@@ -125,6 +127,10 @@ type BoardStateResult struct {
 	Unread  int    `json:"unread"`
 	// TimedOut says no post came within the wait's timeout.
 	TimedOut bool `json:"timed_out,omitempty"`
+	// Only a filtered hit carries posts and the inspected page's cutoff.
+	Posts   []BoardPostView `json:"posts,omitempty"`
+	Through int64           `json:"through,omitempty"`
+	More    *int            `json:"more,omitempty"`
 }
 
 // BoardWaitRequest is board.wait's args: it answers once the newest post
@@ -134,6 +140,8 @@ type BoardStateResult struct {
 type BoardWaitRequest struct {
 	After   *int64        `json:"after,omitempty"`
 	Timeout time.Duration `json:"timeout,omitempty"`
+	// Skip filters from the boss mark, including an explicit empty list.
+	Skip *[]string `json:"skip,omitempty"`
 }
 
 // boardCaller is where a board op's caller runs: the team whose board it
@@ -288,6 +296,9 @@ func (b *board) seen(ctx context.Context, req BoardSeenRequest) (BoardStateResul
 	if err != nil {
 		return BoardStateResult{}, err
 	}
+	if req.BossProject != nil && (who.Reader != store.ReaderBoss || who.Project != *req.BossProject) {
+		return BoardStateResult{}, ErrNotAllowed
+	}
 	if _, err := b.st.MarkSeen(ctx, who.Project, who.Reader, req.Upto); err != nil {
 		return BoardStateResult{}, fmt.Errorf("mark %q's board seen: %w", who.Project, err)
 	}
@@ -314,6 +325,8 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		return BoardStateResult{}, fmt.Errorf("%w: a timeout of %s: want up to %s", workforce.ErrBadRequest, req.Timeout, MaxBoardWait)
 	case req.After != nil && *req.After < 0:
 		return BoardStateResult{}, fmt.Errorf("%w: after %d", workforce.ErrBadRequest, *req.After)
+	case req.Skip != nil && (req.After != nil || !notice.ValidSkip(*req.Skip)):
+		return BoardStateResult{}, fmt.Errorf("%w: skip requires distinct routine kinds and no after", workforce.ErrBadRequest)
 	}
 	timeout := req.Timeout
 	if timeout == 0 {
@@ -325,6 +338,9 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 	if err != nil {
 		return BoardStateResult{}, err
 	}
+	if req.Skip != nil && who.Reader != store.ReaderBoss {
+		return BoardStateResult{}, ErrNotAllowed
+	}
 	key := boardCaller{Reader: who.Reader, Pane: who.Pane}
 	if who.Reader == store.ReaderBoss {
 		key = boardCaller{Reader: who.Reader, Project: who.Project}
@@ -334,6 +350,13 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		close(old.(chan struct{}))
 	}
 	defer b.waits.CompareAndDelete(key, gone)
+	if req.Skip != nil {
+		res, err := b.filtered(ctx, who, *req.Skip, gone, timer.C)
+		if ctx.Err() != nil {
+			return BoardStateResult{}, ErrStopping
+		}
+		return res, err
+	}
 	for {
 		changed := b.st.BoardChanged()
 		st, err := b.state(ctx, who)

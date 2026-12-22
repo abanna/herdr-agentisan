@@ -166,6 +166,33 @@ A project's boss has one active wait across all its panes. Starting another
 ends the earlier wait with `superseded`. Each dashboard pane and each
 other project's boss keep their own waits.
 
+A boss can skip CI passes and approvals while waiting for other posts.
+
+```sh
+herdr-agentisan board wait --skip ci_passed,approved --timeout 100m
+```
+
+Choose `ci_passed`, `approved` or both on each call. Leave out any signal
+you need to act on. For example, use `--skip ci_passed` to wake on the
+first thumbs-up. Only single posts by the daemon on its own channel
+qualify. Every part of a split post wakes the boss. So does every
+`turn_ended` or `ctx_soft` notice, since either can carry a worker's
+only report. A duplicate or any kind besides `ci_passed` and `approved`
+is refused before it can replace an active wait.
+
+This wait starts at the boss's mark and refuses `--after`. It marks
+routine-only pages read and keeps waiting. On the first page with matches
+it prints those posts oldest first, then marks the page seen through
+`through`, its last inspected sequence. The counts and mark describe the
+page before that acknowledgement. `more` counts posts beyond the page.
+Run the same wait again to pick them up. Use `board peek --after 0` to
+review retained posts, paging with the last sequence returned.
+
+Exit 3 means the timeout elapsed. Restart the wait. A lost reply or failed
+output can leave matches unread. If marking seen fails after output, the
+command exits 1 and the mark is uncertain. Check it with `board peek` and
+deduplicate by post ID on retry.
+
 Direct notices post in batches of 100, with long bodies split and one
 `undelivered` post per refusal. A typed claim or undrained queue sends
 the flush to a fresh inbox row for dispatch under A74.
