@@ -714,3 +714,298 @@ func TestBoardPeekLargeEscapedReply(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []daemon.BoardPostView{}, empty.Posts)
 }
+
+type filteredPage struct {
+	Project  string
+	Mark     int64
+	Unread   int
+	TimedOut bool `json:"timed_out"`
+	Posts    []daemon.BoardPostView
+	Through  int64
+	More     *int
+}
+
+func quietPost(t *testing.T, st *store.Store) store.BoardPost {
+	t.Helper()
+	p, err := st.Post(t.Context(), store.BoardPost{Project: "ha", Channel: store.ChannelDaemon, Author: store.Daemon, Kind: "ci_passed", Body: "ok", At: boardNow})
+	require.NoError(t, err)
+	return p
+}
+
+func skipWait(timeout time.Duration) map[string]any {
+	return map[string]any{"skip": []string{"ci_passed", "approved"}, "timeout": timeout}
+}
+
+func TestFilteredWaitPreservesReview(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	p, err := st.Post(t.Context(), store.BoardPost{
+		Project: "ha", Channel: store.ChannelDaemon, Author: store.Daemon, Kind: "turn_ended", At: boardNow,
+		Body: "ha-review-1 finished a turn · ctx 44% · #104 · review #104 at 6bd6af9: 1 findings (P0 0, P1 1)",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), p.Seq)
+
+	// The old example must fail without silently consuming the only report.
+	old := map[string]any{"skip": []string{"turn_ended", "ci_passed", "approved", "ctx_soft"}, "timeout": time.Second}
+	res, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, old)
+	if assert.Error(t, err, "unsafe wait returned %+v", res) {
+		assert.Equal(t, "bad_request", refusedWith(t, err))
+	}
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	assert.False(t, got.TimedOut)
+	assert.Equal(t, p.Seq, got.Through)
+	require.NotNil(t, got.More)
+	assert.Zero(t, *got.More)
+	for _, reader := range []string{store.ReaderBoss, store.ReaderUser} {
+		state, err := st.BoardStatus(t.Context(), "ha", reader)
+		require.NoError(t, err)
+		assert.Zero(t, state.Mark, reader)
+	}
+	require.Len(t, got.Posts, 1)
+	assert.Equal(t, p.ID, got.Posts[0].ID)
+	assert.Equal(t, p.Body, got.Posts[0].Body)
+	plain, err := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, 1, plain.Unread)
+	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, got.Posts, read.Posts)
+}
+
+func TestBoardWaitRejectsTextBeforeReplacingWait(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	done := make(chan error, 1)
+	ctx := t.Context()
+	go func() {
+		_, err := daemon.Workforce(ctx, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Minute})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 5*time.Millisecond)
+	for _, kinds := range [][]string{{"turn_ended"}, {"ctx_soft"}, {"approved", "turn_ended"}, {"ci_passed", "ctx_soft"}} {
+		args := map[string]any{"skip": kinds, "timeout": 100 * time.Millisecond}
+		_, err := daemon.Workforce(ctx, socket, daemon.OpBoardWait, args)
+		if assert.Error(t, err, kinds) {
+			assert.Equal(t, "bad_request", refusedWith(t, err))
+		}
+	}
+	boardPost(t, st, "ha", "wake")
+	require.NoError(t, <-done)
+}
+
+func TestFilteredWaitKeepsWorkerText(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	var want []string
+	var last store.BoardPost
+	for _, row := range []struct{ kind, body string }{
+		{"ci_passed", "CI passed"},
+		{"turn_ended", "review #104 at 6bd6af9: no findings"},
+		{"turn_ended", "review #104 at 6bd6af9: 1 findings (P0 1, P1 0)"},
+		{"turn_ended", "review #104 at 6bd6af9: 2 findings (P0 0, P1 2)"},
+		{"ctx_soft", "please confirm the base"},
+		{"approved", "thumbs up"},
+	} {
+		p, err := st.Post(t.Context(), store.BoardPost{Project: "ha", Channel: store.ChannelDaemon, Author: store.Daemon, Kind: row.kind, Body: row.body, At: boardNow})
+		require.NoError(t, err)
+		if row.kind == "turn_ended" || row.kind == "ctx_soft" {
+			want = append(want, row.body)
+		}
+		last = p
+	}
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, last.Seq, got.Through)
+	require.Len(t, got.Posts, len(want))
+	for i, body := range want {
+		assert.Equal(t, body, got.Posts[i].Body)
+	}
+}
+
+func TestBoardWaitSkipReturnsOnlyActionablePosts(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	quietPost(t, st)
+	a := boardPost(t, st, "ha", "ask")
+	b := boardPost(t, st, "ha", "next")
+	last := quietPost(t, st)
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	require.Len(t, got.Posts, 2)
+	assert.Equal(t, a.ID, got.Posts[0].ID)
+	assert.Equal(t, b.Body, got.Posts[1].Body)
+	assert.Equal(t, last.Seq, got.Through)
+	assert.Equal(t, 4, got.Unread)
+	require.NotNil(t, got.More)
+	assert.Zero(t, *got.More)
+	state, err := st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
+	require.NoError(t, err)
+	assert.Zero(t, state.Mark)
+}
+
+func TestBoardWaitSkipAdvancesQuietPagesWithoutWaking(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	last := quietPost(t, st)
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(200*time.Millisecond))
+	require.NoError(t, err)
+	assert.True(t, got.TimedOut)
+	assert.Empty(t, got.Posts)
+	assert.Equal(t, last.Seq, got.Mark)
+	assert.Zero(t, got.Unread)
+	user, err := st.BoardStatus(t.Context(), "ha", store.ReaderUser)
+	require.NoError(t, err)
+	assert.Zero(t, user.Mark)
+	all, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{All: true})
+	require.NoError(t, err)
+	require.Len(t, all.Posts, 1)
+	assert.Equal(t, last.ID, all.Posts[0].ID)
+}
+
+func TestBoardWaitRejectsUnsafeFilters(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	boardPost(t, st, "ha", "wake")
+	for _, args := range []map[string]any{
+		{"skip": []string{"ci_passed"}, "after": 0},
+		{"skip": []string{"ctx_hard"}},
+		{"skip": []string{"ctx_ceiling"}},
+		{"skip": []string{"approved", "approved"}},
+		{"skip": []string{"future"}},
+	} {
+		_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardWait, args)
+		assert.Equal(t, "bad_request", refusedWith(t, err))
+	}
+}
+
+func TestBoardWaitWorkerCannotReadMatches(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	boardPost(t, st, "ha", "wake")
+	for _, place := range []func(context.Context, daemon.Peer) (daemon.BoardCaller, error){
+		as(theUser), func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
+			return daemon.BoardCaller{}, daemon.ErrNotAllowed
+		},
+	} {
+		socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, place)
+		_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardWait, skipWait(time.Second))
+		assert.Equal(t, "not_allowed", refusedWith(t, err))
+	}
+}
+
+func TestFilteredWaitMixedPageKeepsEveryHit(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	p := store.BoardPost{Project: "ha", Channel: store.ChannelDaemon, Author: store.Daemon, Kind: "ci_passed", At: boardNow, Body: strings.Repeat("a", store.MaxBody+1)}
+	_, err := st.PostAll(t.Context(), []store.BoardPost{p})
+	require.NoError(t, err)
+	p.Body = "team"
+	p.Channel = store.ChannelTeam
+	_, err = st.Post(t.Context(), p)
+	require.NoError(t, err)
+	p.Author, p.Channel = store.Address{Kind: store.KindWorker, ID: "w"}, store.ChannelDaemon
+	_, err = st.Post(t.Context(), p)
+	require.NoError(t, err)
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	require.Len(t, got.Posts, 4)
+	assert.True(t, strings.HasPrefix(got.Posts[0].Body, "(part 1 of 2) "))
+	assert.True(t, strings.HasPrefix(got.Posts[1].Body, "(part 2 of 2) "))
+}
+
+func TestFilteredWaitFindsHitAfter401RoutinePosts(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	batch := make([]store.BoardPost, 401)
+	for i := range batch {
+		batch[i] = store.BoardPost{Project: "ha", Channel: store.ChannelDaemon, Author: store.Daemon, Kind: "ci_passed", At: boardNow, Body: "ok"}
+	}
+	for len(batch) > 0 {
+		n := min(len(batch), 100)
+		_, err := st.PostAll(t.Context(), batch[:n])
+		require.NoError(t, err)
+		batch = batch[n:]
+	}
+	hit := boardPost(t, st, "ha", "stop")
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(4*time.Second))
+	require.NoError(t, err)
+	require.Len(t, got.Posts, 1)
+	assert.Equal(t, hit.ID, got.Posts[0].ID)
+	assert.Equal(t, int64(400), got.Mark)
+	assert.Equal(t, 2, got.Unread)
+}
+
+func TestFilteredWaitAppendBeforeSeenSurvives(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+	boardPost(t, st, "ha", "one")
+	got, err := boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	next := boardPost(t, st, "ha", "two")
+	_, err = daemon.Workforce(t.Context(), socket, daemon.OpBoardSeen, map[string]any{"upto": got.Through, "boss_project": got.Project})
+	require.NoError(t, err)
+	got, err = boardOp[filteredPage](t, socket, daemon.OpBoardWait, skipWait(time.Second))
+	require.NoError(t, err)
+	require.Len(t, got.Posts, 1)
+	assert.Equal(t, next.ID, got.Posts[0].ID)
+}
+
+func TestWaitSeenRejectsChangedPlacement(t *testing.T) {
+	t.Parallel()
+	st := boardStore(t)
+	for _, who := range []daemon.BoardCaller{theUser, {Reader: store.ReaderBoss, Project: "web"}} {
+		post := boardPost(t, st, who.Project, "stop")
+		socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(who))
+		_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardSeen, map[string]any{"upto": post.Seq, "boss_project": "ha"})
+		assert.Equal(t, "not_allowed", refusedWith(t, err))
+		state, err := st.BoardStatus(t.Context(), who.Project, who.Reader)
+		require.NoError(t, err)
+		assert.Zero(t, state.Mark)
+	}
+}
+
+func TestFilteredWaitStopsWithDaemon(t *testing.T) {
+	t.Parallel()
+	for _, end := range []string{"stop", "supersede", "post"} {
+		t.Run(end, func(t *testing.T) {
+			st := boardStore(t)
+			socket, stop, waiting := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
+			q := quietPost(t, st)
+			done := make(chan error, 1)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			go func() {
+				_, err := daemon.Workforce(ctx, socket, daemon.OpBoardWait, skipWait(time.Minute))
+				done <- err
+			}()
+			require.Eventually(t, func() bool {
+				state, err := st.BoardStatus(ctx, "ha", store.ReaderBoss)
+				return err == nil && state.Mark == q.Seq && waiting() == 1
+			}, 3*time.Second, 5*time.Millisecond)
+			boardPost(t, st, "web", "elsewhere")
+			switch end {
+			case "stop":
+				stop()
+				assert.Equal(t, "daemon_gone", refusedWith(t, <-done))
+			case "supersede":
+				_, err := daemon.Workforce(ctx, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{After: new(int64)})
+				require.NoError(t, err)
+				assert.Equal(t, "superseded", refusedWith(t, <-done))
+			case "post":
+				boardPost(t, st, "ha", "wake now")
+				require.NoError(t, <-done)
+			}
+		})
+	}
+}
