@@ -10,6 +10,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/notice"
+	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/team"
 )
 
@@ -20,7 +21,31 @@ func at(ctx string) team.Worker {
 }
 
 // defaults are every pane's thresholds, 55, 65 and 75.
-func defaults(string, string) []int { return []int{55, 65, 75} }
+func defaults(string, string, string, int64) []int { return []int{55, 65, 75} }
+
+func TestCtxWatchTwoWindowsInOneGroup(t *testing.T) {
+	t.Parallel()
+	ts := settings.Thresholds{Project: []int{55, 65, 75}, TokenCeiling: 400000}
+	w := notice.NewCtxWatch(func(_, group, agent string, size int64) []int {
+		return ts.ForWindow(group, agent, size)
+	})
+	a, b := at("40"), at("56")
+	a.Pane.CtxWindow = 1000000
+	b.ID, b.Pane.ID, b.Pane.TerminalID, b.Pane.CtxWindow = "ha-coder-2", "w1:p2", "t2", 258400
+	assert.Equal(t, []string{"ha-coder-1 ceiling 40", "ha-coder-2 soft 56"}, levels(w.Observe(teamOf(nil, a, b))))
+
+	step := func(ctx string, size int64) []notice.Crossing {
+		a.Pane.Ctx, a.Pane.CtxWindow = ctx, size
+		return w.Observe(teamOf(nil, a))
+	}
+	assert.Empty(t, step("80", 500000), "the same terminal is still above the new ceiling")
+	assert.Empty(t, step("71", 500000))
+	assert.Empty(t, step("75", 500000))
+	assert.Empty(t, step("70", 500000), "re-arm at the current ceiling less five")
+	assert.Equal(t, []string{"ha-coder-1 ceiling 75"}, levels(step("75", 500000)))
+	assert.Empty(t, step("35", 1000000))
+	assert.Equal(t, []string{"ha-coder-1 ceiling 40"}, levels(step("40", 1000000)))
+}
 
 // levels is each crossing's worker, level and ctx.
 func levels(cs []notice.Crossing) []string {
@@ -139,7 +164,7 @@ func TestCtxWatchCoversTheBoss(t *testing.T) {
 	t.Parallel()
 	boss := team.Worker{ID: "w1:p0", Pane: team.Pane{ID: "w1:p0", TerminalID: "t0", Agent: "claude", Name: "ha-boss", Ctx: "60"}}
 	asked := map[string]bool{}
-	w := notice.NewCtxWatch(func(project, group string) []int {
+	w := notice.NewCtxWatch(func(project, group, _ string, _ int64) []int {
 		asked[project+"/"+group] = true
 		if group == "" {
 			return []int{50, 70, 90}
@@ -168,7 +193,7 @@ func TestCtxWatchPerGroupThresholds(t *testing.T) {
 	qa.ID, qa.Pane.ID, qa.Pane.TerminalID = "ha-qa-1", "w1:p2", "t2"
 	m := teamOf(nil, at("45"))
 	m.Projects[0].Groups = append(m.Projects[0].Groups, team.Group{Name: "qa", Workers: []team.Worker{qa}})
-	w := notice.NewCtxWatch(func(_, group string) []int {
+	w := notice.NewCtxWatch(func(_, group, _ string, _ int64) []int {
 		if group == "qa" {
 			return []int{40, 50, 60}
 		}
