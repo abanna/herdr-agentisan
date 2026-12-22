@@ -26,6 +26,7 @@ const (
 	maxThreshold   = 100
 	// rotationPath is where a profile, or a group of one, sets them.
 	rotationPath = "rotation.thresholds"
+	tokenCapPath = "rotation.token_ceiling"
 )
 
 // merged is the outcome of merging sources, lowest first.
@@ -286,6 +287,9 @@ func (m merged) checkVerify() error {
 // checkRotation checks the project's thresholds, which the defaults always
 // set, and each group's own, where one sets them (A33).
 func (m merged) checkRotation() error {
+	if err := m.checkTokenCeiling(tokenCapPath); err != nil {
+		return err
+	}
 	if err := m.checkThresholds(rotationPath); err != nil {
 		return err
 	}
@@ -293,10 +297,22 @@ func (m merged) checkRotation() error {
 	groups, _ := v.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		path := "groups." + name + "." + rotationPath
+		if err := m.checkTokenCeiling("groups." + name + "." + tokenCapPath); err != nil {
+			return err
+		}
 		if _, ok := m.get(path); ok {
 			if err := m.checkThresholds(path); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func (m merged) checkTokenCeiling(path string) error {
+	if v, ok := m.get(path); ok {
+		if n, _ := v.(int); n <= 0 {
+			return m.invalidf(path, "want a positive token ceiling")
 		}
 	}
 	return nil
@@ -383,6 +399,9 @@ func buildProfile(name string, values map[string]any) *Profile {
 	if v, ok := lookup(values, rotationPath); ok {
 		p.Rotation.Thresholds, _ = v.([]int)
 	}
+	if v, ok := lookup(values, tokenCapPath); ok {
+		p.Rotation.TokenCeiling, _ = v.(int)
+	}
 	p.Spawn = buildSpawn(values)
 	p.Routing = deploymentOf(values)
 	p.jevEnvFile = str(routingJevEnvFilePath)
@@ -396,8 +415,10 @@ func buildProfile(name string, values map[string]any) *Profile {
 			description, _ := g["description"].(string)
 			rotation, _ := lookup(g, rotationPath)
 			thresholds, _ := rotation.([]int)
+			limit, _ := lookup(g, tokenCapPath)
+			ceiling, _ := limit.(int)
 			agent, provider, byProvider := groupAgent(g)
-			p.Groups[n] = Group{Workers: workers, Slots: slots, Agent: agent, Provider: provider, Providers: byProvider, Description: description, DescribesOnly: describesOnly(g), Rotation: Rotation{Thresholds: thresholds}}
+			p.Groups[n] = Group{Workers: workers, Slots: slots, Agent: agent, Provider: provider, Providers: byProvider, Description: description, DescribesOnly: describesOnly(g), Rotation: Rotation{Thresholds: thresholds, TokenCeiling: ceiling}}
 		}
 	}
 	if v, ok := lookup(values, "integrations"); ok {

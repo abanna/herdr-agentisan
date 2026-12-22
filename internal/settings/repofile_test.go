@@ -85,6 +85,12 @@ func TestRepoFileRefusesUserOnlyKeys(t *testing.T) {
 		"the first empty integration in name order": {
 			repoFile: "[integrations.b]\n[integrations.a]\n", path: "integrations.a",
 		},
+		"project token ceiling, dotted": {
+			repoFile: "rotation.token_ceiling = 400000\n", path: "rotation.token_ceiling", value: "400000",
+		},
+		"group token ceiling, inline": {
+			repoFile: group + "rotation = { token_ceiling = 390000 }\n", path: "groups.qa.rotation.token_ceiling", value: "390000",
+		},
 		"an empty integration before a later key": {
 			repoFile: "[spawn]\nshell_prompt = \"x\"\n[integrations.a]\n", path: "integrations.a",
 		},
@@ -260,6 +266,7 @@ func TestEveryProfileKeyIsClassified(t *testing.T) {
 		"agent.claude.command", "agent.codex.command", "groups.*.agent.claude.command",
 		"groups.*.agent.codex.command", "groups.*.agent.provider",
 		"integrations.*.token", "integrations.*.url", "repo",
+		"groups.*.rotation.token_ceiling", "rotation.token_ceiling",
 		"spawn.shell_prompt", "spawn.shell_ready_after_s", "spawn.shell_ready_keys", "verify",
 	}
 	keys := settings.ProfileKeys()

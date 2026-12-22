@@ -82,7 +82,9 @@ func (o Options) newCtxWatch() (*notice.CtxWatch, settings.RotationSettings) {
 	for _, name := range slices.Sorted(maps.Keys(rs.Unread)) {
 		o.Logger.Warn().Err(rs.Unread[name]).Str("project", name).Msg("rotation thresholds: the project's repo file is not read, so its other layers' apply until it is fixed and the daemon restarts")
 	}
-	return notice.NewCtxWatch(func(project, group string) []int { return rs.For(project).For(group) }), rs
+	return notice.NewCtxWatch(func(project, group, agent string, window int64) []int {
+		return rs.For(project).ForWindow(group, agent, window)
+	}), rs
 }
 
 func noticeConfig(c settings.NoticeConfig) notice.Config {

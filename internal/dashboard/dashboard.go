@@ -349,6 +349,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.key(tea.KeyPressMsg{Code: tea.KeyUp})
 		case tea.MouseWheelDown:
 			return m.key(tea.KeyPressMsg{Code: tea.KeyDown})
+		default:
+			return m, nil
 		}
 	}
 	return m, nil

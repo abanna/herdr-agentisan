@@ -47,6 +47,10 @@ const (
 	// reader can tell the current agent's ctx from one an agent before it in
 	// the pane left (A61): model_at dates only a report with a model.
 	CtxAtKey = "ctx_at"
+	// CtxWindowKey and CtxWindowAtKey pair the reported window in tokens
+	// with the exact ctx_at it belongs to, even across mixed hook versions.
+	CtxWindowKey   = "ctx_window"
+	CtxWindowAtKey = "ctx_window_at"
 	// MaxStatuslineBytes bounds the statusline JSON read from stdin. Claude
 	// sends a few kilobytes; the cap stops a runaway writer from growing the
 	// buffer without limit.
@@ -166,6 +170,8 @@ type Reading struct {
 	// Ctx is the context use from 0 to 100; HasCtx says there is one.
 	Ctx    int
 	HasCtx bool
+	// Window is the reported context capacity in tokens, zero if unknown.
+	Window int64
 	// Model is the model, already ValidModel's; "" when there is none.
 	Model string
 	// Session is the statusline's session_id, kept by ValidModel's rule;
@@ -281,7 +287,8 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 		Model         json.RawMessage `json:"model"`
 		SessionID     json.RawMessage `json:"session_id"`
 		ContextWindow *struct {
-			UsedPercentage *float64 `json:"used_percentage"`
+			UsedPercentage *float64        `json:"used_percentage"`
+			Size           json.RawMessage `json:"context_window_size"`
 		} `json:"context_window"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -301,6 +308,10 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 			return Reading{}, fmt.Errorf("%w: used_percentage %v is outside 0..100", ErrMalformed, pct)
 		}
 		rd.Ctx, rd.HasCtx = int(math.Round(pct)), true
+		var size int64
+		if json.Unmarshal(in.ContextWindow.Size, &size) == nil && size > 0 {
+			rd.Window = size
+		}
 	}
 	if !rd.HasCtx && rd.Model == "" {
 		return Reading{}, ErrNoContext
@@ -350,10 +361,15 @@ func push(ctx context.Context, rep Reporter, pane Pane, rd Reading, ttl time.Dur
 	if err != nil {
 		return Result{}, err
 	}
-	tokens := map[string]string{}
+	// Clear a previous window on a model-only or size-less report.
+	tokens := map[string]string{CtxWindowKey: "", CtxWindowAtKey: ""}
 	if rd.HasCtx {
 		tokens[CtxKey] = strconv.Itoa(rd.Ctx)
 		tokens[CtxAtKey] = FormatModelAt(pane.now())
+		if rd.Window > 0 {
+			tokens[CtxWindowKey] = strconv.FormatInt(rd.Window, 10)
+			tokens[CtxWindowAtKey] = tokens[CtxAtKey]
+		}
 	}
 	if rd.Model != "" {
 		tokens[ModelKey] = rd.Model
