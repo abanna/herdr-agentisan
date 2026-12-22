@@ -18,9 +18,13 @@ import (
 
 func TestMergedCoverageRetainsZeroBlocksForSubprocessOnlyPackage(t *testing.T) {
 	t.Setenv("GOWORK", "off")
-	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOFLAGS", "-buildvcs=false")
 	t.Setenv("CGO_ENABLED", "1")
 	dir := t.TempDir()
+	// A stray .git above the fixture module must not affect coverage discovery.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o700))
+	dir = filepath.Join(dir, "module")
+	require.NoError(t, os.Mkdir(dir, 0o700))
 	t.Chdir(dir)
 	for file, source := range map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.26\n",
