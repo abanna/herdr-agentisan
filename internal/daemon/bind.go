@@ -142,7 +142,7 @@ func (o Options) reconcileRow(ctx context.Context, c herdr.Client, pp paneProces
 	}
 	if o.wrote(ctx, log, st.MarkWorkerLost(ctx, r), "mark lost") {
 		log.Warn().Str("pane", r.PaneID).
-			Msg("team poll: worker lost; no pane is proven to hold it, so it binds none until the boss retires it or spawns its id again")
+			Msg("team poll: worker lost; no pane is proven to hold it, so it binds none while it is lost")
 		wrote = true
 	}
 	return wrote, nil
