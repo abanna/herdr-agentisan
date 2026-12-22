@@ -1,9 +1,13 @@
 package settings
 
 import (
+	"cmp"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/abanna/herdr-agentisan/internal/report"
 )
 
 // rotationKey is the table a profile, or a group of one, sets its
@@ -19,6 +23,9 @@ type Thresholds struct {
 	Project []int
 	// Groups are the groups that set their own, by name.
 	Groups map[string][]int
+	// TokenCeiling and group overrides inherit independently of percentages.
+	TokenCeiling int
+	groupLimits  map[string]int
 }
 
 // For is group's thresholds: its own, else the project's. The boss, in no
@@ -28,6 +35,22 @@ func (t Thresholds) For(group string) []int {
 		return ts
 	}
 	return t.Project
+}
+
+// ForWindow caps each percentage at the pane's effective ceiling. The
+// highest level wins ties, so no level at or above the ceiling fires first.
+// A missing window leaves the configured percentages unchanged.
+func (t Thresholds) ForWindow(group, agent string, window int64) []int {
+	ts := t.For(group)
+	limit := cmp.Or(t.groupLimits[group], t.TokenCeiling)
+	tokens, window := report.ContextScale(agent, int64(limit), window)
+	if len(ts) != thresholdCount || limit <= 0 || tokens >= window {
+		return ts
+	}
+	scaled := new(big.Int).Mul(big.NewInt(tokens), big.NewInt(100))
+	pct := int(scaled.Quo(scaled, big.NewInt(window)).Int64())
+	ceiling := min(ts[2], max(1, pct))
+	return []int{min(ts[0], ceiling), min(ts[1], ceiling), ceiling}
 }
 
 // RotationSettings are every project's thresholds, and the thresholds of a
@@ -115,8 +138,9 @@ func Rotations(opts LoadOptions) (RotationSettings, error) {
 // thresholdsOf reads the thresholds from a checked merge.
 func thresholdsOf(m merged) Thresholds {
 	p := buildProfile("", m.values)
-	t := Thresholds{Project: p.Rotation.Thresholds}
+	t := Thresholds{Project: p.Rotation.Thresholds, TokenCeiling: p.Rotation.TokenCeiling, groupLimits: make(map[string]int, len(p.Groups))}
 	for name, g := range p.Groups {
+		t.groupLimits[name] = g.Rotation.TokenCeiling
 		if g.Rotation.Thresholds != nil {
 			if t.Groups == nil {
 				t.Groups = map[string][]int{}
