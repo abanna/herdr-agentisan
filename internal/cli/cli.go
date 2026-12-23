@@ -302,7 +302,7 @@ func newReportTurnCmd() *cobra.Command {
 			// UserPromptSubmit hook's stdout to the prompt, so a failure goes
 			// to the debug log.
 			if err != nil {
-				logger.Debug().Err(err).Str("pane", pane.PaneID).Ints("lineage", lineage.PIDs()).Msg("report turn: nothing reported")
+				logger.Debug().Err(err).Str("pane", pane.PaneID).Ints("lineage", lineage.PIDs()).Msg("report turn: ended with an error")
 				return nil
 			}
 			logger.Debug().Str("pane", pane.PaneID).Str("reported_to", res.PaneID).
