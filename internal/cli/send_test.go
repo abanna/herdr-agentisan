@@ -3,9 +3,12 @@ package cli_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -199,12 +202,129 @@ func TestSendReportsNoAnswer(t *testing.T) {
 	assert.Contains(t, <-asked, `"body":"done: #75"`)
 }
 
-// TestSendHelp: --help names the command's shape and its one flag.
+func TestSendFileQueuesOnlyTheReference(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnvWith(t, paneHerdr("w14:p1"))
+	const reply = `{"ok":true,"data":{"state":"queued","id":"01J"}}`
+	sent := fakeDaemon(t, e, reply)
+	path := filepath.Join(t.TempDir(), "brief one.md")
+	data := []byte("PRIVATE" + strings.Repeat("x", 8326-7))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	out, err := runStdin(t, e.lookup(map[string]string{"HERDR_PANE_ID": "w14:p1"}), "", "send", "boss", "--file", path)
+	require.NoError(t, err, out)
+	assert.JSONEq(t, reply, out)
+	require.Len(t, sent, 1)
+	wire := <-sent
+	assert.NotContains(t, wire, "PRIVATE")
+	var req struct {
+		Op   string         `json:"op"`
+		Args map[string]any `json:"args"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(wire), &req))
+	assert.Equal(t, "send", req.Op)
+	assert.Equal(t, map[string]any{
+		"to":          "boss",
+		"caller_pane": "w14:p1",
+		"body":        fmt.Sprintf(`File {"path":%q,"bytes":8326,"sha256":"%x"}`, path, sha256.Sum256(data)),
+	}, req.Args)
+}
+
+func TestSendFileKeepsSavedIDAfterTooLarge(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnvWith(t, paneHerdr("w14:p1"))
+	lookup := e.lookup(map[string]string{"HERDR_PANE_ID": "w14:p1"})
+	const id = "01J00000000000000000000001"
+	const reply = `{"ok":true,"data":{"id":"` + id + `","state":"queued","to":{"kind":"worker","id":"ha-coder-2"},"from":{"kind":"boss","id":"ha-boss"}}}`
+	sent := fakeDaemon(t, e, reply)
+	body := "PRIVATE" + strings.Repeat("x", store.MaxBody)
+	for _, arg := range []string{body, "-"} {
+		out, err := runStdin(t, lookup, body, "send", "--message-id", id, "--", "ha-coder-2", arg)
+		require.Error(t, err)
+		refusal := oneJSONObject(t, out)["error"].(map[string]any)
+		assert.Equal(t, "too_large", refusal["code"])
+		assert.Contains(t, refusal["message"], "herdr-agentisan send <to> --file <path>")
+		assert.NotContains(t, out, "PRIVATE")
+	}
+	require.Empty(t, sent)
+	path := filepath.Join(t.TempDir(), "shared brief")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	out, err := runStdin(t, lookup, "", "send", "--message-id", id, "--file", path, "--", "ha-coder-2")
+	require.NoError(t, err, out)
+	assert.JSONEq(t, reply, out)
+	require.Len(t, sent, 1)
+	ref := fmt.Sprintf(`File {"path":%q,"bytes":%d,"sha256":"%x"}`, path, len(body), sha256.Sum256([]byte(body)))
+	assert.JSONEq(t, fmt.Sprintf(`{"v":1,"op":"send","args":{"to":"ha-coder-2","message_id":%q,"caller_pane":"w14:p1","body":%q}}`, id, ref), <-sent)
+}
+
+func TestSendTooLargeNamesFileCommand(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	asked := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
+	body := "PRIVATE" + strings.Repeat("x", store.MaxBody)
+	for arg, reason := range map[string]string{
+		body: "message body too large",
+		"-":  "the body on stdin is over 8192 bytes",
+	} {
+		out, err := runStdin(t, e.lookup(nil), body, "send", "boss", arg)
+		require.Error(t, err)
+		refusal := oneJSONObject(t, out)["error"].(map[string]any)
+		assert.Equal(t, "too_large", refusal["code"])
+		assert.Contains(t, refusal["message"], reason)
+		assert.Contains(t, refusal["message"], "original")
+		assert.Contains(t, refusal["message"], "herdr-agentisan send <to> --file <path>")
+		assert.NotContains(t, out, "PRIVATE")
+	}
+	assert.Empty(t, asked)
+}
+
+func TestSendFileRejectsAmbiguousInputBeforeAsking(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	asked := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
+	path := filepath.Join(t.TempDir(), "brief")
+	require.NoError(t, os.WriteFile(path, []byte("PRIVATE"), 0o600))
+	for _, args := range [][]string{
+		{"send", "--file", path},
+		{"send", "", "--file", path},
+		{"send", "boss", "--file="},
+		{"send", "boss", "--file", path, "--file", path},
+		{"send", "boss", "-", "--file", path},
+		{"send", "boss", "text", "--file", path},
+		{"send", "boss", "--file", path + ".missing"},
+		{"send", "boss", "--file", path, "--message-id="},
+		{"send", "boss", "--file", path, "--message-id", "bad"},
+	} {
+		out, err := runStdin(t, e.lookup(nil), "stdin", args...)
+		require.Error(t, err, args)
+		refusal := oneJSONObject(t, out)["error"].(map[string]any)
+		assert.Equal(t, "bad_request", refusal["code"])
+		assert.NotContains(t, refusal["message"], "unknown flag")
+		assert.NotContains(t, out, "PRIVATE")
+	}
+	assert.Empty(t, asked)
+}
+
+func TestSendFileChecksFileBeforeInvalidID(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	asked := fakeDaemon(t, e, `{"ok":true,"data":{}}`)
+	path := filepath.Join(t.TempDir(), "missing")
+	out, err := runStdin(t, e.lookup(nil), "", "send", "--message-id", "bad", "--file", path, "--", "boss")
+	require.Error(t, err)
+	refusal := oneJSONObject(t, out)["error"].(map[string]any)
+	assert.Equal(t, "bad_request", refusal["code"])
+	assert.Contains(t, refusal["message"], path)
+	assert.Empty(t, asked)
+}
+
+// TestSendHelp names both forms and their flags.
 func TestSendHelp(t *testing.T) {
 	t.Parallel()
 	e := newDaemonEnv(t)
 	out, err := runStdin(t, e.lookup(nil), "", "send", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, out, "herdr-agentisan send <to> <body|->")
+	assert.Contains(t, out, "herdr-agentisan send <to> --file <path>")
+	assert.Contains(t, out, "--message-id")
 	assert.Contains(t, out, "--state-dir")
 }
