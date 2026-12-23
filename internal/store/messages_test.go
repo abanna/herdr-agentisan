@@ -635,3 +635,40 @@ func TestULID(t *testing.T) {
 	_, err = store.NewULID(time.UnixMilli(1<<48), strings.NewReader(strings.Repeat("\x00", 10)))
 	require.ErrorIs(t, err, store.ErrInvalid, "past the 48-bit millisecond")
 }
+
+func TestMessageWritesKeepAnUnstampedPreEpochTime(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	created := time.Unix(0, -2).UTC()
+	earlier := time.Unix(0, -3).UTC()
+	later := time.Unix(0, -1).UTC()
+	backdate := func(id string) {
+		t.Helper()
+		// SQL can hold a pre-1970 time even though a ULID cannot be made then.
+		_, err := store.DB(s).ExecContext(t.Context(), "UPDATE messages SET created_at = ?, updated_at = ? WHERE id = ?", created.UnixNano(), created.UnixNano(), id)
+		require.NoError(t, err)
+	}
+	m, _, err := s.Notify(t.Context(), boss, t1, func(string) (string, bool) { return "old line", true })
+	require.NoError(t, err)
+	backdate(m.ID)
+	got, appended, err := s.Notify(t.Context(), boss, later, func(q string) (string, bool) { return q + "\nnew line", true })
+	require.NoError(t, err)
+	require.True(t, appended)
+	assert.Equal(t, later, got.UpdatedAt, "append keeps the write time")
+
+	require.Equal(t, m.ID, claim(t, s, boss).ID)
+	require.NoError(t, s.Requeue(t.Context(), m.ID, "agent_not_ready", earlier))
+	got, err = s.Message(t.Context(), m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, created, got.UpdatedAt, "requeue keeps the creation time")
+
+	seedWorker(t, s, "w", "w14:p2", 1)
+	toWorker := send(t, s, worker("w"), boss, "to the worker")
+	backdate(toWorker.ID)
+	retire(t, s, "w")
+	returned, err := s.ReturnToBoss(t.Context(), "w", "agentisan", boss, earlier)
+	require.NoError(t, err)
+	require.Len(t, returned, 1)
+	require.Equal(t, toWorker.ID, returned[0].ID)
+	assert.Equal(t, created, returned[0].UpdatedAt, "return keeps the creation time")
+}
