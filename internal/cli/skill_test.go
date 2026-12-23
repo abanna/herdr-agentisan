@@ -16,6 +16,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/cli"
 	"github.com/abanna/herdr-agentisan/internal/daemon"
+	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/skillinstall"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/workforce"
@@ -41,6 +42,31 @@ func TestSkillInstall(t *testing.T) {
 	require.ErrorIs(t, err, skillinstall.ErrOccupied)
 	_, err = run(t, "skill", "install")
 	require.Error(t, err)
+}
+
+func TestSkillLeavesTheFileTools(t *testing.T) {
+	t.Parallel()
+	page, err := skills.FS.ReadFile("herdr-workforce/SKILL.md")
+	require.NoError(t, err)
+	front, _, ok := strings.Cut(string(page), "\n---\n")
+	require.True(t, ok && strings.HasPrefix(front, "---\nname: herdr-workforce\n"))
+	assert.NotContains(t, front, "disallowed-tools")
+	shift := skillSection(t, "## Hand off your own session (D7, A7)")
+	assert.Contains(t, shift, "blocks no tool")
+	assert.Regexp(t, "Use your file tools.*briefs.*checkpoints", strings.Join(strings.Fields(shift), " "))
+}
+
+func TestSkillAsksWhatALeavingWorkerLeaves(t *testing.T) {
+	t.Parallel()
+	_, step, ok := strings.Cut(skillSection(t, "## Shrink the team"), "\n3. ")
+	require.True(t, ok)
+	step, _, ok = strings.Cut(step, "\n4. Run `worker retire")
+	require.True(t, ok)
+	before, _, ok := strings.Cut(step, "`herdr-agentisan handoff ready`")
+	require.True(t, ok)
+	before = strings.Join(strings.Fields(before), " ")
+	assert.Regexp(t, "checkpoint.*every file.*scratch path.*only copy.*running", before)
+	assert.Regexp(t, "Before either.*marks ready.*retires.*pane-dependent.*finished.*safely handed off", before)
 }
 
 // skillSection is SKILL.md's section under heading, up to the next "## ".
@@ -112,6 +138,42 @@ func TestSkillBoardLoopSkipsASeqSeenBefore(t *testing.T) {
 	assert.NotContains(t, string(page), "#a-lost-board-read")
 	assert.NotContains(t, string(page), "the mark is written before the answer")
 	assert.Equal(t, 2, strings.Count(strings.Join(strings.Fields(string(page)), " "), "marked nothing"), "said in the loop and its table alone, each behind the check")
+}
+
+func TestSkillTeachesTheFilteredWait(t *testing.T) {
+	t.Parallel()
+	loop, _, _ := strings.Cut(skillSection(t, "### The loop"), "\n### ")
+	loop = strings.Join(strings.Fields(loop), " ")
+	assert.Regexp(t, "exit 0 with `--skip`[^.]*data[.]posts[^.]*no `board read`", loop)
+	assert.Regexp(t, "plain wait[^.]*board read[^.]*more.*Restart the same wait", loop)
+	assert.Regexp(t, "lose the output[^.]*--skip[^.]*board peek", loop)
+	assert.Regexp(t, "--skip` exits 1[^.]*ok[^.]*act on its posts", loop)
+	result := skillSection(t, "### Read the result")
+	assert.Regexp(t, "[|] 0 [|].*--skip.*data[.]posts.*board read.*Restart the same wait", result)
+	assert.Regexp(t, "[|] 1 [|].*--skip.*ok.*act on them", result)
+	page, _, _ := strings.Cut(skillSection(t, "### Run the wait"), "\n### ")
+	run := strings.Join(strings.Fields(page), " ")
+	assert.Regexp(t, "Only the boss.*Leave out a kind.*Messages.*split posts.*turn_ended.*ctx_soft.*always wake", run)
+	assert.Regexp(t, "data[.]posts.*no `board read`.*Restart the same wait", run)
+	assert.Regexp(t, "data[.]more.*may skip", run)
+	assert.Regexp(t, "skipped posts.*board peek.*bad_request.*run the plain wait", run)
+	m := regexp.MustCompile("(?m)^herdr-agentisan (board wait .*--skip.*)$").FindStringSubmatch(page)
+	require.Len(t, m, 2, "the page gives no wait that skips routine posts, so every CI pass wakes its boss")
+	e := newDaemonEnvWith(t, failingHerdr)
+	sent := fakeDaemon(t, e, waitHit)
+	_, _, err := runOut(t, e.lookup(nil), strings.Fields(m[1])...)
+	require.NoError(t, err)
+	require.Len(t, sent, 2, "the wait, then its own mark")
+	var wait struct {
+		Op   string                  `json:"op"`
+		Args daemon.BoardWaitRequest `json:"args"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(<-sent), &wait))
+	assert.Equal(t, daemon.OpBoardWait, wait.Op)
+	require.NotNil(t, wait.Args.Skip)
+	assert.ElementsMatch(t, []string{"ci_passed", "approved"}, *wait.Args.Skip)
+	assert.True(t, notice.ValidSkip(*wait.Args.Skip), "the daemon refuses %v", *wait.Args.Skip)
+	assert.Contains(t, <-sent, daemon.OpBoardSeen)
 }
 
 // oldBoardReadHelp is board read's help at 202a781, the last build whose
