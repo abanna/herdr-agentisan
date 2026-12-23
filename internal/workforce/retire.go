@@ -73,8 +73,9 @@ type target struct {
 // logical id or a pane id. A live row's id names the pane herdr lists with
 // the row's terminal, since the row decides who a worker is (A35); a row
 // bound to no pane is retired with nothing closed. A worker's tab label
-// names its agent pane only for an id no live row has. Whichever names the
-// pane, the row bound to its terminal is the one retired, and a pane in a
+// names its agent pane only for an id no live row has, and is refused while a
+// recorded worker is in that tab (ErrUnknownWorker, #254). A pane id retires
+// the row bound to the pane's terminal, and a pane in a
 // team's <short>-boss tab is refused (ErrNotAWorker), as is AfterHandoff
 // for a debugger's row bound to a pane, which can write no handoff
 // (ErrBadRequest). With AfterHandoff it first waits, without the workforce
@@ -506,6 +507,9 @@ func (s *Service) resolveTarget(ctx context.Context, name string) (target, *Reti
 		return target{}, nil, fmt.Errorf("read worker %s: %w", name, err)
 	}
 	pane, byLabel := workerPane(name, teams, l)
+	if p, ok := boundInTab(pane.TabID, l, bound); byLabel && ok {
+		return target{}, nil, fmt.Errorf("%w: %q is only a tab's label, and that tab holds %s on pane %s; retire a worker by its own id, or a pane by its pane id", ErrUnknownWorker, name, bound[p.TerminalID], p.PaneID)
+	}
 	if !byLabel {
 		pane, err = s.paneByID(ctx, name, l)
 		if errors.Is(err, ErrUnknownWorker) && slices.ContainsFunc(pending, func(h store.Handoff) bool { return h.NewPane == name }) {
@@ -579,6 +583,15 @@ func workerPane(id string, teams []settings.Team, l layout) (herdr.PaneInfo, boo
 		}
 	}
 	return herdr.PaneInfo{}, false
+}
+
+// boundInTab is the first pane in tab that a live row binds.
+func boundInTab(tab string, l layout, bound map[string]string) (herdr.PaneInfo, bool) {
+	i := slices.IndexFunc(l.Panes, func(p herdr.PaneInfo) bool { return p.TabID == tab && bound[p.TerminalID] != "" })
+	if i < 0 {
+		return herdr.PaneInfo{}, false
+	}
+	return l.Panes[i], true
 }
 
 // waitHandoff waits for the handoff token of the pane with tg's terminal

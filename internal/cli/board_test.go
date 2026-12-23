@@ -30,9 +30,9 @@ func TestBoardAsksTheDaemon(t *testing.T) {
 		exit  int
 	}{
 		"peek":                {args: []string{"board", "peek", "--after", "7", "--limit", "3"}, reply: `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[]}}`, sent: `{"v":1,"op":"board.peek","args":{"after":7,"limit":3}}`},
-		"read":                {args: []string{"board", "read"}, reply: read, sent: `{"v":1,"op":"board.read","args":{"limit":50}}`},
+		"read":                {args: []string{"board", "read"}, reply: read, sent: `{"v":1,"op":"board.peek","args":{"limit":50}}`},
 		"read all":            {args: []string{"board", "read", "--all", "--limit", "5"}, reply: read, sent: `{"v":1,"op":"board.read","args":{"limit":5,"all":true}}`},
-		"read, refused":       {args: []string{"board", "read"}, reply: refused, sent: `{"v":1,"op":"board.read","args":{"limit":50}}`, exit: 1},
+		"read, refused":       {args: []string{"board", "read"}, reply: refused, sent: `{"v":1,"op":"board.peek","args":{"limit":50}}`, exit: 1},
 		"wait":                {args: []string{"board", "wait"}, reply: woke, sent: `{"v":1,"op":"board.wait","args":{"timeout":1800000000000}}`},
 		"wait after a seq":    {args: []string{"board", "wait", "--after", "3", "--timeout", "10s"}, reply: woke, sent: `{"v":1,"op":"board.wait","args":{"after":3,"timeout":10000000000}}`},
 		"wait after 0, given": {args: []string{"board", "wait", "--after", "0"}, reply: woke, sent: `{"v":1,"op":"board.wait","args":{"after":0,"timeout":1800000000000}}`},
@@ -215,6 +215,7 @@ func TestWaitNeverMarksInvalidReplies(t *testing.T) {
 	for _, reply := range []string{
 		strings.Replace(waitHit, `"through":7`, `"through":9`, 1),
 		strings.Replace(waitHit, `"seq":6`, `"seq":5`, 1),
+		strings.Replace(waitHit, `"seq":6`, `"seq":8`, 1),
 		strings.Replace(waitHit, `"boss"`, `"user"`, 1),
 		`{"ok":true,"data":{"project":"ha","reader":"boss","through":7,"posts":[]}}`,
 	} {
@@ -231,4 +232,163 @@ func TestWaitNeverMarksInvalidReplies(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, out, "bad_request")
 	assert.Empty(t, sent)
+}
+
+const readPage = `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[{"seq":6,"id":"p","body":"help"},{"seq":8,"id":"q","body":"done"}],"more":1,"mark":5,"newest":9,"after":5}}`
+
+// TestBoardReadMarksOnlyAfterOutput (A81, #271): board read asks for the
+// unread posts, which moves no mark, prints them, and only then marks them,
+// through the last seq it printed, not the newest. A lost answer or a failed
+// print marks nothing. A mark that fails, or whose answer is lost, leaves the
+// printed answer alone on stdout, and the command says so and exits 1.
+func TestBoardReadMarksOnlyAfterOutput(t *testing.T) {
+	t.Parallel()
+	const (
+		peek     = `{"v":1,"op":"board.peek","args":{"limit":50}}`
+		bossSeen = `{"v":1,"op":"board.seen","args":{"upto":8,"boss_project":"ha"}}`
+		seen     = `{"ok":true,"data":{"project":"ha","reader":"boss","mark":8,"newest":9,"unread":1}}`
+		refused  = `{"ok":false,"error":{"code":"not_allowed","message":"not this board's boss"}}`
+	)
+	userPage := strings.Replace(readPage, `"boss"`, `"user"`, 1)
+	for name, tc := range map[string]struct {
+		page, seen string // the daemon's answers; "" hangs up
+		broken     bool   // stdout takes nothing
+		cancel     bool   // the command is cancelled as it prints
+		sent       []string
+		fails      string // in the command's error; "" for exit 0
+	}{
+		"ok":                       {page: readPage, seen: seen, sent: []string{peek, bossSeen}},
+		"the user names the team":  {page: userPage, seen: strings.Replace(seen, `"boss"`, `"user"`, 1), sent: []string{peek, `{"v":1,"op":"board.seen","args":{"upto":8,"user_project":"ha"}}`}},
+		"lost answer":              {sent: []string{peek}, fails: "daemon_no_answer"},
+		"broken stdout":            {page: readPage, seen: seen, broken: true, sent: []string{peek}, fails: "stderr is gone"},
+		"cancelled after printing": {page: readPage, seen: seen, cancel: true, sent: []string{peek}, fails: "seen status uncertain"},
+		"mark refused":             {page: readPage, seen: refused, sent: []string{peek, bossSeen}, fails: "seen status uncertain"},
+		"the user's mark refused":  {page: userPage, seen: refused, sent: []string{peek, `{"v":1,"op":"board.seen","args":{"upto":8,"user_project":"ha"}}`}, fails: "seen status uncertain"},
+		"mark's answer lost":       {page: readPage, sent: []string{peek, bossSeen}, fails: "seen status uncertain"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, failingHerdr)
+			sent := fakeDaemonWith(t, e, func(request string) string {
+				if strings.Contains(request, "board.seen") {
+					return tc.seen
+				}
+				return tc.page
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := &waitOutput{cancel: func() {}}
+			if tc.cancel {
+				out.cancel = cancel
+			}
+			root := cli.Root()
+			root.SetOut(out)
+			if tc.broken {
+				root.SetOut(failingWriter{})
+			}
+			root.SetArgs([]string{"board", "read"})
+			err := root.ExecuteContext(cli.WithLookupEnv(ctx, e.lookup(nil)))
+			if tc.fails == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.fails)
+				assert.Equal(t, 1, cli.ExitCode(err))
+			}
+			require.Len(t, sent, len(tc.sent))
+			for _, want := range tc.sent {
+				assert.JSONEq(t, want, <-sent)
+			}
+			if tc.page != "" && !tc.broken {
+				assert.JSONEq(t, tc.page, out.String(), "the printed answer stands")
+				oneJSONObject(t, out.String())
+			}
+		})
+	}
+}
+
+// TestBoardReadNeverMarksFirstOnAnOlderDaemon (A81, #271): whatever an older
+// daemon refuses, this command never sends it the read that marks before it
+// answers, so nothing is marked that was not printed.
+func TestBoardReadNeverMarksFirstOnAnOlderDaemon(t *testing.T) {
+	t.Parallel()
+	refusal := func(code string) string {
+		return `{"ok":false,"error":{"code":"` + code + `","message":"an older daemon"}}`
+	}
+	for name, tc := range map[string]struct {
+		page, seen string
+		asked      int
+		fails      string
+	}{
+		"no boss_project before #296":       {page: readPage, seen: refusal("bad_request"), asked: 2, fails: "seen status uncertain"},
+		"no peek from the mark before #276": {page: refusal("bad_request"), asked: 1, fails: "bad_request"},
+		"no peek before #257":               {page: refusal("unknown_op"), asked: 1, fails: "unknown_op"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, failingHerdr)
+			sent := fakeDaemonWith(t, e, func(request string) string {
+				if strings.Contains(request, "board.seen") {
+					return tc.seen
+				}
+				return tc.page
+			})
+			out, _, err := runOut(t, e.lookup(nil), "board", "read")
+			require.ErrorContains(t, err, tc.fails)
+			assert.JSONEq(t, tc.page, out)
+			require.Len(t, sent, tc.asked)
+			for range tc.asked {
+				assert.NotContains(t, <-sent, "board.read")
+			}
+		})
+	}
+}
+
+// TestBoardReadMarksNothingOnAnEmptyPage (A81): with no unread post there is
+// nothing to mark, and --all, which prints read posts too, marks none.
+func TestBoardReadMarksNothingOnAnEmptyPage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		args        []string
+		reply, sent string
+	}{
+		"no unread post": {[]string{"board", "read"}, `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[],"more":0,"mark":4,"newest":4,"after":4}}`, `{"v":1,"op":"board.peek","args":{"limit":50}}`},
+		"--all":          {[]string{"board", "read", "--all"}, readPage, `{"v":1,"op":"board.read","args":{"limit":50,"all":true}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, failingHerdr)
+			sent := fakeDaemon(t, e, tc.reply)
+			out, _, err := runOut(t, e.lookup(nil), tc.args...)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.reply, out)
+			require.Len(t, sent, 1, "no board.seen")
+			assert.JSONEq(t, tc.sent, <-sent)
+		})
+	}
+}
+
+// TestBoardReadNeverMarksAnInvalidPage: a page that is not unread posts in
+// order is printed, and marked by none of its seqs.
+func TestBoardReadNeverMarksAnInvalidPage(t *testing.T) {
+	t.Parallel()
+	for name, reply := range map[string]string{
+		"at the mark":     strings.Replace(readPage, `"seq":6`, `"seq":5`, 1),
+		"out of order":    strings.Replace(readPage, `"seq":6`, `"seq":8`, 1),
+		"past the newest": strings.Replace(readPage, `"newest":9`, `"newest":7`, 1),
+		"no id":           strings.Replace(readPage, `"id":"p"`, `"id":""`, 1),
+		"no project":      strings.Replace(readPage, `"project":"ha"`, `"project":""`, 1),
+		"no such reader":  strings.Replace(readPage, `"boss"`, `"worker"`, 1),
+		"no body":         strings.Replace(readPage, `"body":"help"`, `"body":""`, 1),
+		"a negative more": strings.Replace(readPage, `"more":1`, `"more":-1`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, failingHerdr)
+			sent := fakeDaemon(t, e, reply)
+			out, _, err := runOut(t, e.lookup(nil), "board", "read")
+			require.ErrorContains(t, err, "not marked seen")
+			assert.JSONEq(t, reply, out)
+			assert.Len(t, sent, 1)
+		})
+	}
 }

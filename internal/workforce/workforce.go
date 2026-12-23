@@ -406,6 +406,37 @@ func (s *Service) profile(project string) (*settings.Profile, error) {
 	return res.Profile, nil
 }
 
+// recorded resolves a team as its slots count it (#254): each pane a live
+// row of the team binds is in its row's group, wherever its tab is, even with
+// no workspace for the team. A pane any live row binds, another team's too, is
+// not in its tab's group. The boss's place keeps every pane in its tab.
+type recorded struct {
+	team.Tabs
+	rows []store.Worker
+}
+
+// Resolve places the panes as Tabs does, then the recorded workers.
+func (r recorded) Resolve(l team.Layout) team.Resolution {
+	bound, group := team.Bindings(r.rows), map[string]string{}
+	for _, w := range r.rows {
+		if w.Project == r.Project && bound[w.TerminalID] == w.LogicalID {
+			group[w.TerminalID] = w.Group
+		}
+	}
+	out := r.Tabs.Resolve(l)
+	for i, pl := range out.Places {
+		if !pl.Boss {
+			out.Places[i].Panes = slices.DeleteFunc(pl.Panes, func(p herdr.PaneInfo) bool { return bound[p.TerminalID] != "" })
+		}
+	}
+	for _, p := range l.Panes {
+		if g := group[p.TerminalID]; g != "" {
+			out.Places = append(out.Places, team.Place{Project: r.Project, Group: g, Target: team.Target{WorkspaceID: p.WorkspaceID}, Panes: []herdr.PaneInfo{p}})
+		}
+	}
+	return out
+}
+
 // state is one tabs team as an op finds it.
 type state struct {
 	team    settings.Team
@@ -465,7 +496,7 @@ func (s *Service) stateOf(ctx context.Context, t settings.Team, p *settings.Prof
 	}
 	st := state{team: t, profile: p, layout: l, reserved: reserved}
 	st.workspace, _ = st.resolver().Workspace(l.Workspaces)
-	m := team.Build(l.Layout, st.resolver(), rows)
+	m := team.Build(l.Layout, recorded{st.resolver(), rows}, rows)
 	if i := slices.IndexFunc(m.Projects, func(pr team.Project) bool { return pr.Name == t.Project }); i >= 0 {
 		st.model = m.Projects[i]
 	}

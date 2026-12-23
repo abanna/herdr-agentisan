@@ -89,15 +89,15 @@ func TestSpawnLaunchesWhatRoutingChose(t *testing.T) {
 		reason                            routing.Reason
 	}{
 		"a coder, on Claude": {
-			group: "coder", count: 2, kind: "claude", role: "coder", binding: "claude_mid", model: "claude-sonnet-5-5", reason: routing.ReasonTaskNotFound,
+			group: "coder", count: 2, kind: "claude", role: "coder", binding: "claude_mid", model: "claude-sonnet-5-6", reason: routing.ReasonTaskNotFound,
 			args: func(id string) []any {
-				return withHooksAny("--model", "claude-sonnet-5-5", "--effort", "high", "--name", id)
+				return withHooksAny("--model", "claude-sonnet-5-6", "--effort", "high", "--name", id)
 			},
 		},
 		"qa takes pre_check's binding": {
-			group: "qa", count: 1, kind: "claude", role: "pre_check", binding: "claude_mid", model: "claude-sonnet-5-5",
+			group: "qa", count: 1, kind: "claude", role: "pre_check", binding: "claude_mid", model: "claude-sonnet-5-6",
 			args: func(id string) []any {
-				return withHooksAny("--model", "claude-sonnet-5-5", "--effort", "high", "--name", id)
+				return withHooksAny("--model", "claude-sonnet-5-6", "--effort", "high", "--name", id)
 			},
 		},
 		"review, on Codex": {
@@ -148,7 +148,7 @@ func TestSpawnLaunchesWhatRoutingChose(t *testing.T) {
 // whose binding facts and overrides are in that version (A50).
 func TestSpawnDecidesByTheResolvedPolicy(t *testing.T) {
 	t.Parallel()
-	f, rec := routedFixture(t, routingOn+"\n[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-6\"\n\n[routing.overrides]\nresearcher = \"claude_small\"\n")
+	f, rec := routedFixture(t, routingOn+"\n[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-5\"\n\n[routing.overrides]\nresearcher = \"claude_small\"\n")
 
 	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1})
 	require.NoError(t, err)
@@ -163,7 +163,7 @@ func TestSpawnDecidesByTheResolvedPolicy(t *testing.T) {
 	require.NotNil(t, d)
 	assert.Equal(t, resolved.Version(), d.PolicyVersion)
 	assert.NotEqual(t, plain.Version(), d.PolicyVersion, "the facts and the override are in it")
-	assert.Equal(t, "claude-sonnet-5-6", d.ModelID)
+	assert.Equal(t, "claude-sonnet-5-5", d.ModelID)
 }
 
 // TestSpawnTakesTheBossOverride: --model names a binding the role allows, by
@@ -171,17 +171,17 @@ func TestSpawnDecidesByTheResolvedPolicy(t *testing.T) {
 // the boss's override, and the role's default is not asked for.
 func TestSpawnTakesTheBossOverride(t *testing.T) {
 	t.Parallel()
-	for _, model := range []string{"claude_strong", "claude-opus-5-5"} {
+	for _, model := range []string{"claude_strong", "claude-opus-5-6"} {
 		t.Run(model, func(t *testing.T) {
 			t.Parallel()
 			f, rec := routedFixture(t, routingOn)
 
 			res, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1, Model: model, Effort: "xhigh"})
 			require.NoError(t, err)
-			assert.Equal(t, withHooksAny("--model", "claude-opus-5-5", "--effort", "xhigh", "--name", "ha-coder-1"), f.h.params("agent.start")[0]["args"])
+			assert.Equal(t, withHooksAny("--model", "claude-opus-5-6", "--effort", "xhigh", "--name", "ha-coder-1"), f.h.params("agent.start")[0]["args"])
 			assert.Equal(t, routing.ReasonNone, res.Workers[0].FallbackReason, "an override is no fallback")
 			assert.Equal(t, &store.Routing{
-				Role: "coder", Provider: "claude", Binding: "claude_strong", ModelID: "claude-opus-5-5", Effort: "xhigh",
+				Role: "coder", Provider: "claude", Binding: "claude_strong", ModelID: "claude-opus-5-6", Effort: "xhigh",
 				OverrideBinding: "claude_strong", OverrideBy: "boss", OverrideEffort: "xhigh", PolicyVersion: rec.all()[0].Decision.PolicyVersion,
 			}, routingOf(t, f, "ha-coder-1"))
 		})
@@ -449,8 +449,8 @@ func TestUpLaunchesWhatRoutingChose(t *testing.T) {
 	t.Parallel()
 	f, rec := routedFixture(t, strings.Replace(routingOn, "groups.review]\nworkers = 0", "groups.review]\nworkers = 1", 1))
 	want := map[string]upRouting{
-		"coder":  {"claude", "coder", "claude_mid", "claude-sonnet-5-5", routing.ReasonTaskNotFound},
-		"qa":     {"claude", "pre_check", "claude_mid", "claude-sonnet-5-5", ""},
+		"coder":  {"claude", "coder", "claude_mid", "claude-sonnet-5-6", routing.ReasonTaskNotFound},
+		"qa":     {"claude", "pre_check", "claude_mid", "claude-sonnet-5-6", ""},
 		"review": {"codex", "code_review", "codex_strong", "gpt-6.2-sol", ""},
 	}
 
@@ -564,7 +564,7 @@ func TestUpRoutesOnTheConfigurationItLocked(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Workers, 3)
 	for _, s := range f.h.params("agent.start") {
-		assert.Equal(t, withHooksAny("--model", "claude-sonnet-5-5", "--effort", "high", "--name", s["name"]), s["args"])
+		assert.Equal(t, withHooksAny("--model", "claude-sonnet-5-6", "--effort", "high", "--name", s["name"]), s["args"])
 	}
 	for _, r := range rec.all() {
 		require.NotNil(t, r.Decision)

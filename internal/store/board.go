@@ -61,19 +61,6 @@ type BoardPost struct {
 	Worker  string
 	Body    string
 	At      time.Time
-	// Acked is whether the user acknowledged it (A74): a record of its own,
-	// in board_acks, which reads give it and Post never sets.
-	Acked bool
-}
-
-// BoardRead is one reader's read of a project's board.
-type BoardRead struct {
-	// Posts are the reader's unread posts, oldest first, at most the limit.
-	Posts []BoardPost
-	// More counts the unread posts left after Posts.
-	More int
-	// Mark is the reader's mark after the read.
-	Mark int64
 }
 
 // BoardState is where a reader of a project's board stands.
@@ -319,11 +306,9 @@ func checkLimit(limit int) error {
 
 // The posts' reads, each with every column scanPosts reads, in its order.
 const (
-	selectUnread = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at,
-	EXISTS (SELECT 1 FROM board_acks a WHERE a.seq = board_posts.seq)
+	selectUnread = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at
 FROM board_posts WHERE project = ? AND seq > ? ORDER BY seq LIMIT ?`
-	selectLatest = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at,
-	EXISTS (SELECT 1 FROM board_acks a WHERE a.seq = board_posts.seq)
+	selectLatest = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at
 FROM board_posts WHERE project = ? ORDER BY seq DESC LIMIT ?`
 )
 
@@ -333,7 +318,7 @@ func scanPosts(rows *sql.Rows) ([]BoardPost, error) {
 	for rows.Next() {
 		var p BoardPost
 		var ns int64
-		if err := rows.Scan(&p.Seq, &p.ID, &p.Project, &p.Channel, &p.Author.Kind, &p.Author.ID, &p.Kind, &p.Subject, &p.Worker, &p.Body, &ns, &p.Acked); err != nil {
+		if err := rows.Scan(&p.Seq, &p.ID, &p.Project, &p.Channel, &p.Author.Kind, &p.Author.ID, &p.Kind, &p.Subject, &p.Worker, &p.Body, &ns); err != nil {
 			return nil, fmt.Errorf("%w: read a post: %w", ErrStore, err)
 		}
 		p.At = time.Unix(0, ns).UTC()
@@ -377,46 +362,6 @@ func (s *Store) BoardStatus(ctx context.Context, project, reader string) (BoardS
 
 const setMark = `INSERT INTO board_marks (project, reader, seq) VALUES (?1, ?2, ?3)
 ON CONFLICT (project, reader) DO UPDATE SET seq = max(seq, excluded.seq)`
-
-// ReadBoard is reader's unread posts on project's board, oldest first, at
-// most limit (1 to MaxBoardRead), and moves reader's mark past them in the
-// same transaction: a post is read once. It moves no other reader's mark.
-func (s *Store) ReadBoard(ctx context.Context, project, reader string, limit int) (BoardRead, error) {
-	if err := checkReader(reader); err != nil {
-		return BoardRead{}, err
-	}
-	if err := checkLimit(limit); err != nil {
-		return BoardRead{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	defer tx.Rollback() //nolint:errcheck // a no-op once committed
-	st, err := boardState(ctx, tx, project, reader)
-	if err != nil {
-		return BoardRead{}, err
-	}
-	rows, err := tx.QueryContext(ctx, selectUnread, project, st.Mark, limit)
-	if err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	posts, err := scanPosts(rows)
-	if err != nil {
-		return BoardRead{}, err
-	}
-	read := BoardRead{Posts: posts, More: st.Unread - len(posts), Mark: st.Mark}
-	if len(posts) > 0 {
-		read.Mark = posts[len(posts)-1].Seq
-		if _, err := tx.ExecContext(ctx, setMark, project, reader, read.Mark); err != nil {
-			return BoardRead{}, fmt.Errorf("%w: mark %q's board read: %w", ErrStore, project, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	return read, nil
-}
 
 // BoardPage is a peek's posts and where its reader stands, read together.
 type BoardPage struct {
@@ -558,8 +503,7 @@ WHERE project = ?1 AND seq > (SELECT coalesce(max(seq), 0) FROM board_marks WHER
 // the newest change by its last update, which an appended line moves. A
 // notice of a failed delivery (notice_of) or a returned row (returned_from)
 // is none, whatever it quotes: posted, rowPosts gives it no notices kind. It
-// runs on messages_inbox. PR 3c adds its acknowledgement filter to this
-// WHERE, and the ceilings are then read over the same rows.
+// runs on messages_inbox.
 const pendingHeld = `SELECT count(*), min(created_at),
   min(CASE WHEN sender_kind = 'daemon' AND notice_of = '' AND returned_from = '' AND instr(body, ?2) > 0 THEN created_at END),
   max(CASE WHEN sender_kind = 'daemon' AND notice_of = '' AND returned_from = '' AND instr(body, ?2) > 0 THEN updated_at END)

@@ -10,6 +10,7 @@ pending, then go to the session that replaces it.
 
 ```bash
 herdr-agentisan send boss "PR #72 open, CI green"
+herdr-agentisan send ha-coder-2 --file "/shared/brief one.md"
 herdr-agentisan send ha-coder-2 - <<'BODY'
 Two lines
 of body, from stdin.
@@ -38,7 +39,7 @@ warning. A refusal exits 1:
 | `unknown_recipient` | No live worker has the id and no team's boss has the name, or `boss` came from a pane in no team |
 | `unknown_sender` | For a plain send, no pane is confirmed and `HERDR_AGENTISAN_WORKER` names no live worker. For `send --message-id` or `message status`, the daemon cannot prove the caller's pane |
 | `caller_unverified` | The command runs under Codex, but not in its pane's own Codex, so its pane and `HERDR_AGENTISAN_WORKER` may be another session's: start Codex with `--no-daemon`, and run `send` outside its sandbox (A64). Nothing was queued, and the daemon was never asked |
-| `too_large` | The body is over 8 KiB |
+| `too_large` | The body is over 8 KiB. Save the original in a shared file and run `herdr-agentisan send <to> --file <path>`. If you chose a message ID, [keep it](#sending-a-file-by-reference). The command reads only the first 8,193 bytes of oversized stdin |
 | `bad_request` | No body, an empty one, one with a NUL, or one that is not UTF-8. Quote a body with spaces, put one starting with `-` after `--`, or pass `-` |
 | `config_invalid`, `bypasses_agentisan` | The daemon could not read the shared config, or it starts an agent that skips the Agentisan bundle. Nothing was queued: fix the config, then send again |
 | `herdr_failed` | A herdr call failed, finding the sender or reading the layout. Nothing was queued: send again |
@@ -51,6 +52,41 @@ warning. A refusal exits 1:
 | `failed` | An answer no other code names, or one the command could not read. The message may be queued, as for `daemon_no_answer` |
 | `not_ready` | The daemon has just started; the command asks again for up to 10 s |
 | `daemon_unavailable` | No daemon answers under `--state-dir`, `HERDR_PLUGIN_STATE_DIR`, or else herdr's state directory for the plugin, from `XDG_STATE_HOME` or `HOME` (A51). Fall back to `herdr agent prompt`, which is not durable. To a boss whose team is on the board (A74), don't fall back: wait for the daemon, since `herdr agent prompt` types into the input box the board keeps clear |
+
+## Sending a file by reference
+
+Use `--file` once with a regular file the recipient can read at the same
+absolute path. Omit the body and stdin dash. After resolving symlinks,
+the absolute path must be valid UTF-8 with no Unicode control characters.
+The command streams the file locally and queues one ordinary message like
+this one.
+
+`File {"path":"/shared/brief one.md","bytes":8326,"sha256":"<64 lowercase hex digits>"}`
+
+If a send with a saved ID gets `too_large`, keep that ID for the same
+order. Save the original brief in a shared file and use both flags before
+`--`. If the answer was lost, check status instead of sending again.
+
+```bash
+herdr-agentisan send --message-id "$id" --file "$path" -- ha-coder-2
+```
+
+Only the reference has the 8 KiB limit. A missing, unreadable or changing
+file can cause `bad_request`. Use a shorter path if the reference is too long.
+Anyone reading the message can see the path and digest. The receipt confirms
+queueing only. Keep the file unchanged and accessible from before sending
+through delivery, handoff or return. The daemon never copies it or checks
+recipient access.
+
+The sender checks identity, size, modification time and change time. If
+another process writes during the read, no check proves the bytes came
+from one version. A coarse clock can hide a rewrite, and the file can
+change after the last check.
+
+Verify the exact bytes you use. For a stable file, compare `wc -c < "$path"`
+and `sha256sum < "$path"` with `bytes` and `sha256`. If the file might change,
+make a private copy and verify and use that copy. If either value differs
+or the file is inaccessible, stop and ask the sender for a fresh reference.
 
 ## Recover a lost answer
 
