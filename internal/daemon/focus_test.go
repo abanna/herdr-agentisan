@@ -479,7 +479,7 @@ func TestFocusDialGuardClasses(t *testing.T) {
 			return sock
 		}},
 		"replaced": {path: func(t *testing.T, sock string) string {
-			require.NoError(t, os.Remove(sock))
+			moveSocketAside(t, sock)
 			bind(t, sock)
 			return sock
 		}, want: daemon.ErrHerdrGone},
@@ -535,6 +535,32 @@ func TestFocusDialGuardClasses(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+// TestDialGuardReusedInode: if a replacement gets both the old inode number
+// and the same birth time, the daemon cannot tell the servers apart and
+// sends the request. A difference in birth time alone stops it.
+func TestDialGuardReusedInode(t *testing.T) {
+	t.Parallel()
+	h := newHerdr(t, 22)
+	saved := mustIdentity(t, h.path)
+	h.restart()
+	current := mustIdentity(t, h.path)
+
+	// Model reuse in the saved record. The guard reads the replacement
+	// from disk on each dial, whatever inode and clock resolution we got.
+	o := daemon.Options{HerdrSocket: h.path}
+	saved.Ino = current.Ino
+	saved.Born = current.Born - 1
+	_, err := daemon.ServerClient(o, saved).ListPanes(t.Context())
+	require.ErrorIs(t, err, daemon.ErrHerdrGone)
+
+	saved.Born = current.Born
+	_, err = daemon.ServerClient(o, saved).ListPanes(t.Context())
+	require.NoError(t, err, "equal identities pass the dial guard")
+	requests := h.srv.Requests()
+	require.Len(t, requests, 1)
+	assert.Equal(t, "pane.list", requests[0].Method)
 }
 
 // TestRunStoreFailures: a state database the daemon cannot use stops it at
