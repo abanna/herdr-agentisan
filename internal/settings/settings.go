@@ -162,6 +162,8 @@ type Integration struct {
 // notified.
 type Rotation struct {
 	Thresholds []int
+	// TokenCeiling caps the ceiling for panes reporting a window. Zero means unset.
+	TokenCeiling int
 }
 
 // Resolved is the outcome of Load.

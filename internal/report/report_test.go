@@ -239,7 +239,34 @@ func TestStatuslinePushesTheTokenContract(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, "pane.report_metadata", reqs[0].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43","ctx_at":"1761066000900"},"ttl_ms":180000}`, string(reqs[0].Params))
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43","ctx_at":"1761066000900","ctx_window":"","ctx_window_at":""},"ttl_ms":180000}`, string(reqs[0].Params))
+}
+
+func TestClaudeWindowWithRoundedCtx(t *testing.T) {
+	t.Parallel()
+	for size, want := range map[string]string{
+		"1000000": "1000000", "null": "", "0": "", "-1": "", "0.5": "", `"200000"`: "", "9223372036854775808": "",
+	} {
+		t.Run(size, func(t *testing.T) {
+			t.Parallel()
+			srv := herdrtest.Start(t, okReply)
+			pane := report.Pane{SocketPath: srv.Path, PaneID: "w14:p1", Now: reportedAt}
+			input := `{"context_window":{"used_percentage":39.5,"context_window_size":` + size + `}}`
+			got, err := report.Statusline(t.Context(), herdr.Client{SocketPath: srv.Path}, pane, strings.NewReader(input))
+			require.NoError(t, err)
+			assert.Equal(t, 40, got.Ctx)
+			var meta herdr.PaneMetadata
+			require.Len(t, srv.Requests(), 1)
+			require.NoError(t, json.Unmarshal(srv.Requests()[0].Params, &meta))
+			at := ""
+			if want != "" {
+				at = "1761066000900"
+			}
+			assert.Equal(t, map[string]string{
+				"ctx": "40", "ctx_at": "1761066000900", "ctx_window": want, "ctx_window_at": at,
+			}, meta.Tokens)
+		})
+	}
 }
 
 // failReader fails the test if anything reads it: outside a pane the

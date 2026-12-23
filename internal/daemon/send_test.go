@@ -2,6 +2,8 @@ package daemon_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +130,49 @@ func TestSendOverTheSocket(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 2, n, "a refused send records no event")
+}
+
+func TestSendFileBySavedIDAfterSocketRefusal(t *testing.T) {
+	t.Parallel()
+	th, p, dir := haTeam(t)
+	st := stateStore(t, dir, th)
+	asSender(th, "w14:p2")
+	o := teamOpts(t, dir, th, workforceConfig(t))
+	events, rec := telemetrytest.NewEvents()
+	o.Team.Events = events
+	serving(t, o, th.fakeHerdr)
+	sock := socketPath(t, dir, th.path)
+	ctx := t.Context()
+	body := strings.Repeat("x", store.MaxBody+1)
+	_, err := daemon.Workforce(ctx, sock, daemon.OpSend, sendID(body))
+	require.Equal(t, "too_large", refusedWith(t, err))
+	assert.ErrorContains(t, err, "herdr-agentisan send <to> --file <path>")
+	require.Empty(t, messageIDs(t, dir, th)())
+
+	path := filepath.Join(t.TempDir(), "brief")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	ref, err := workforce.FileReference(path)
+	require.NoError(t, err)
+	// Discard the receipt. Only the saved ID is available for the read.
+	_, err = daemon.Workforce(ctx, sock, daemon.OpSend, sendID(ref))
+	require.NoError(t, err)
+	assert.Equal(t, "[msg "+savedID+" from ha-coder-1] "+ref, p.next(t).Text)
+	eventuallyState(t, st, savedID, store.MessageDelivered)
+	data, err := daemon.Workforce(ctx, sock, daemon.OpMessageStatus, map[string]string{"id": savedID})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"`+savedID+`","state":"delivered","attempts":1,"reason":"",
+		"from":{"kind":"worker","id":"ha-coder-1"},"to":{"kind":"boss","id":"ha-boss"},"returned_from":""}`, string(data))
+	_, err = daemon.Workforce(ctx, sock, daemon.OpSend, sendID(ref))
+	assert.Equal(t, "message_id_conflict", refusedWith(t, err))
+	assert.Equal(t, []string{savedID}, messageIDs(t, dir, th)())
+	assert.Len(t, p.all(), 1)
+	queued := 0
+	for _, e := range rec.Events() {
+		if e.Name == telemetry.EventMessageQueued {
+			queued++
+		}
+	}
+	assert.Equal(t, 1, queued)
 }
 
 // TestAPaneSendersNoticeFollowsItsTerminal is B3 end to end: a pane that is

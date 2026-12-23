@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"regexp"
 	"time"
 )
 
@@ -33,4 +34,16 @@ func newULID(at time.Time, entropy io.Reader) (string, error) {
 		hi >>= 5
 	}
 	return string(out[:]), nil
+}
+
+// NewMessageID allocates an ID locally without reserving it.
+func NewMessageID() (string, error) {
+	return newULID(time.Now(), entropy)
+}
+
+var messageIDPattern = regexp.MustCompile("^[0-7][" + crockford + "]{25}$")
+
+// ValidMessageID accepts only canonical ULIDs.
+func ValidMessageID(id string) bool {
+	return messageIDPattern.MatchString(id)
 }

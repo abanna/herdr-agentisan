@@ -95,6 +95,8 @@ func FileReference(name string) (string, error) {
 
 // SendRequest is send: Body, from the command's caller to To.
 type SendRequest struct {
+	MessageID string        `json:"message_id,omitempty"`
+	Prove     MessageCaller `json:"-"`
 	// To is a worker's logical id, a team's boss by the name herdr knows it
 	// by, or BossAlias.
 	To   string `json:"to"`
@@ -127,6 +129,64 @@ type SendResult struct {
 	Queued time.Time `json:"-"`
 }
 
+// MessageCaller places the daemon's socket peer in the layout of this op.
+type MessageCaller func([]herdr.PaneInfo) (string, error)
+
+type messageView struct {
+	teams  []settings.Team
+	placed []placed
+	rows   []store.Worker
+	from   store.Address
+	home   *settings.Team
+	origin store.Origin
+}
+
+func (s *Service) messageView(ctx context.Context, req SendRequest) (messageView, error) {
+	teams, err := s.teams()
+	if err != nil {
+		return messageView{}, err
+	}
+	l, err := s.readLayout(ctx)
+	if err != nil {
+		return messageView{}, err
+	}
+	if req.MessageID != "" {
+		if req.Prove == nil {
+			return messageView{}, ErrUnknownSender
+		}
+		req.CallerPane, err = req.Prove(l.Panes)
+		if err != nil {
+			return messageView{}, err
+		}
+	}
+	rows, err := s.Store.Workers(ctx)
+	if err != nil {
+		return messageView{}, fmt.Errorf("read workers: %w", err)
+	}
+	v := messageView{teams: teams, placed: teamsIn(teams, l, rows), rows: rows}
+	v.from, v.home, err = sender(req, v.placed, l, rows)
+	if v.home != nil {
+		v.origin.Project = v.home.Project
+	}
+	if v.from.Kind == store.KindWorker {
+		w := rows[slices.IndexFunc(rows, func(w store.Worker) bool { return w.LogicalID == v.from.ID })]
+		v.origin = store.Origin{Project: w.Project, Generation: w.Generation, Terminal: w.TerminalID}
+	}
+	return v, err
+}
+
+// MessageStatus reads by ID without invoking the delivery path.
+func (s *Service) MessageStatus(ctx context.Context, id string, prove MessageCaller) (store.MessageStatus, error) {
+	if !store.ValidMessageID(id) {
+		return store.MessageStatus{}, fmt.Errorf("%w: invalid message ID", ErrBadRequest)
+	}
+	v, err := s.messageView(ctx, SendRequest{MessageID: id, Prove: prove})
+	if err != nil {
+		return store.MessageStatus{}, err
+	}
+	return s.Store.MessageStatus(ctx, id, v.from, v.origin) //nolint:wrapcheck // preserve the store's generic refusal
+}
+
 // Send queues req.Body from the caller to req.To, both read from one read of
 // herdr's layout and the workers rows (A35: an op acts only on what it read
 // together). The sender is, in order (B4): the worker a live row binds to
@@ -139,28 +199,16 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendResult, error)
 	if req.To == "" {
 		return SendResult{}, fmt.Errorf("%w: no recipient", ErrBadRequest)
 	}
-	teams, err := s.teams()
+	v, err := s.messageView(ctx, req)
 	if err != nil {
 		return SendResult{}, err
 	}
-	l, err := s.readLayout(ctx)
+	placedTeams := v.placed
+	to, err := recipient(req.To, v.home, v.teams, v.rows)
 	if err != nil {
 		return SendResult{}, err
 	}
-	rows, err := s.Store.Workers(ctx)
-	if err != nil {
-		return SendResult{}, fmt.Errorf("read workers: %w", err)
-	}
-	placedTeams := teamsIn(teams, l, rows)
-	from, home, err := sender(req, placedTeams, l, rows)
-	if err != nil {
-		return SendResult{}, err
-	}
-	to, err := recipient(req.To, home, teams, rows)
-	if err != nil {
-		return SendResult{}, err
-	}
-	m, err := s.Store.Send(ctx, to, from, req.Body, s.now())
+	m, err := s.Store.SendFrom(ctx, to, v.from, req.Body, s.now(), req.MessageID, v.origin)
 	if errors.Is(err, store.ErrTooLarge) {
 		return SendResult{}, fmt.Errorf("queue the message: %w%s", err, FileHint)
 	}
@@ -202,6 +250,9 @@ func teamsIn(teams []settings.Team, l layout, rows []store.Worker) []placed {
 func sender(req SendRequest, teams []placed, l layout, rows []store.Worker) (store.Address, *settings.Team, error) {
 	pane, ok := l.pane(req.CallerPane)
 	if !ok || pane.TerminalID == "" {
+		if req.MessageID != "" {
+			return store.Address{}, nil, fmt.Errorf("%w: cannot prove the caller's pane for this message ID", ErrUnknownSender)
+		}
 		i := slices.IndexFunc(rows, func(r store.Worker) bool { return req.Worker != "" && r.LogicalID == req.Worker })
 		if i < 0 {
 			return store.Address{}, nil, fmt.Errorf("%w: run send from a herdr pane: no pane of the caller is confirmed, and no live worker has the id in HERDR_AGENTISAN_WORKER (%q)", ErrUnknownSender, req.Worker)

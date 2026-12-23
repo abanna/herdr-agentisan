@@ -51,6 +51,11 @@ pinned in `go.mod` under the `tool` directive — nothing to install globally.
 
 ## Report `$ctx` from Claude's statusline
 
+Claude and Codex reports pair `ctx_window` (capacity in tokens) with
+`ctx_window_at` (the exact `ctx_at` timestamp). Both expire with `ctx`.
+A model-only or size-less push clears both. A missing or mismatched
+timestamp leaves the pane on its configured percentages.
+
 Each Claude agent pushes its own context use to its pane as the `ctx` token:
 a bare integer from 0 to 100, source `agentisan`, with a 180 s TTL, and when
 it reported it as `ctx_at`, so an agent restarted in the pane never shows the
@@ -528,6 +533,16 @@ project and the boss. A role can set its own with
 from the shared file, the project's table and the repo file. `skip` can name
 `ctx_soft` and `ctx_hard`, but never `ctx_ceiling`.
 
+Set `rotation.token_ceiling` to a positive whole number of tokens. It is optional.
+Use `groups.<type>.rotation.token_ceiling` to override it for one group.
+Set either token limit in the shared file or its project tables. A committed repo file may set only the percentage triples for rotation.
+Restart the daemon after changes. Without a current window, percentages stand.
+With a window, the lower of the configured and converted ceilings wins.
+Codex subtracts 12,000 from both values. Round down with a minimum of 1%.
+Soft and hard at or above that ceiling are skipped. `worker ctx` shows ties.
+Small limits can alert late on either provider. Below 5% the same ceiling
+cannot re-arm. Alerts depend on samples and do not enforce a token budget.
+
 ## The team board
 
 B0a.1 supplies a pure GitHub notice capture-ID helper and frozen input types,
@@ -553,6 +568,7 @@ herdr-agentisan board read --all      # the newest posts, newest first, marking 
 herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
+herdr-agentisan board wait --skip ci_passed,approved  # boss only, still wakes on every turn and soft context notice
 ```
 
 Use `board peek [--after N] [--limit L]` to page through posts without
@@ -673,6 +689,11 @@ After a herdr restart, a lost worker's tab can come back with only a shell.
 message says so and names the tab by its label, in the row's workspace, for
 you to close by hand once you see it holds nothing. Retiring by a pane id
 still closes that pane. Then spawn or `team up` refills the group.
+`worker spawn` and `team up` reserve a lost worker's id until retirement.
+For retired, failed and gone workers, they reserve the id for 24 hours
+from the recorded end. They then pick the lowest available number, still
+skipping the team's tab labels, agent names anywhere on the server, live
+rows and every other project's ids. A reserved id alone takes no slot.
 
 For a shift read-in, set `rules` and `progress` to absolute paths under
 `[projects.P.read_in]` in the plugin's `herdr-agentisan.toml`. Only this

@@ -129,7 +129,8 @@ func (l Level) String() string {
 
 // CtxLevel is the highest level ctx has crossed, a level being crossed at
 // its threshold or above (A33): thresholds are the soft, hard and ceiling
-// percentages, ascending, as settings checks them. Only the first three
+// percentages in ascending order. A pane's token limit can tie levels
+// at the ceiling, in which case only the ceiling wins. Only the first three
 // count, and fewer are fewer levels. Unlike the ctx display's bands, which
 // start above CtxWarnAbove and CtxHotAbove (A28), 55% is the soft level.
 func CtxLevel(ctx int, thresholds []int) Level {
