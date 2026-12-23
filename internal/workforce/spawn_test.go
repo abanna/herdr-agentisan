@@ -350,6 +350,12 @@ func TestSpawnRefusals(t *testing.T) {
 			},
 			req: workforce.SpawnRequest{Group: "coder", Count: 3}, want: workforce.ErrSlotCap, says: "1 occupied, 3 requested",
 		},
+		"a worker whose tab was renamed takes a slot (#254)": {
+			setup: func(t *testing.T, f *fixture) {
+				f.bindRow(t, "ha-coder-1", "coder", f.h.addTab(f.ws, "notes", "claude", "idle"))
+			},
+			req: workforce.SpawnRequest{Group: "coder", Count: 3}, want: workforce.ErrSlotCap, says: "1 occupied, 3 requested",
+		},
 		"an agent named by its path": {
 			config: strings.Replace(teamConfig, "[projects.herdr-agentisan.groups.qa]\n", "[projects.herdr-agentisan.groups.qa]\nagent = { command = [\"/opt/bin/codex\"] }\n", 1),
 			req:    workforce.SpawnRequest{Group: "qa", Count: 1}, want: workforce.ErrConfig, says: "names the path /opt/bin/codex",
