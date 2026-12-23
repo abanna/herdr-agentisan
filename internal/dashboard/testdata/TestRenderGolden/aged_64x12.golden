@@ -1,6 +1,7 @@
 ╭──────────────────────────────────────────────────────────────╮
 │ aged                                                [ btop ] │
 │ boss ▸ ● idle · fable 5.1 · #900 · ctx ▓▓░░░░░░ 30%    17:19 │
+│ effort – · mode – · fast – · 5h – · 7d –                     │
 ╰──────────────────────────────────────────────────────────────╯
 
 ╭─ CODERS · 5 ✔1 ◐1 ●2 ?1 ─────────────────────────────────────╮
@@ -8,5 +9,4 @@
 │▸● pee01  idle     opus  ▓▓░░░  41%  NERD-5320  waiting: boss │
 │ ● pee02  idle     opus  ▓▓▓░░  52%  NERD-5334  buil… · stale │
 │ ✔ pee03  done     opus  ▓░░░░  12%  NERD-5260  bloc… · stale │
-│ ? pee04  unknown        ░░░░░   --  NERD-5321  revi… · stale │
- enter jump · ↑↓ move · b board · m btop · ? help · q quit   ↓1
+ enter jump · ↑↓ move · b board · m btop · ? help · q quit   ↓2

@@ -1,6 +1,7 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ agentisan · PRs 5 · issues 14 · slots 2/2                           [ btop ] │
 │ boss ▸ ◐ working · opus 4.1 · #867 release · ctx ▓▓░░░░░░ 23%          17:19 │
+│ effort – · mode – · fast – · 5h – · 7d –                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 ╭─ CODERS · 9 ✔1 ◐4 ●2 ⚠1 ⟳1 ──────────────────────────────────────────────────╮
@@ -20,5 +21,4 @@
 │   Worker     Status   Model Ctx         Item       Stage                 Age │
 │ ◐ precheck   working  son   ▓▓░░░  37%             running                8m │
 │ ● precheck2  idle     son   ▓░░░░  10%                                       │
-╰──────────────────────────────────────────────────────────────────────────────╯
  data 42s old · enter jump · ↑↓ move · b board · m btop · ? help · q quit    ↓4

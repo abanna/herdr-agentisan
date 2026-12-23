@@ -52,7 +52,7 @@ func Snapshot(m Model, project string, at time.Time, clock *StageClock, idle *Id
 	}
 	for _, w := range pr.Boss {
 		if w.Pane.IsAgent() {
-			s.Boss = &snapshot.Boss{Agent: row(w.Pane, clock, idle, at)}
+			s.Boss = &snapshot.Boss{Agent: row(w.Pane, clock, idle, at), Usage: w.Pane.Usage}
 			break
 		}
 	}

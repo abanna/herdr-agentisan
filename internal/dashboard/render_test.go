@@ -40,7 +40,7 @@ var attrs = dashboard.Options{Profile: colorprofile.ASCII}
 var fullColour = dashboard.Options{Profile: colorprofile.TrueColor}
 
 // fixtures are every snapshot in testdata.
-var fixtures = []string{"full", "empty", "blocked", "crowd", "wide", "group", "shells", "aged", "held", "codex"}
+var fixtures = []string{"full", "empty", "blocked", "crowd", "wide", "group", "shells", "aged", "held", "codex", "usage", "limits"}
 
 // fixture loads testdata/<name>.json through the same source the CLI uses.
 func fixture(t *testing.T, name string) *snapshot.Snapshot {
@@ -135,6 +135,11 @@ func TestRenderGolden(t *testing.T) {
 		// said, "slots 1/2 (1 held)".
 		"held_80x24":  {frame: frame("held", first, true), w: 80, h: 24},
 		"held_120x40": {frame: frame("held", first, true), w: 120, h: 40},
+		// The boss's third line (#280): all of it reported, at both sizes,
+		// and the limits at the first yellow and the first red.
+		"usage_120x40":  {frame: frame("usage", first, true), w: 120, h: 40},
+		"usage_80x24":   {frame: frame("usage", first, true), w: 80, h: 24},
+		"limits_120x40": {frame: frame("limits", first, true), w: 120, h: 40},
 		// A snapshot 42 s older than the clock: the footer says so.
 		"stale_80x24": {
 			frame: func(t *testing.T) dashboard.Frame {
@@ -223,7 +228,8 @@ func TestRenderGolden(t *testing.T) {
 //
 // Every width is drawn at the low heights, where the header changes form:
 // one line from 1, the footer from 2, two bare lines from 4, the box from
-// boxedHeight 9, the help box cut by the canvas below 17. The widths cross
+// boxedHeight 9, the boss's third line in it from 11, the help box cut by the
+// canvas below 17. The widths cross
 // the columns' fit (1 to 4 has no row text, 5 the first), the boss line's
 // room (12), the btop button (24 boxed), the state, model, item and stage
 // columns as each fixture's names allow (30 to 68), the help box's width
@@ -241,7 +247,7 @@ func TestRenderGolden(t *testing.T) {
 // cut as at 3 nor holding text as at 5, and the low heights draw it.
 var sizes = sweepSizes(
 	[]int{1, 2, 3, 4, 5, 8, 12, 20, 24, 30, 34, 40, 45, 50, 60, 68, 80, 110, 130},
-	[]int{1, 2, 3, 4, 5, 8, 9},
+	[]int{1, 2, 3, 4, 5, 8, 9, 11},
 	[]int{1, 2, 3, 5, 24, 45, 80, 110},
 	[]int{15, 16, 17, 24, 40},
 )
@@ -442,10 +448,11 @@ func TestRenderLayout(t *testing.T) {
 	assert.Equal(t, "╭"+strings.Repeat("─", 118)+"╮", ls[0])
 	assert.True(t, strings.HasPrefix(ls[1], "│ agentisan · PRs "), ls[1])
 	assert.True(t, strings.HasPrefix(ls[2], "│ boss ▸ "), ls[2])
-	assert.Equal(t, "╰"+strings.Repeat("─", 118)+"╯", ls[3])
-	assert.Empty(t, ls[4], "one blank line between the header and the groups")
-	assert.True(t, strings.HasPrefix(ls[5], "╭─ CODERS · 9 "), ls[5])
-	assert.Equal(t, "│ write the code"+strings.Repeat(" ", 102)+" │", ls[6], "the description follows the title")
+	assert.True(t, strings.HasPrefix(ls[3], "│ effort "), ls[3])
+	assert.Equal(t, "╰"+strings.Repeat("─", 118)+"╯", ls[4])
+	assert.Empty(t, ls[5], "one blank line between the header and the groups")
+	assert.True(t, strings.HasPrefix(ls[6], "╭─ CODERS · 9 "), ls[6])
+	assert.Equal(t, "│ write the code"+strings.Repeat(" ", 102)+" │", ls[7], "the description follows the title")
 
 	// The boxes stack with no gap and no stretching: each bottom border is
 	// followed at once by the next group's top.
@@ -453,16 +460,16 @@ func TestRenderLayout(t *testing.T) {
 	for i, l := range ls {
 		if strings.HasPrefix(l, "╭─ ") {
 			tops = append(tops, strings.Fields(l)[1])
-			assert.True(t, strings.HasPrefix(ls[i-1], "╰") || i == 5, "line %d: a box follows a box", i)
+			assert.True(t, strings.HasPrefix(ls[i-1], "╰") || i == 6, "line %d: a box follows a box", i)
 		}
 		if strings.HasPrefix(l, "╭") || strings.HasPrefix(l, "╰") || strings.HasPrefix(l, "│") {
 			assert.Equal(t, 120, ansi.StringWidth(l), "line %d spans the terminal: %q", i, l)
 		}
 	}
 	assert.Equal(t, []string{"CODERS", "PRECHECK", "QA", "CODEX", "RESEARCH", "CLERK"}, tops)
-	// 5 header lines, 36 lines of groups including 6 headings, then blank lines.
-	assert.True(t, strings.HasPrefix(ls[40], "╰"), ls[40])
-	for _, l := range ls[41:43] {
+	// 6 header lines, 36 lines of groups including 6 headings, then blank lines.
+	assert.True(t, strings.HasPrefix(ls[41], "╰"), ls[41])
+	for _, l := range ls[42:43] {
 		assert.Empty(t, l)
 	}
 }
@@ -790,17 +797,17 @@ func TestRenderScroll(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := dashboard.Frame{Snapshot: fixture(t, "full"), Selection: tc.sel, Scroll: tc.scroll, Now: at}
-			out := dashboard.Render(f, 80, 24, plain)
+			out := dashboard.Render(f, 80, 25, plain)
 			ls := lines(out)
-			body := strings.Join(ls[5:23], "\n")
+			body := strings.Join(ls[6:24], "\n")
 			for _, s := range tc.want {
 				assert.Contains(t, body, s)
 			}
 			for _, s := range tc.not {
 				assert.NotContains(t, body, s)
 			}
-			assert.True(t, strings.HasSuffix(ls[23], " "+tc.footer), "footer %q", ls[23])
-			assert.Equal(t, "", ls[4], "the gap under the header never scrolls away")
+			assert.True(t, strings.HasSuffix(ls[24], " "+tc.footer), "footer %q", ls[24])
+			assert.Equal(t, "", ls[5], "the gap under the header never scrolls away")
 		})
 	}
 }

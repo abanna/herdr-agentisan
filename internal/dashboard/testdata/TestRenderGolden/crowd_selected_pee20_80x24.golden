@@ -1,9 +1,9 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ crowd · PRs none · issues 0                                         [ btop ] │
 │ boss ▸ ● idle · opus · #900 · plan · ctx ▓▓▓▓▓░░░ 64%                  17:19 │
+│ effort – · mode – · fast – · 5h – · 7d –                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-│ ⚠ pee04  blocked  son   ▓░░░░  28%  NERD-5304  precheck                      │
 │ ◐ pee05  working  opus  ▓▓░░░  35%  NERD-5305  go-coder                      │
 │ ✔ pee06  done     opus  ▓▓░░░  42%  NERD-5306  precheck                      │
 │ ● pee07  idle     opus  ▓▓░░░  49%  NERD-5307  go-coder                      │
@@ -21,4 +21,4 @@
 │ ● pee19  idle     opus  ▓▓░░░  33%  NERD-5319  go-coder                      │
 │▸◐ pee20  working  son   ▓▓░░░  40%  NERD-5320  precheck                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- enter jump · ↑↓ move · b board · m btop · ? help · q quit                   ↑3
+ enter jump · ↑↓ move · b board · m btop · ? help · q quit                   ↑4

@@ -1054,6 +1054,14 @@ id as reported, each cut to 16 cells; before one is reported, the agent herdr
 detects, dim (#280). On a narrow line it gives way after the stage, before the
 item.
 
+Under the boss line a third one shows what the boss's Claude statusline says of
+its session: `effort high · mode – · fast off · 5h 23% →18:00 · 7d 41% →Fri
+09:00` (#280). The limits are the login's, with when each resets, yellow from
+80% and red from 95%. A value not reported is a dash, always so for a Codex
+boss and for the mode, which nothing reports yet, so the groups never shift.
+With no boss, or on 10 rows or fewer, there is no third line.
+`report statusline` sends them as the pane's `usage` token.
+
 ## The team's line in herdr's tab bar
 
 `herdr-agentisan status line` prints herdr-status.sh's line for a team,

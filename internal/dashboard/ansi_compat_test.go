@@ -22,10 +22,11 @@ import (
 // renderer draws in the 16- and 256-colour profiles: testdata/ansi-frames
 // and ansi256-frames hold captureCompatibilityFrames' output, three frames
 // quoted and a hash per fixture. They were first captured from main at
-// f38351e and re-captured for #280, whose boss line names the model. Re-capture
-// them, with captureCompatibilityFrames, only for a change that means to alter
-// those frames, and check that every hash that moved belongs to a fixture
-// whose frames the change alters.
+// f38351e and re-captured twice for #280: its boss line names the model, and
+// its boss's usage line is a third row of the header. Re-capture them, with
+// captureCompatibilityFrames, only for a change that means to alter those
+// frames, and check that every hash that moved belongs to a fixture whose
+// frames the change alters.
 func TestANSIMatchesMain(t *testing.T) {
 	t.Parallel()
 	checkCompatibilityFrames(t, colorprofile.ANSI, "testdata/ansi-frames.golden")

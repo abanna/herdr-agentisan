@@ -239,7 +239,7 @@ func TestStatuslinePushesTheTokenContract(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, "pane.report_metadata", reqs[0].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43","ctx_at":"1761066000900","ctx_window":"","ctx_window_at":""},"ttl_ms":180000}`, string(reqs[0].Params))
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"ctx":"43","ctx_at":"1761066000900","ctx_window":"","ctx_window_at":"","usage":""},"ttl_ms":180000}`, string(reqs[0].Params))
 }
 
 func TestClaudeWindowWithRoundedCtx(t *testing.T) {
@@ -263,7 +263,7 @@ func TestClaudeWindowWithRoundedCtx(t *testing.T) {
 				at = "1761066000900"
 			}
 			assert.Equal(t, map[string]string{
-				"ctx": "40", "ctx_at": "1761066000900", "ctx_window": want, "ctx_window_at": at,
+				"ctx": "40", "ctx_at": "1761066000900", "ctx_window": want, "ctx_window_at": at, "usage": "",
 			}, meta.Tokens)
 		})
 	}

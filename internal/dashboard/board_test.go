@@ -195,12 +195,13 @@ func TestBoardGolden(t *testing.T) {
 //   - h 3: one header line, room 1: the bottom border replaces the only row.
 //   - h 4, 5: two bare header lines, room 1 and 2.
 //   - h 8: bare, room 5, one more than the rows: the loop stops at their end.
-//   - h 9, 10, 11: boxedHeight, a boxed header, room 3, 4 and 5: one row
-//     short, the rows exactly, one row more.
+//   - h 9, 10, 11, 12: boxedHeight, a boxed header, room 3 and 4, then under
+//     the boss's third line 4 and 5: one row short, the rows exactly, twice,
+//     one row more.
 //   - h 40: far taller than the rows.
 //
 // Heights 6 and 7 are room 3 and 4 under a bare header, the board's path at
-// 9 and 10; 12 to 39 add only blank lines.
+// 9 and 10; 13 to 39 add only blank lines.
 //
 //   - w 1, 2: a border's w-2 dashes below zero and at zero (the board's and
 //     the boxed header's).
@@ -220,7 +221,7 @@ func TestBoardGolden(t *testing.T) {
 //     each level is drawn once in each header.
 //   - w 100: the widest the sweep drew before.
 var (
-	boardHeights = []int{1, 2, 3, 4, 5, 8, 9, 10, 11, 40}
+	boardHeights = []int{1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 40}
 	boardWidths  = []int{1, 2, 3, 4, 5, 9, 10, 11, 12, 15, 16, 26, 27, 29, 30, 43, 45, 47, 48, 59, 61, 64, 65, 66, 68, 70, 72, 73, 74, 79, 81, 100}
 )
 
@@ -346,11 +347,11 @@ func TestBoardClicksAndReturnToGroup(t *testing.T) {
 	m, read := boardKey(t, m, "b")
 	next, _ = m.Update(read())
 	m = next.(dashboard.Model)
-	next, cmd := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 10, Y: 7})
+	next, cmd := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 10, Y: 8})
 	m = next.(dashboard.Model)
 	require.Nil(t, cmd)
 	require.True(t, m.Frame().Board.Open)
-	next, cmd = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: 5})
+	next, cmd = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: 6})
 	m = next.(dashboard.Model)
 	require.Nil(t, cmd)
 	require.False(t, m.Frame().Board.Open)

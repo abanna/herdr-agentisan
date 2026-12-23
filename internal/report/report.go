@@ -177,6 +177,8 @@ type Reading struct {
 	// Session is the statusline's session_id, kept by ValidModel's rule;
 	// "" when it names none or is no string.
 	Session string
+	// Usage is the usage token (UsageKey); "" from a Codex.
+	Usage string
 }
 
 // Result is what a report pushed, and where.
@@ -286,6 +288,9 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 	var in struct {
 		Model         json.RawMessage `json:"model"`
 		SessionID     json.RawMessage `json:"session_id"`
+		Effort        json.RawMessage `json:"effort"`
+		Fast          json.RawMessage `json:"fast_mode"`
+		Limits        json.RawMessage `json:"rate_limits"`
 		ContextWindow *struct {
 			UsedPercentage *float64        `json:"used_percentage"`
 			Size           json.RawMessage `json:"context_window_size"`
@@ -302,6 +307,7 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 		rd.Model = modelOf(model.ID)
 	}
 	rd.Session = modelOf(in.SessionID)
+	rd.Usage = usageOf(in.Effort, in.Fast, in.Limits)
 	if in.ContextWindow != nil && in.ContextWindow.UsedPercentage != nil {
 		pct := *in.ContextWindow.UsedPercentage
 		if pct < 0 || pct > 100 {
@@ -361,8 +367,9 @@ func push(ctx context.Context, rep Reporter, pane Pane, rd Reading, ttl time.Dur
 	if err != nil {
 		return Result{}, err
 	}
-	// Clear a previous window on a model-only or size-less report.
-	tokens := map[string]string{CtxWindowKey: "", CtxWindowAtKey: ""}
+	// Clear a previous window on a model-only or size-less report, and a
+	// previous usage on one with no model or from a Codex.
+	tokens := map[string]string{CtxWindowKey: "", CtxWindowAtKey: "", UsageKey: ""}
 	if rd.HasCtx {
 		tokens[CtxKey] = strconv.Itoa(rd.Ctx)
 		tokens[CtxAtKey] = FormatModelAt(pane.now())
@@ -375,6 +382,7 @@ func push(ctx context.Context, rep Reporter, pane Pane, rd Reading, ttl time.Dur
 		tokens[ModelKey] = rd.Model
 		tokens[ModelAtKey] = FormatModelAt(pane.now())
 		tokens[ModelSessionKey] = rd.Session
+		tokens[UsageKey] = rd.Usage
 	}
 	m := herdr.PaneMetadata{PaneID: target, Source: Source, Tokens: tokens}
 	// ttl is CtxTTL or CodexCtxTTL; the guard keeps the conversion from
