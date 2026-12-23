@@ -96,6 +96,35 @@ func TestBoardMarksThroughTheNewestPostDrawn(t *testing.T) {
 	}
 }
 
+// TestBoardMarksOnlyWhatAnExpandedPostLeavesOnScreen: an expanded post's extra
+// line pushes the newest post off the screen, and it stays unread until the
+// post is collapsed.
+func TestBoardMarksOnlyWhatAnExpandedPostLeavesOnScreen(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		arrived := func(to int64) daemon.BoardReadResult {
+			r := numbered(1, to)
+			r.Mark = 30
+			r.Posts[to-30].Body = "POST-30\nits second line"
+			return r
+		}
+		b := &boardSource{result: arrived(30)}
+		m, cmd := boardOn(t, b, 12) // room for three rows
+		m, cmd = polled(t, m, cmd, 1)
+		m, _ = boardKey(t, m, "enter")
+		b.result = arrived(32)
+		m, cmd = polled(t, m, cmd, 3)
+		require.Contains(t, m.View().Content, "its second line")
+		require.Contains(t, m.View().Content, "POST-31")
+		require.NotContains(t, m.View().Content, "POST-32")
+		require.EqualValues(t, 31, b.upto)
+		m, _ = boardKey(t, m, "enter")
+		require.Contains(t, m.View().Content, "POST-32")
+		polled(t, m, cmd, 3)
+		require.EqualValues(t, 32, b.upto)
+	})
+}
+
 // TestBoardWithNoPostsMarksNothing: an empty board has no post to mark.
 func TestBoardWithNoPostsMarksNothing(t *testing.T) {
 	t.Parallel()
