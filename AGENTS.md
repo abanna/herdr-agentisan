@@ -122,6 +122,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 ## Layout
 
 - `herdr-plugin.toml` — the plugin manifest herdr reads: every action execs `bin/herdr-agentisan <subcommand>`, and its panes are the btop popup and the dashboard split.
+- `claude-plugin/` — the Claude Code plugin that gives a worker whose command passes its own `--settings` the turn hooks, the sample's two (#239).
 - `cmd/herdr-agentisan/` — the plugin binary's entrypoint, wiring config, logging (stderr only; stdout is the command's output) and tracing, with no logic.
 - `cmd/devctl/` — the development operations CLI's entrypoint, a thin shim.
 - `internal/cli/` — the `herdr-agentisan` cobra tree, which parses, calls a domain package and renders, holding no rule of its own.
