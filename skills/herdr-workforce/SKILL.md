@@ -226,7 +226,7 @@ Check a board command directly with `herdr-agentisan board wait --help` (or
 
 - If the help check fails, tell the user the command is unavailable and quote
   the error. Never emulate it with raw herdr pane or agent commands.
-- Before the session's first `board read`: `board read --help` must say
+- Before the session's first `board read`: `board read --help | cat` must say
   `After a failed read`. If it does not, the installed command is older than
   this page and can mark posts read before it prints them. Do not run
   `board read` or start the loop until it is updated: tell the user so, and
@@ -247,7 +247,8 @@ wait returns immediately. Use `--board` without `--project`, `--read-in` or
     and start the wait again. Record each `seq` you act on, and skip a post whose
     `seq` you already acted on: a read can return one again. If a read's output
     was lost after it printed, page through its posts with
-    `herdr-agentisan board peek --after <last seq you acted on>`;
+    `herdr-agentisan board peek --after <last seq you acted on>`. With no such
+    `seq`, tell the user that posts may be missing;
   - exit 3: start it again;
   - `superseded`: another wait as your team's boss, from any pane, replaced
     yours, and no answer shows that it runs for you: start yours again. If it
@@ -314,7 +315,7 @@ stdout is one JSON object: `{"ok":true,"data":…}` or
 | 1 | `error.code` is `superseded` | Another wait as your team's boss, from any pane, replaced it; no answer shows that it runs for you: start yours again, and if it is superseded again, tell the user and report `blocked` |
 | 1 | `board wait`: `error.code` is `daemon_gone`, `daemon_unavailable` or `daemon_no_answer` | Start it again once `herdr-agentisan daemon health` answers. Poll it within a finite budget ([boss-loop.md](references/boss-loop.md)). Never fall back to `herdr agent prompt` |
 | 1 | `board read`: any `error.code` but `bad_request` | Make the [check](#availability-board-loop) again. If it passes, the read marked nothing: read again once `herdr-agentisan daemon health` answers, within a finite budget ([boss-loop.md](references/boss-loop.md)) |
-| 1 | `board read`, after an `ok` answer | The posts were printed, but your read mark may not have moved: act on them, and skip any that the next read returns again |
+| 1 | `board read`, after an `ok` answer | The posts were printed, but your read mark may not have moved: act on them, and skip any that the next read returns again. If the same page comes back a second time, stop and tell the user |
 | 1 | any other `error.code` | Do not restart it in a loop. Tell the user, quoting `error.message` |
 
 ## Context notices (D7)

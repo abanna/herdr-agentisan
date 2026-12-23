@@ -93,12 +93,13 @@ func TestSkillBoardLoopSkipsASeqSeenBefore(t *testing.T) {
 	assert.Contains(t, loop, "Record each `seq` you act on")
 	assert.Contains(t, loop, "skip a post whose")
 	assert.Contains(t, result, "skip a `seq` you already acted on")
+	assert.Contains(t, loop, "With no such `seq`, tell the user that posts may be missing")
 	for _, section := range []string{loop, result} {
 		assert.Contains(t, section, "check](#availability-board-loop) again. If it passes, the read marked nothing", "only a command that prints before it marks")
 		assert.Contains(t, section, "finite budget")
 		assert.Contains(t, section, "after an `ok` answer")
+		assert.Contains(t, section, "If the same page comes back a second time, stop and tell the user", "a mark refused every time ends the loop")
 	}
-	assert.Contains(t, loop, "If the same page comes back a second time, stop and tell the user.", "a mark refused every time ends the loop")
 	m := regexp.MustCompile("`herdr-agentisan (board peek [^`]*)`").FindStringSubmatch(loop)
 	require.Len(t, m, 2, "the loop pages lost output with board peek")
 	peek, flags, err := cli.Root().Find(strings.Fields(m[1]))
@@ -128,7 +129,7 @@ const oldBoardReadHelp = "Reads your team's board as its boss, or as the user fr
 func TestSkillChecksTheCommandPrintsBeforeItMarks(t *testing.T) {
 	t.Parallel()
 	check := strings.Join(strings.Fields(strings.SplitN(skillSection(t, "### Availability (board loop)"), "\n### ", 2)[0]), " ")
-	m := regexp.MustCompile("`board read --help` must say `([^`]+)`").FindStringSubmatch(check)
+	m := regexp.MustCompile("`board read --help [|] cat` must say `([^`]+)`").FindStringSubmatch(check)
 	require.Len(t, m, 2, "the page names no words to find")
 	help, err := run(t, "board", "read", "--help")
 	require.NoError(t, err)

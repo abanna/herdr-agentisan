@@ -215,6 +215,7 @@ func TestWaitNeverMarksInvalidReplies(t *testing.T) {
 	for _, reply := range []string{
 		strings.Replace(waitHit, `"through":7`, `"through":9`, 1),
 		strings.Replace(waitHit, `"seq":6`, `"seq":5`, 1),
+		strings.Replace(waitHit, `"seq":6`, `"seq":8`, 1),
 		strings.Replace(waitHit, `"boss"`, `"user"`, 1),
 		`{"ok":true,"data":{"project":"ha","reader":"boss","through":7,"posts":[]}}`,
 	} {
@@ -377,6 +378,8 @@ func TestBoardReadNeverMarksAnInvalidPage(t *testing.T) {
 		"no id":           strings.Replace(readPage, `"id":"p"`, `"id":""`, 1),
 		"no project":      strings.Replace(readPage, `"project":"ha"`, `"project":""`, 1),
 		"no such reader":  strings.Replace(readPage, `"boss"`, `"worker"`, 1),
+		"no body":         strings.Replace(readPage, `"body":"help"`, `"body":""`, 1),
+		"a negative more": strings.Replace(readPage, `"more":1`, `"more":-1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
