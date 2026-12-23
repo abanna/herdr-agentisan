@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	gh "github.com/abanna/herdr-agentisan/internal/github"
+	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
@@ -326,4 +329,24 @@ func TestBoardPeekAcross201PostsKeepsBothMarks(t *testing.T) {
 	page, err = s.PeekBoard(ctx, "ha", store.ReaderBoss, new(last.Posts[0].Seq), false, 1)
 	require.NoError(t, err)
 	assert.Equal(t, []store.BoardPost{fresh}, page.Posts)
+}
+
+// TestNoticeBoundsAreTheBoards: the bounds config resolve and the gh parse
+// put on a GitHub notice's inputs (NERD-5632) are the board's own. At
+// settings.MaxProjectName, settings.MaxGitHubRepo and github.MaxPRNumber
+// together, the notice's post keeps its project and its whole subject. One
+// byte more of repo and the subject is lost; one more of project and the
+// post is refused. A bound that drifts from the board either way fails here.
+func TestNoticeBoundsAreTheBoards(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	project := strings.Repeat("p", settings.MaxProjectName)
+	subject := "o/" + strings.Repeat("n", settings.MaxGitHubRepo-2) + "#" + strconv.Itoa(gh.MaxPRNumber)
+	p := daemonPost(project, "merged", "merged", boardAt)
+	p.Subject = store.FitID(subject)
+	assert.Equal(t, subject, post(t, s, p).Subject, "the longest repo and PR number fit")
+	assert.Empty(t, store.FitID("o"+subject), "a repo one byte longer does not")
+	p.Project += "p"
+	_, err := s.Post(t.Context(), p)
+	require.ErrorIs(t, err, store.ErrInvalid, "a project one byte longer")
 }

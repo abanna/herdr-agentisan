@@ -18,7 +18,7 @@ func TestBoardNoticeDeliveryCallers(t *testing.T) {
 	names := []string{"Claim", "claim", "claimTyped", "PostAll", "postAll", "FitID", "Entries", "SettleEntries", "Tail"}
 	got := map[string][]string{}
 	for _, dir := range []string{"cmd", "internal"} {
-		uses, _, _, _ := productionUses(t, root, dir, names, nil)
+		uses, _ := productionUses(t, root, dir, names)
 		for path, matches := range uses {
 			for _, match := range matches {
 				got[path] = append(got[path], match[strings.LastIndexByte(match, ' ')+1:])

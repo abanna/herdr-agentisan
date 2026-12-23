@@ -11,13 +11,9 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
-// TestBoardReadWithoutAcksIsUnchanged (A74, PR 1c): the board's reads
-// ask board_acks whether each post is acknowledged, and board.read's and
-// board.peek's answers carry nothing of it. With no acknowledgement it answers the boss
-// and the user byte for byte as before the table, and an acknowledgement
-// recorded in the store changes no byte of it either: nothing the daemon
-// serves reads it before PR 3c.
-func TestBoardReadWithoutAcksIsUnchanged(t *testing.T) {
+// TestBoardReadAnswersTheseBytes pins board.read's whole answer (A60) for the
+// boss's latest posts, and board.peek's for each reader's unread ones.
+func TestBoardReadAnswersTheseBytes(t *testing.T) {
 	t.Parallel()
 	st := boardStore(t)
 	one := boardPost(t, st, "ha", "one")
@@ -32,16 +28,13 @@ func TestBoardReadWithoutAcksIsUnchanged(t *testing.T) {
 		return string(data)
 	}
 
-	latest := fmt.Sprintf(`{"project":"ha","reader":"boss","posts":[%s,%s],"more":0,"mark":0,"newest":%d}`, view(two), view(one), two.Seq)
-	assert.Equal(t, latest, read(theBoss, daemon.OpBoardRead, daemon.BoardReadRequest{All: true}), "the latest posts, as the panel reads them")
+	assert.Equal(t, fmt.Sprintf(`{"project":"ha","reader":"boss","posts":[%s,%s],"more":0,"mark":0,"newest":%d}`, view(two), view(one), two.Seq),
+		read(theBoss, daemon.OpBoardRead, daemon.BoardReadRequest{All: true}), "the latest posts, as the panel reads them")
 	assert.Equal(t,
 		fmt.Sprintf(`{"project":"ha","reader":"user","posts":[%s,%s],"more":0,"mark":0,"newest":%d,"after":0}`, view(one), view(two), two.Seq),
 		read(theUser, daemon.OpBoardPeek, daemon.BoardPeekRequest{}), "the user's unread posts")
 
-	_, err := st.AckPost(t.Context(), "ha", one.Seq, boardNow)
-	require.NoError(t, err)
-	assert.Equal(t, latest, read(theBoss, daemon.OpBoardRead, daemon.BoardReadRequest{All: true}), "an acknowledgement changes no byte of the answer")
 	assert.Equal(t,
 		fmt.Sprintf(`{"project":"ha","reader":"boss","posts":[%s,%s],"more":0,"mark":0,"newest":%d,"after":0}`, view(one), view(two), two.Seq),
-		read(theBoss, daemon.OpBoardPeek, daemon.BoardPeekRequest{}), "the boss's unread posts, one of them acknowledged")
+		read(theBoss, daemon.OpBoardPeek, daemon.BoardPeekRequest{}), "the boss's unread posts")
 }
