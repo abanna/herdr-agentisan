@@ -4,9 +4,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -257,6 +259,49 @@ func TestBoardPendingIgnoresACeilingQuotedInAFailureNotice(t *testing.T) {
 	assert.Zero(t, got.NewestCeiling, "posted")
 }
 
+// productionUses parses every non-test Go file under root/dir. It returns,
+// by file relative to root, each use of one of wantNames (an identifier
+// spelled so, a selector, a method, an interface's method or a dot-import's
+// bare name alike), and how many files it parsed.
+func productionUses(t *testing.T, root, dir string, wantNames []string) (names map[string][]string, files int) {
+	t.Helper()
+	names = map[string][]string{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		files++
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && slices.Contains(wantNames, id.Name) {
+				names[rel] = append(names[rel], fset.Position(id.Pos()).String()+" "+id.Name)
+			}
+			return true
+		})
+		return nil
+	})
+	require.NoError(t, err)
+	return names, files
+}
+
 // TestBoardPendingHasNoProductionCaller (S3, NERD-5533 34ed8294 and
 // ef44f246): BoardPending's one production caller is #216's warning, which
 // reads Held; the board alert that was to call it is deleted (lane F). No
@@ -270,7 +315,7 @@ func TestBoardPendingHasNoProductionCaller(t *testing.T) {
 	uses := map[string][]string{}
 	parsed := 0
 	for _, dir := range []string{"internal", "cmd"} {
-		names, _, _, files := productionUses(t, filepath.Join("..", ".."), dir, []string{"BoardPending"}, nil)
+		names, files := productionUses(t, filepath.Join("..", ".."), dir, []string{"BoardPending"})
 		maps.Copy(uses, names)
 		parsed += files
 	}
@@ -318,7 +363,7 @@ func TestBoardPendingHasNoProductionCaller(t *testing.T) {
 	})
 	assert.Len(t, declared, len(queries), "the scan finds both queries' declarations in %s", own)
 	assert.Empty(t, queryUses, "BoardPending's queries run only inside it (71cf5dd9)")
-	others, _, _, _ := productionUses(t, filepath.Join("..", ".."), "internal/store", queries, nil)
+	others, _ := productionUses(t, filepath.Join("..", ".."), "internal/store", queries)
 	delete(others, own)
 	assert.Empty(t, others, "no other file of the store uses BoardPending's queries (71cf5dd9)")
 }

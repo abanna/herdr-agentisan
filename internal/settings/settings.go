@@ -213,13 +213,12 @@ type LoadOptions struct {
 // become key path segments and herdr labels, so no dots, no spaces, no case.
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// A GitHub notice, the version-1 envelope in internal/store/boardnotice.go,
-// holds its project, its subject repo#pr and its receipt's repo in at most
-// noticeField bytes each, and its line in at most 512, and a PR number has
+// A GitHub notice's board post (internal/store/board.go) holds its project and
+// its subject repo#pr in at most noticeField bytes each, and a PR number has
 // up to prDigits digits (2^31-1, GraphQL's Int). A project or a repo past
 // these bounds could not be told of every PR, so config resolve refuses it.
-// TestNoticeBoundsAreTheEnvelopes, in internal/store, fails when the bounds
-// and the envelope drift apart. Both alphabets are ASCII, so a byte is a
+// TestNoticeBoundsAreTheBoards, in internal/store, fails when the bounds
+// and the board drift apart. Both alphabets are ASCII, so a byte is a
 // character.
 const (
 	noticeField = 256
@@ -228,8 +227,6 @@ const (
 	// project field.
 	MaxProjectName = noticeField
 	// MaxGitHubRepo bounds github, owner/name, in bytes. The subject,
-	// repo#pr, is the tightest of the three that hold it: the receipt's
-	// repo allows 256, and the merged line, which names the repo's name,
-	// leaves it more than 480 of its 512.
+	// repo#pr, must hold it with any PR number.
 	MaxGitHubRepo = noticeField - len("#") - prDigits
 )
