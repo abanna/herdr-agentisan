@@ -21,6 +21,7 @@ import (
 // path, and it exits 1 when refused.
 func newSendCmd() *cobra.Command {
 	var f opFlags
+	var files []string
 	var id string
 	c := &cobra.Command{
 		Use:   "send <to> <body|->",
@@ -30,6 +31,16 @@ func newSendCmd() *cobra.Command {
 			"for your own team's. A body of - is read from stdin. See docs/messaging.md.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(files) != 0 {
+				if len(files) != 1 || files[0] == "" || len(args) != 1 || args[0] == "" {
+					return badRequest(cmd, errors.New("pass one recipient and one --file <path> without a body"))
+				}
+				ref, err := workforce.FileReference(files[0])
+				if err != nil {
+					return badRequest(cmd, err)
+				}
+				args = []string{args[0], ref}
+			}
 			if len(args) != 2 {
 				return badRequest(cmd, fmt.Errorf("%s takes a recipient and a body, got %d arguments: quote the body, or pass - and write it to stdin", cmd.CommandPath(), len(args)))
 			}
@@ -43,7 +54,7 @@ func newSendCmd() *cobra.Command {
 					return badRequest(cmd, fmt.Errorf("read the body from stdin: %w", err))
 				}
 				if len(read) > store.MaxBody {
-					return refuseWith(cmd, "too_large", fmt.Sprintf("the body on stdin is over %d bytes", store.MaxBody))
+					return refuseWith(cmd, "too_large", fmt.Sprintf("the body on stdin is over %d bytes", store.MaxBody)+workforce.FileHint)
 				}
 				body = string(read)
 			}
@@ -51,7 +62,7 @@ func newSendCmd() *cobra.Command {
 			// not UTF-8, and grow the body by two bytes for it.
 			if err := store.CheckBody(body); err != nil {
 				if errors.Is(err, store.ErrTooLarge) {
-					return refuseWith(cmd, "too_large", err.Error())
+					return refuseWith(cmd, "too_large", err.Error()+workforce.FileHint)
 				}
 				return badRequest(cmd, err)
 			}
@@ -65,8 +76,10 @@ func newSendCmd() *cobra.Command {
 			})
 		},
 	}
+	c.Example = "  herdr-agentisan send <to> --file <path>"
 	c.Flags().StringVar(&id, "message-id", "", "fresh ULID saved before this send (message new-id)")
 	f.add(c, false)
+	c.Flags().StringArrayVar(&files, "file", nil, "send a shared file's absolute path, byte count and SHA-256")
 	c.SetFlagErrorFunc(badRequest)
 	return c
 }
