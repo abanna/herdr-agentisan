@@ -66,10 +66,7 @@ func newDaemonCmd() *cobra.Command {
 func daemonOptions(cmd *cobra.Command, stateDirFlag string, client bool) (daemon.Options, error) {
 	ctx := cmd.Context()
 	lookup := lookupEnvFrom(ctx)
-	env, err := plugin.EnvFrom(lookup)
-	if err != nil {
-		return daemon.Options{}, fmt.Errorf("read plugin environment: %w", err)
-	}
+	env := plugin.EnvFrom(lookup)
 	stateDir := cmp.Or(stateDirFlag, env.StateDir)
 	if client {
 		stateDir, _ = plugin.StateDir(stateDirFlag, lookup)
@@ -79,6 +76,7 @@ func daemonOptions(cmd *cobra.Command, stateDirFlag string, client bool) (daemon
 	}
 	cfg, ok := config.From(ctx)
 	if !ok {
+		var err error
 		if cfg, err = config.Load(); err != nil {
 			return daemon.Options{}, fmt.Errorf("load config: %w", err)
 		}

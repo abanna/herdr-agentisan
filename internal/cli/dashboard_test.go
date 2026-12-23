@@ -56,9 +56,9 @@ func TestDashboardRejectsBadInvocations(t *testing.T) {
 		// starts with '-': the name is a path, never a flag.
 		"a dash-leading fixture is a path": {args: []string{"dashboard", "--fixture", "-nope.json"}, want: snapshot.ErrUnavailable, contains: "-nope.json"},
 		"a directory as the fixture":       {args: []string{"dashboard", "--fixture", dir}, want: snapshot.ErrUnavailable, contains: "not a regular file"},
-		"a malformed plugin context": {
-			args: []string{"dashboard", "--fixture", sample}, env: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{"},
-			want: plugin.ErrInvalidEnv,
+		"a bad fixture despite malformed context": {
+			args: []string{"dashboard", "--fixture", bad}, env: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{"},
+			want: snapshot.ErrUnsupportedVersion,
 		},
 		"a project with a fixture": {args: []string{"dashboard", "--fixture", sample, "--project", "alpha"}, contains: "[fixture project]"},
 		"board without snapshot":   {args: []string{"dashboard", "--board-fixture", "board.json"}, want: dashboard.ErrBoard, contains: "requires --fixture"},

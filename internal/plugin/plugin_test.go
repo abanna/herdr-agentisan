@@ -28,18 +28,16 @@ func lookupFrom(m map[string]string) func(string) (string, bool) {
 func TestEnvFromAnActionInvocation(t *testing.T) {
 	t.Parallel()
 
-	env, err := plugin.EnvFrom(lookupFrom(map[string]string{
-		"HERDR_ENV":                 "1",
-		"HERDR_SOCKET_PATH":         "/run/herdr.sock",
-		"HERDR_BIN_PATH":            "/usr/bin/herdr",
-		"HERDR_PLUGIN_ID":           "nerdsrun.agentisan",
-		"HERDR_PLUGIN_ROOT":         "/plugins/agentisan",
-		"HERDR_PLUGIN_CONFIG_DIR":   "/cfg",
-		"HERDR_PLUGIN_STATE_DIR":    "/state",
-		"HERDR_PLUGIN_ACTION_ID":    "ping",
-		"HERDR_PLUGIN_CONTEXT_JSON": `{"invocation_source":"keybinding","workspace_id":"w1","focused_pane_status":"working","selected_text":null,"worktree":{"repo_key":"k","repo_name":"herdr","repo_root":"/repo/herdr","checkout_path":"/repo/herdr-issue","is_linked_worktree":true},"added_by_a_newer_herdr":true}`,
+	env := plugin.EnvFrom(lookupFrom(map[string]string{
+		"HERDR_ENV":               "1",
+		"HERDR_SOCKET_PATH":       "/run/herdr.sock",
+		"HERDR_BIN_PATH":          "/usr/bin/herdr",
+		"HERDR_PLUGIN_ID":         "nerdsrun.agentisan",
+		"HERDR_PLUGIN_ROOT":       "/plugins/agentisan",
+		"HERDR_PLUGIN_CONFIG_DIR": "/cfg",
+		"HERDR_PLUGIN_STATE_DIR":  "/state",
+		"HERDR_PLUGIN_ACTION_ID":  "ping",
 	}))
-	require.NoError(t, err)
 	assert.True(t, env.InHerdr)
 	assert.Equal(t, "/run/herdr.sock", env.SocketPath)
 	assert.Equal(t, "/usr/bin/herdr", env.BinPath)
@@ -48,35 +46,34 @@ func TestEnvFromAnActionInvocation(t *testing.T) {
 	assert.Equal(t, "/cfg", env.ConfigDir)
 	assert.Equal(t, "/state", env.StateDir)
 	assert.Equal(t, "ping", env.ActionID)
-	require.NotNil(t, env.Context, "unknown context fields must be tolerated, not rejected")
-	assert.Equal(t, "keybinding", env.Context.InvocationSource)
-	assert.Equal(t, "w1", env.Context.WorkspaceID)
-	assert.Equal(t, "working", env.Context.FocusedPaneStatus)
-	assert.Empty(t, env.Context.SelectedText, "null decodes to empty")
-	assert.Nil(t, env.Event)
 }
 
 func TestEnvFromAnEventHook(t *testing.T) {
 	t.Parallel()
 
-	env, err := plugin.EnvFrom(lookupFrom(map[string]string{
-		"HERDR_PLUGIN_EVENT":      "pane.agent_status_changed",
-		"HERDR_PLUGIN_EVENT_JSON": `{"event":"pane_agent_status_changed","data":{"pane_id":"w1:p1","agent_status":"blocked"}}`,
+	env := plugin.EnvFrom(lookupFrom(map[string]string{
+		"HERDR_PLUGIN_EVENT": "pane.agent_status_changed",
 	}))
-	require.NoError(t, err)
 	assert.Equal(t, "pane.agent_status_changed", env.EventName)
-	require.NotNil(t, env.Event)
-	assert.Equal(t, "pane_agent_status_changed", env.Event.Kind)
-	assert.JSONEq(t, `{"pane_id":"w1:p1","agent_status":"blocked"}`, string(env.Event.Data))
+}
+
+func TestEnvFromSkipsUnusedPayloads(t *testing.T) {
+	t.Parallel()
+	plugin.EnvFrom(func(key string) (string, bool) {
+		switch key {
+		case "HERDR_PLUGIN_CONTEXT_JSON", "HERDR_PLUGIN_EVENT_JSON":
+			t.Errorf("unexpected lookup of %s", key)
+		}
+		return "", false
+	})
 }
 
 func TestEnvClasses(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		vars    map[string]string
-		wantErr bool
-		check   func(t *testing.T, env plugin.Env)
+		vars  map[string]string
+		check func(t *testing.T, env plugin.Env)
 	}{
 		"outside herdr everything is empty": {
 			vars: map[string]string{},
@@ -84,40 +81,17 @@ func TestEnvClasses(t *testing.T) {
 				t.Helper()
 				assert.False(t, env.InHerdr)
 				assert.Empty(t, env.SocketPath)
-				assert.Nil(t, env.Context)
 			},
 		},
 		"HERDR_ENV set to something other than 1": {
 			vars:  map[string]string{"HERDR_ENV": "true"},
 			check: func(t *testing.T, env plugin.Env) { t.Helper(); assert.False(t, env.InHerdr) },
 		},
-		"empty JSON variables are treated as absent": {
-			vars: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "", "HERDR_PLUGIN_EVENT_JSON": ""},
-			check: func(t *testing.T, env plugin.Env) {
-				t.Helper()
-				assert.Nil(t, env.Context)
-				assert.Nil(t, env.Event)
-			},
-		},
-		"malformed context JSON":  {vars: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{"}, wantErr: true},
-		"context JSON not object": {vars: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "[1]"}, wantErr: true},
-		"malformed event JSON":    {vars: map[string]string{"HERDR_PLUGIN_EVENT_JSON": "nope"}, wantErr: true},
-		"context JSON invalid UTF8": {vars: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{\"workspace_label\":\"a\xffb\"}"}, check: func(t *testing.T, env plugin.Env) {
-			t.Helper()
-			require.NotNil(t, env.Context)
-			assert.NotEmpty(t, env.Context.WorkspaceLabel, "invalid bytes are replaced, not fatal")
-		}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			env, err := plugin.EnvFrom(lookupFrom(tc.vars))
-			if tc.wantErr {
-				require.ErrorIs(t, err, plugin.ErrInvalidEnv)
-				return
-			}
-			require.NoError(t, err)
-			tc.check(t, env)
+			tc.check(t, plugin.EnvFrom(lookupFrom(tc.vars)))
 		})
 	}
 }

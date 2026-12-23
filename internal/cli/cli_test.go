@@ -217,6 +217,24 @@ func TestActionPing(t *testing.T) {
 	}
 }
 
+// No command uses the invocation context or event payload (#317).
+func TestCommandsIgnoreTheInvocationContext(t *testing.T) {
+	t.Parallel()
+	for name, env := range map[string]map[string]string{
+		"a context cut short": {"HERDR_PLUGIN_CONTEXT_JSON": "{"},
+		"a retyped field":     {"HERDR_PLUGIN_CONTEXT_JSON": `{"workspace_id":{"id":"w1"}}`},
+		"an event not JSON":   {"HERDR_PLUGIN_EVENT_JSON": "nope"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnvWith(t, toastReply(true, "shown"))
+			out, err := runCtx(cli.WithLookupEnv(t.Context(), e.lookup(env)), "action", "ping")
+			require.NoError(t, err)
+			assert.Contains(t, out, "notification shown")
+		})
+	}
+}
+
 func TestActionPingRejectsArguments(t *testing.T) {
 	t.Parallel()
 

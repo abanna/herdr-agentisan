@@ -89,11 +89,7 @@ func newConfigResolveCmd() *cobra.Command {
 			lookup := lookupEnvFrom(ctx)
 			dir := configDir
 			if dir == "" {
-				env, err := plugin.EnvFrom(lookup)
-				if err != nil {
-					return fmt.Errorf("read plugin environment: %w", err)
-				}
-				dir = env.ConfigDir
+				dir = plugin.EnvFrom(lookup).ConfigDir
 			}
 			res, err := settings.Load(settings.LoadOptions{
 				ConfigDir: dir, Project: project, Set: sets, LookupEnv: lookup,
