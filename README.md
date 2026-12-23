@@ -1056,10 +1056,13 @@ item.
 Under the boss line a third one shows what the boss's Claude statusline says of
 its session: `effort high · mode – · fast off · 5h 23% →18:00 · 7d 41% →Fri
 09:00` (#280). The limits are the login's, with when each resets, yellow from
-80% and red from 95%. A value not reported is a dash, always so for a Codex
-boss and for the mode, which nothing reports yet, so the groups never shift.
-With no boss, or on 10 rows or fewer, there is no third line.
-`report statusline` sends them as the pane's `usage` token.
+80% and red from 95%. They are as of the boss's last API response, so an idle
+boss can show an old percentage. A value not reported is a dash, always so for
+the mode, which nothing reports yet, so the groups never shift. A Codex boss
+has only dashes, but for up to 180 s after a Claude ran in its pane where the
+Codex's start is not known. With no boss, or on 10 rows or fewer, there is no
+third line. `report statusline` sends them as the pane's `usage` token. Restart
+the daemon and reopen all dashboards together after upgrading.
 
 ## The team's line in herdr's tab bar
 
