@@ -37,7 +37,7 @@ func TestEnvFromAnActionInvocation(t *testing.T) {
 		"HERDR_PLUGIN_CONFIG_DIR":   "/cfg",
 		"HERDR_PLUGIN_STATE_DIR":    "/state",
 		"HERDR_PLUGIN_ACTION_ID":    "ping",
-		"HERDR_PLUGIN_CONTEXT_JSON": `{"invocation_source":"keybinding","workspace_id":"w1","focused_pane_status":"working","worktree":null,"added_by_a_newer_herdr":true}`,
+		"HERDR_PLUGIN_CONTEXT_JSON": `{"invocation_source":"keybinding","workspace_id":"w1","focused_pane_status":"working","selected_text":null,"worktree":{"repo_key":"k","repo_name":"herdr","repo_root":"/repo/herdr","checkout_path":"/repo/herdr-issue","is_linked_worktree":true},"added_by_a_newer_herdr":true}`,
 	}))
 	require.NoError(t, err)
 	assert.True(t, env.InHerdr)
@@ -52,7 +52,7 @@ func TestEnvFromAnActionInvocation(t *testing.T) {
 	assert.Equal(t, "keybinding", env.Context.InvocationSource)
 	assert.Equal(t, "w1", env.Context.WorkspaceID)
 	assert.Equal(t, "working", env.Context.FocusedPaneStatus)
-	assert.Empty(t, env.Context.Worktree, "null decodes to empty")
+	assert.Empty(t, env.Context.SelectedText, "null decodes to empty")
 	assert.Nil(t, env.Event)
 }
 

@@ -209,6 +209,57 @@ func TestDaemonLifecycleCommands(t *testing.T) {
 	assert.Equal(t, 3, p.runs, "start, restart and restart each spawned once; the second start did not")
 }
 
+// worktreeContext is HERDR_PLUGIN_CONTEXT_JSON as herdr 0.9.5 writes it when
+// the active workspace belongs to one of herdr's own worktree groups: worktree
+// is an object there (herdr's src/api/schema/workspaces.rs,
+// WorkspaceWorktreeInfo). Any other workspace sends no worktree key.
+const worktreeContext = `{"workspace_id":"w1","workspace_label":"issue","workspace_cwd":"/repo/herdr-issue","worktree":{"repo_key":"repo-key","repo_name":"herdr","repo_root":"/repo/herdr","checkout_path":"/repo/herdr-issue","is_linked_worktree":true},"tab_id":"w1:t1","focused_pane_id":"w1:p1","focused_pane_status":"working","invocation_source":"keybinding"}`
+
+// TestCommandsRunInAWorktreeWorkspace: the commands herdr runs with a plugin
+// context do their whole job in a workspace of a herdr worktree group (#317).
+// The startup hook's daemon start is one of them: failing there, no team on
+// that herdr has a daemon.
+func TestCommandsRunInAWorktreeWorkspace(t *testing.T) {
+	t.Parallel()
+	inWorktree := map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": worktreeContext}
+
+	t.Run("ping", func(t *testing.T) {
+		t.Parallel()
+		e := newDaemonEnvWith(t, toastReply(true, "shown"))
+		out, err := runCtx(cli.WithLookupEnv(t.Context(), e.lookup(inWorktree)), "action", "ping")
+		require.NoError(t, err)
+		assert.Contains(t, out, "notification shown")
+	})
+	t.Run("back", func(t *testing.T) {
+		t.Parallel()
+		e := newDaemonEnv(t)
+		fakeDaemon(t, e, `{"ok":true,"data":{"to":"w1:p1","from":"w1:p2"}}`)
+		out, err := runCtx(cli.WithLookupEnv(t.Context(), e.lookup(inWorktree)), "back")
+		require.NoError(t, err)
+		assert.Equal(t, "back to w1:p1 from w1:p2\n", out)
+	})
+	t.Run("daemon start", func(t *testing.T) {
+		t.Parallel()
+		e := newDaemonEnv(t)
+		var logs bytes.Buffer
+		ctx := daemonCtx(t, e, &inProcess{t: t, e: e, cancel: map[int]context.CancelFunc{}}, &logs)
+		out, err := runCtx(cli.WithLookupEnv(ctx, e.lookup(inWorktree)), "daemon", "start")
+		require.NoError(t, err)
+		assert.Regexp(t, spawnedLine, out)
+	})
+	t.Run("daemon health", func(t *testing.T) {
+		t.Parallel()
+		e := newDaemonEnv(t)
+		var logs bytes.Buffer
+		ctx := daemonCtx(t, e, &inProcess{t: t, e: e, cancel: map[int]context.CancelFunc{}}, &logs)
+		_, err := runCtx(ctx, "daemon", "start")
+		require.NoError(t, err, "started outside the worktree group, so only health is under test")
+		out, err := runCtx(cli.WithLookupEnv(ctx, e.lookup(inWorktree)), "daemon", "health")
+		require.NoError(t, err)
+		assert.Contains(t, out, "protocol 22")
+	})
+}
+
 // spawnedLine is the line a start prints for a daemon it spawned that
 // answers health. A stop's "no daemon running" holds "daemon running", and a
 // start that found the lock held prints "daemon already running": neither
