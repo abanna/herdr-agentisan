@@ -149,6 +149,9 @@ type Boss struct {
 	// Usage is the boss's effort, fast mode and rate limits (#280). Nil means
 	// not reported, as for every Codex boss.
 	Usage *Usage `json:"usage,omitempty"`
+	// Mode is the boss's permission mode as its turn hook last reported it,
+	// such as "auto" (#280). Empty means not reported.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Usage is what Claude's statusline says of a session beside its model. Each
@@ -518,7 +521,7 @@ var (
 	agentShape = &shape{keys: agentKeys}
 	limitShape = &shape{keys: map[string]*shape{usedKey: nil, "resets_at": timeShape}, required: []string{usedKey, "resets_at"}}
 	usageShape = &shape{keys: map[string]*shape{"effort": nil, "fast": nil, "five_hour": limitShape, "seven_day": limitShape}}
-	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape, "usage": usageShape})}
+	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape, "mode": nil, "usage": usageShape})}
 	groupShape = &shape{keys: map[string]*shape{
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}

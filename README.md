@@ -256,7 +256,8 @@ daemon-restart advice.
 Any agent, a boss, QA or research pane included, pushes its own `item` and
 `stage` at the edges of its turns, with no command typed by hand.
 `report turn` runs as an async `UserPromptSubmit` and `Stop` hook, reads
-what the turn's text states, and sets the tokens `report stage` sets:
+what the turn's text states, and sets the tokens `report stage` sets and, for
+a Claude, `mode`:
 
 - **The stage** is the final message's closing `BOSS: <status>` or
   `STATUS: <status>` line, less its prefix: `BOSS: blocked: 1Password agent`
@@ -268,15 +269,27 @@ what the turn's text states, and sets the tokens `report stage` sets:
   the status line. A new item stated with no stage clears the old stage. An
   item alone never sets `stage_at`, so it never makes an old stage look
   reported again.
+- **The permission mode** goes with every prompt and stop of a Claude, also
+  when the turn states nothing (#280). A Codex's is not sent, and off Linux
+  and macOS, where the two cannot be told apart, none is. It goes in a report
+  of its own, with the hook process's start time as herdr's `seq`: herdr
+  drops one that is not higher than the last, so a late hook does not put an
+  old mode back. Two cases stay open: of two hooks that start within one clock
+  tick (10 ms on Linux), the one that lands second is dropped, even if it is
+  the newer; and a hook held up while its shell is still starting can put an
+  old mode back. The order is not tested on a Mac, where a clock set back
+  keeps newer modes out until it has caught up. A mode herdr refuses costs the
+  item and stage nothing.
 
 Markdown bold and code ticks around a line are fine; a value over 80
-characters is cut to 79 and `…`. A turn that states neither reports nothing,
-so a pipeline step's stage stays; so do a subagent's turns, and a Claude turn
-you interrupt, which runs no `Stop` hook. Agents write these lines only when
-told to, so say it in their instructions (`CLAUDE.md`, `AGENTS.md`), for
-example: "End every turn with a last line `BOSS: <what you are doing>`."
-This repository's own rule, the text to copy into another repository's
-instructions, is the "Reporting" section of [`AGENTS.md`](AGENTS.md).
+characters is cut to 79 and `…`. A turn that states neither changes neither,
+so a pipeline step's stage stays. A subagent's turns report nothing, and
+neither does a Claude turn you interrupt, which runs no `Stop` hook. Agents
+write these lines only when told to, so say it in their instructions
+(`CLAUDE.md`, `AGENTS.md`), for example: "End every turn with a last line
+`BOSS: <what you are doing>`." This repository's own rule, the text to copy
+into another repository's instructions, is the "Reporting" section of
+[`AGENTS.md`](AGENTS.md).
 
 For Claude, add the hooks to `.claude/settings.json` or
 `~/.claude/settings.json`
@@ -1045,13 +1058,15 @@ id as reported, each cut to 16 cells; before one is reported, the agent herdr
 detects, dim (#280). On a narrow line it gives way after the stage, before the
 item.
 
-Under the boss line a third one shows what the boss's Claude statusline says of
-its session: `effort high · mode – · fast off · 5h 23% →18:00 · 7d 41% →Fri
+Under the boss line a third one shows what the boss's Claude says of its
+session: `effort high · mode auto · fast off · 5h 23% →18:00 · 7d 41% →Fri
 09:00` (#280). The limits are the login's, with when each resets, yellow from
 80% and red from 95%. A value not reported is a dash, always so for a Codex
-boss and for the mode, which nothing reports yet, so the groups never shift.
+boss, so the groups never shift.
 With no boss, or on 10 rows or fewer, there is no third line.
-`report statusline` sends them as the pane's `usage` token.
+`report statusline` sends them as the pane's `usage` token, except the
+permission mode, which `report turn` sends as `mode`: one changed between two
+turns shows at the next.
 
 ## The team's line in herdr's tab bar
 

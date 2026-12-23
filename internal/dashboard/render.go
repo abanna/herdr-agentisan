@@ -813,7 +813,7 @@ func usageLine(f Frame, width int) line {
 	}
 	draw := func(resets bool) line {
 		return joinParts([]line{
-			labelled("effort", clean(u.Effort)), labelled("mode", ""), labelled("fast", fast),
+			labelled("effort", clean(u.Effort)), labelled("mode", clean(f.Snapshot.Boss.Mode)), labelled("fast", fast),
 			limitPart("5h", u.FiveHour, "15:04", resets, f.Now), limitPart("7d", u.SevenDay, "Mon 15:04", resets, f.Now),
 		})
 	}

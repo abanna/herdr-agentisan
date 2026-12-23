@@ -315,6 +315,9 @@ type PaneMetadata struct {
 	// TTLMillis expires the tokens. Zero is omitted, which herdr reads as
 	// "never expires"; herdr rejects an explicit 0 and anything over 24 h.
 	TTLMillis uint64 `json:"ttl_ms,omitempty"`
+	// Seq orders one Source's reports on a pane: herdr applies one only if it
+	// is higher than the last. Zero is omitted, and herdr applies it always.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 // ReportPaneMetadata sets tokens on a pane. herdr answers ok without applying

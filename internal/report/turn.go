@@ -31,13 +31,30 @@ const (
 	ItemPrefix = "item:"
 )
 
+// ModeKey is the pane token holding the permission mode of the pane's Claude
+// and when its turn hook reported it (FormatModelAt): "auto@1738425600000"
+// (#280). `report turn` is its one writer and sets it on every prompt and
+// Stop, so a mode changed between turns shows at the next one.
+const ModeKey = "mode"
+
+// ParseMode reads a mode token; "" and zero for anything else.
+func ParseMode(v string) (string, time.Time) {
+	mode, stamp, _ := strings.Cut(v, "@")
+	at, ok := ParseModelAt(stamp)
+	if !ok || !validWord(mode) {
+		return "", time.Time{}
+	}
+	return mode, at
+}
+
 // StatusPrefixes open the status line that ends a final message: `BOSS:`
 // for a worker reporting to its boss, `STATUS:` for a pane with no boss
 // above it.
 var StatusPrefixes = []string{"BOSS:", "STATUS:"}
 
 // ErrNothingStated means the turn states no item and, for a Stop, ends on no
-// status line. Nothing is reported, so a stage a pipeline step set stays.
+// status line, and no Claude's permission mode is known. Nothing is reported,
+// so a stage a pipeline step set stays.
 var ErrNothingStated = errors.New("the turn states no item or stage")
 
 // TurnHook is the part of a Claude or Codex hook's stdin JSON a turn report
@@ -50,6 +67,8 @@ type TurnHook struct {
 	Text string
 	// AgentID is set only when the hook fired inside a subagent.
 	AgentID string
+	// Mode is permission_mode, the session's permission mode.
+	Mode string
 }
 
 // ParseTurnHook reads a turn hook's payload from r, and reads r to its end
@@ -61,15 +80,16 @@ func ParseTurnHook(r io.Reader) (TurnHook, error) {
 		return TurnHook{}, err
 	}
 	var in struct {
-		Event   string `json:"hook_event_name"`
-		Prompt  string `json:"prompt"`
-		Message string `json:"last_assistant_message"`
-		AgentID string `json:"agent_id"`
+		Event   string          `json:"hook_event_name"`
+		Prompt  string          `json:"prompt"`
+		Message string          `json:"last_assistant_message"`
+		AgentID string          `json:"agent_id"`
+		Mode    json.RawMessage `json:"permission_mode"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return TurnHook{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	h := TurnHook{Event: in.Event, AgentID: in.AgentID}
+	h := TurnHook{Event: in.Event, AgentID: in.AgentID, Mode: modelOf(in.Mode)}
 	switch in.Event {
 	case EventPromptSubmit:
 		h.Text = in.Prompt
@@ -213,7 +233,11 @@ type TurnResult struct {
 // stage_at, since the stage belonged to the old item. An item alone never
 // sets stage_at: the boss's dispatch would otherwise renew every old stage at
 // the start of each turn. A pane pane.list does not show, as an alias
-// trusted with no lineage, keeps its stage.
+// trusted with no lineage, keeps its stage. A Claude's permission mode goes
+// first and in a report of its own, also when the turn states nothing (#280);
+// should it fail, the item and stage still go. With no lineage, or one that
+// may hold a Codex, no mode is sent; a Codex's hook whose parents are gone
+// still sends one, which team reads only on a claude pane.
 //
 // Outside a pane it returns ErrNotInPane, inside a subagent ErrSubagent, for
 // an event other than EventPromptSubmit and EventStop ErrMalformed, and for a
@@ -235,7 +259,12 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		return TurnResult{}, fmt.Errorf("%w: hook event %q is neither %s nor %s", ErrMalformed, hook.Event, EventPromptSubmit, EventStop)
 	}
 	item, stage := Stated(hook.Event, hook.Text)
-	if item == "" && stage == "" {
+	claude := pane.CodexThread == "" && pane.Lineage != nil && !pane.Lineage.mayRunCodex()
+	mode := ""
+	if claude && validWord(hook.Mode) {
+		mode = hook.Mode + "@" + FormatModelAt(pane.now())
+	}
+	if item == "" && stage == "" && mode == "" {
 		return TurnResult{}, fmt.Errorf("%w: %s", ErrNothingStated, hook.Event)
 	}
 	if err := pane.checkTurnHost(); err != nil {
@@ -249,6 +278,22 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		return TurnResult{}, err
 	}
 	res := TurnResult{Item: item, Stage: stage, PaneID: target}
+	var modeErr error
+	if mode != "" {
+		// Apart from the item and stage, which carry no Seq: herdr drops a
+		// late one whole. Seq is when this process started, so a hook that
+		// stalls after that stays older than the next turn's.
+		err := rep.ReportPaneMetadata(ctx, herdr.PaneMetadata{
+			PaneID: target, Source: Source, Seq: pane.Lineage.Procs[0].Start,
+			Tokens: map[string]string{ModeKey: mode}, TTLMillis: uint64(StageTTL / time.Millisecond),
+		})
+		if err != nil {
+			modeErr = fmt.Errorf("report %s to %s: %w", ModeKey, target, err)
+		}
+	}
+	if item == "" && stage == "" {
+		return res, modeErr
+	}
 	tokens := map[string]string{}
 	if stage != "" {
 		tokens[StageKey], tokens[StageAtKey] = stage, FormatStageAt(pane.now())
@@ -272,7 +317,7 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("report %s and %s to %s: %w", ItemKey, StageKey, target, err)
 	}
-	return res, nil
+	return res, modeErr
 }
 
 // paneItem returns the item token pane carries, "" when it has none, and
