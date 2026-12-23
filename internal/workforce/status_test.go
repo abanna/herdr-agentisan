@@ -14,6 +14,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/settings"
+	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
 	"github.com/abanna/herdr-agentisan/internal/workforce"
 )
@@ -112,12 +113,88 @@ func TestStatusNeverBorrowsALostGenerationByLabel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Groups[0].Members, 1)
 	m := got.Groups[0].Members[0]
-	assert.Equal(t, workforce.Member{ID: id, PaneID: pane, Agent: "claude", Status: "idle"}, m)
+	assert.Equal(t, workforce.Member{ID: pane, PaneID: pane, Agent: "claude", Status: "idle"}, m, "retiring the id would end the lost row, not this pane")
 	assert.NotContains(t, statusFields(t, m), "generation")
 	assert.NotContains(t, statusFields(t, got.Boss[0]), "generation")
 	require.Len(t, got.Unbound, 1)
 	assert.Equal(t, id, got.Unbound[0].ID)
 	assert.Equal(t, "0", string(statusFields(t, got.Unbound[0])["generation"]))
+}
+
+// TestStatusListsARecordedWorkerWhereverItsTabIs (#254): a worker whose tab
+// was renamed, or moved to another workspace, is a member of its row's group
+// and takes its slot, and the group its tab now names has neither.
+func TestStatusListsARecordedWorkerWhereverItsTabIs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	renamed := f.h.addTab(f.ws, "ha-qa-9", "claude", "idle")
+	f.bindRow(t, "ha-coder-1", "coder", renamed)
+	away := f.h.addWorkspace("elsewhere")
+	moved := f.h.addTab(away, "notes", "claude", "idle")
+	f.bindRow(t, "ha-coder-2", "coder", moved)
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, workforce.GroupStatus{
+		Name: "coder", Workers: 2, Slots: 3, Occupied: 2, Open: 1, Configured: true, Targets: []string{f.ws, away},
+		Members: []workforce.Member{
+			{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: renamed, Agent: "claude", Status: "idle"},
+			{ID: "ha-coder-2", Recorded: true, Generation: new(int64), PaneID: moved, Agent: "claude", Status: "idle"},
+		},
+	}, got.Groups[0])
+	assert.Equal(t, 0, got.Groups[1].Occupied)
+	assert.Empty(t, got.Groups[1].Members)
+	assert.Empty(t, got.Unbound)
+}
+
+// TestStatusLeavesOutAnotherTeamsWorker (#254): a pane another team's live
+// row binds, in this team's worker tab, takes none of this team's slots; a
+// hand-started agent beside it takes one.
+func TestStatusLeavesOutAnotherTeamsWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	theirs := f.h.addTab(f.ws, "ha-coder-5", "claude", "idle")
+	f.bindRow(t, "zz-coder-1", "coder", theirs)
+	f.moveProject(t, "zz-coder-1", "other")
+	hand := f.h.addPane(theirs, "claude", "idle")
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Groups[0].Occupied)
+	assert.Equal(t, []workforce.Member{{ID: hand, PaneID: hand, Agent: "claude", Status: "idle"}}, got.Groups[0].Members)
+}
+
+// TestStatusNamesAPaneAsRetireTakesIt (#254): an unrecorded pane bears its
+// tab's label only when retire takes that pane by it. Beside a recorded
+// worker, second in its tab, or under an ended worker's id, it is named by
+// its pane id. Retiring each by its id closes the pane listed under it.
+func TestStatusNamesAPaneAsRetireTakesIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	beside := f.h.addPane(f.worker(t, "ha-coder-1", "coder").PaneID, "claude", "idle")
+	first := f.h.addTab(f.ws, "ha-coder-2", "claude", "idle")
+	second := f.h.addPane(first, "claude", "idle")
+	ended := f.h.addTab(f.ws, "ha-coder-3", "claude", "idle")
+	f.bindRow(t, "ha-coder-3", "coder", "w10:p99")
+	require.NoError(t, f.st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-3"}, store.StatusRetired, time.Now()))
+	hand := f.h.addTab(f.ws, "ha-coder-4", "claude", "idle")
+	f.bindRow(t, "ha-qa-1", "qa", f.h.addPane(hand, "claude", "idle"))
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	ids := map[string]string{}
+	for _, m := range got.Groups[0].Members {
+		if !m.Recorded {
+			ids[m.PaneID] = m.ID
+		}
+	}
+	assert.Equal(t, map[string]string{beside: beside, first: "ha-coder-2", second: second, ended: ended, hand: hand}, ids)
+	for pane, id := range ids {
+		res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: id})
+		require.NoError(t, err, id)
+		assert.Equal(t, pane, res.PaneID, id)
+		assert.Equal(t, workforce.OutcomeRetired, res.Outcome, id)
+	}
 }
 
 // TestStatusShowsACodexWorker (NERD-5507): a Codex worker's member shows its

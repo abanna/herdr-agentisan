@@ -82,7 +82,7 @@ The workforce commands are:
 
 | Command | Use |
 | --- | --- |
-| `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (one whose tab was renamed out of the team is not counted) |
+| `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (a recorded worker counts for its own group, wherever its tab is) |
 | `team status [--project <p>]` | Every worker's group, status, ctx, item, stage and idle time, plus open slots |
 | `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` and the task packet's preference must agree (else `provider_mismatch`); either wins over the group's default; `--effort` is subject to the configured routing constraints |
 | `worker retire <id> [--after-handoff]` | Close a worker's pane; with `--after-handoff`, once a handoff mark is on it (see [Shrink the team](#shrink-the-team)) |
@@ -367,8 +367,7 @@ continuity or inbox transfer.
 `worker retire <id> --after-handoff` closes the pane once a handoff mark is
 on it, and returns its undelivered messages to you. Retire, with or without
 `--after-handoff`, only a member `team status` lists with `"recorded": true`,
-by its `id`: any other member's id can name another worker's pane (one whose
-tab was renamed), so retire nothing and tell the user. A mark can be left
+by its `id`. For any other member, retire nothing and tell the user. A mark can be left
 from an earlier rotation, and no answer shows which checkpoint it stands for, so:
 
 1. Once `team status` shows the worker `idle` or `done`, wait 25 s: a `handoff ready`
