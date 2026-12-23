@@ -233,10 +233,12 @@ func (m *Model) boardNext() tea.Cmd {
 	if !m.board.Open || m.board.busy || m.cfg.Board == nil {
 		return nil
 	}
-	if m.board.Ready && m.board.Err == nil {
-		posts := m.board.posts()
-		if len(posts) > 0 && posts[0].Seq > m.board.Mark {
-			return m.boardCall(posts[0].Seq)
+	// The mark moves to the newest post whose row is drawn: none without
+	// room for one, or under the help.
+	if posts := m.board.posts(); m.board.Ready && m.board.Err == nil && len(posts) > 0 && !m.help {
+		v := plan(m.Frame(), m.Width(), m.Height(), false).board
+		if v.room > 0 && posts[v.posts[v.fixed+v.offset]].Seq > m.board.Mark {
+			return m.boardCall(posts[v.posts[v.fixed+v.offset]].Seq)
 		}
 	}
 	gen, serial := m.board.gen, m.board.serial

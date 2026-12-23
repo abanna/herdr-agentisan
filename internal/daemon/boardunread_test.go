@@ -64,7 +64,7 @@ func TestSnapshotCarriesTheBoardUnread(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(raw), "a body never served", "no post is in a snapshot")
 
-			_, err = st.ReadBoard(t.Context(), "agentisan", store.ReaderBoss, 10)
+			_, err = st.MarkSeen(t.Context(), "agentisan", store.ReaderBoss, last.Seq)
 			require.NoError(t, err)
 			_, err = st.MarkSeen(t.Context(), "agentisan", store.ReaderUser, last.Seq-1)
 			require.NoError(t, err)

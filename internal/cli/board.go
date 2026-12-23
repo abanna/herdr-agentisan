@@ -46,15 +46,30 @@ func newBoardReadCmd() *cobra.Command {
 	)
 	c := &cobra.Command{
 		Use:   "read",
-		Short: "The board's posts you have not read, oldest first, marking them read",
+		Short: "The board's posts you have not read, oldest first, marking them read once printed",
 		Long: "Reads your team's board as its boss, or as the user from the dashboard in the\n" +
-			"boss's tab: the posts after your read mark, oldest first, and moves the mark\n" +
-			"past them, so each is read once; more says how many are left. With --all, the\n" +
-			"newest posts instead, newest first, read or not, and no mark moves.",
+			"boss's tab: prints the posts after your read mark, oldest first, then moves the\n" +
+			"mark past them; more says how many are left. After a failed read, the next one\n" +
+			"may show a post again: skip a seq you have seen. With --all, the newest posts\n" +
+			"instead, newest first, read or not, and no mark moves.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return f.runOp(cmd, args, daemon.OpBoardRead, func() (any, error) {
-				return daemon.BoardReadRequest{Limit: limit, All: all}, nil
+			if all {
+				return f.runOp(cmd, args, daemon.OpBoardRead, func() (any, error) {
+					return daemon.BoardReadRequest{Limit: limit, All: true}, nil
+				})
+			}
+			return f.runOpThen(cmd, args, daemon.OpBoardPeek, func() (any, error) {
+				return daemon.BoardPeekRequest{Limit: limit}, nil
+			}, func(socket string, data json.RawMessage) error {
+				var page daemon.BoardReadResult
+				if err := json.Unmarshal(data, &page); err != nil {
+					return fmt.Errorf("read the daemon's answer: %w", err)
+				}
+				if len(page.Posts) == 0 {
+					return nil
+				}
+				return markPrinted(cmd, socket, page, page.Posts[len(page.Posts)-1].Seq)
 			})
 		},
 	}
@@ -130,20 +145,10 @@ func newBoardWaitCmd() *cobra.Command {
 					return fmt.Errorf("%w: %s", ErrWaitTimedOut, timeout)
 				}
 				if req.Skip != nil {
-					prev := res.Mark
-					for _, p := range res.Posts {
-						if p.Seq <= prev || p.Seq > res.Through || p.ID == "" || p.Body == "" {
-							return errors.New("invalid wait post, not marked seen")
-						}
-						prev = p.Seq
-					}
-					if res.Project == "" || res.Reader != store.ReaderBoss || len(res.Posts) == 0 || res.Through > res.Newest || res.More == nil || *res.More < 0 {
+					if res.Reader != store.ReaderBoss || len(res.Posts) == 0 || res.More == nil {
 						return errors.New("invalid wait page, not marked seen")
 					}
-					_, err := daemon.Workforce(cmd.Context(), socket, daemon.OpBoardSeen, daemon.BoardSeenRequest{Upto: res.Through, BossProject: &res.Project})
-					if err != nil {
-						return fmt.Errorf("wait printed, seen status uncertain: %w", err)
-					}
+					return markPrinted(cmd, socket, daemon.BoardReadResult{Project: res.Project, Reader: res.Reader, Posts: res.Posts, More: *res.More, Mark: res.Mark, Newest: res.Newest}, res.Through)
 				}
 				return nil
 			})
@@ -154,4 +159,32 @@ func newBoardWaitCmd() *cobra.Command {
 	c.Flags().DurationVar(&timeout, "timeout", daemon.DefaultBoardWait, "how long to wait, at most "+daemon.MaxBoardWait.String())
 	c.Flags().StringSliceVar(&skip, "skip", nil, "boss only: skip ci_passed, approved or both and mark matching posts seen after printing")
 	return c
+}
+
+// markPrinted moves the caller's mark through upto once cmd has printed page
+// (A81): board.seen, naming whom the page was printed for, so that a caller
+// now placed as another is refused. A page that is not posts after the mark,
+// in order and up to upto, marks nothing.
+func markPrinted(cmd *cobra.Command, socket string, page daemon.BoardReadResult, upto int64) error {
+	prev := page.Mark
+	for _, p := range page.Posts {
+		if p.Seq <= prev || p.Seq > upto || p.ID == "" || p.Body == "" {
+			return fmt.Errorf("invalid %s post, not marked seen", cmd.Name())
+		}
+		prev = p.Seq
+	}
+	req := daemon.BoardSeenRequest{Upto: upto}
+	switch page.Reader {
+	case store.ReaderBoss:
+		req.BossProject = &page.Project
+	case store.ReaderUser:
+		req.UserProject = &page.Project
+	}
+	if page.Project == "" || (req.BossProject == nil && req.UserProject == nil) || upto > page.Newest || page.More < 0 {
+		return fmt.Errorf("invalid %s page, not marked seen", cmd.Name())
+	}
+	if _, err := daemon.Workforce(cmd.Context(), socket, daemon.OpBoardSeen, req); err != nil {
+		return fmt.Errorf("%s printed, seen status uncertain: %w", cmd.Name(), err)
+	}
+	return nil
 }

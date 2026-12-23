@@ -311,10 +311,13 @@ UNION ALL SELECT 'board_acks', count(*) FROM board_acks UNION ALL SELECT 'board_
 			assert.Equal(t, [][]any{{"ok"}}, queryRows(t, db, "PRAGMA integrity_check"))
 			assert.Empty(t, queryRows(t, db, "PRAGMA foreign_key_check"))
 			assert.Equal(t, "after 0014", send(t, s, boss, worker("w"), "after 0014").Body, "the boss's inbox takes a message")
-			read, err := s.ReadBoard(ctx, "ha", store.ReaderBoss, 1)
+			read, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, nil, false, 1)
 			require.NoError(t, err)
 			require.Len(t, read.Posts, 1)
 			assert.Equal(t, "before 0014", read.Posts[0].Body, "the board is read")
+			mark, err := s.MarkSeen(ctx, "ha", store.ReaderBoss, read.Posts[0].Seq)
+			require.NoError(t, err)
+			assert.Equal(t, read.Posts[0].Seq, mark, "the read mark moves")
 		})
 	}
 }

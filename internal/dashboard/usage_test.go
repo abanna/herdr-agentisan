@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
@@ -147,4 +148,16 @@ func TestLimitBands(t *testing.T) {
 	assert.Equal(t, colour(95), colour(100))
 	assert.NotEqual(t, colour(79), colour(80))
 	assert.NotEqual(t, colour(94), colour(95))
+}
+
+// TestUsageLineIsLocalAndClean (#280): a reset is in the dashboard's own time
+// zone, and an effort's control characters are spaces.
+func TestUsageLineIsLocalAndClean(t *testing.T) {
+	t.Parallel()
+	s := withUsage(t, allUsage)
+	s.Boss.Usage.Effort = "hi\x1bgh"
+	now := at.In(time.FixedZone("UTC-6", -6*3600))
+	got := dashboard.Render(dashboard.Frame{Snapshot: s, Now: now}, 120, 24, plain)
+	assert.Contains(t, got, "effort hi gh")
+	assert.Contains(t, got, "5h 23% →12:00 · 7d 41% →Fri 03:00")
 }

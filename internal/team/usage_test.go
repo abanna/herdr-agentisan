@@ -106,3 +106,13 @@ func TestGateCtxDropsAnEarlierAgentsUsage(t *testing.T) {
 	assert.JSONEq(t, `{"effort":"high"}`, bossUsage(t, "high - - -", modelAt), "reported as the agent started")
 	assert.Empty(t, bossUsage(t, "high - - -", modelAt.Add(time.Millisecond)), "reported before it")
 }
+
+// TestUsageNeedsAModel (#280): model_at dates a usage, so one beside no model
+// is not read.
+func TestUsageNeedsAModel(t *testing.T) {
+	t.Parallel()
+	m, _ := modelPanes(inTeam(pane("wJ:p1", "", "claude", "working", map[string]string{"usage": "high - - -"}), "boss"))
+	s := team.Snapshot(m, liveProject, modelAt, nil, nil)
+	require.NotNil(t, s.Boss)
+	assert.Nil(t, s.Boss.Usage)
+}

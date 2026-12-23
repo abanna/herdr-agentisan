@@ -56,7 +56,7 @@ func TestPostAllPostsInOrder(t *testing.T) {
 			assert.Greater(t, p.Seq, got[i-1].Seq, "post %d comes after post %d", i, i-1)
 		}
 	}
-	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderBoss, store.MaxBoardRead)
+	read, err := s.PeekBoard(t.Context(), "ha", store.ReaderBoss, nil, false, store.MaxBoardRead)
 	require.NoError(t, err)
 	assert.Equal(t, got, read.Posts, "the board holds them as returned")
 	for i, p := range got {
