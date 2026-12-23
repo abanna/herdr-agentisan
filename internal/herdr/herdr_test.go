@@ -79,6 +79,10 @@ func TestReportPaneMetadataSendsTheSchemaShape(t *testing.T) {
 			meta: herdr.PaneMetadata{PaneID: "w1:p2", Source: "agentisan", Tokens: map[string]string{"ctx": "0"}},
 			want: `{"pane_id":"w1:p2","source":"agentisan","tokens":{"ctx":"0"}}`,
 		},
+		"a seq is sent": {
+			meta: herdr.PaneMetadata{PaneID: "w1:p2", Source: "agentisan", Seq: 900, Tokens: map[string]string{"mode": "auto@1"}},
+			want: `{"pane_id":"w1:p2","source":"agentisan","seq":900,"tokens":{"mode":"auto@1"}}`,
+		},
 		// Pane ids come from the environment. Whatever bytes they hold, the
 		// request must stay one valid JSON line.
 		"pane id with a newline stays one request line": {

@@ -280,7 +280,8 @@ func newReportTurnCmd() *cobra.Command {
 			"the item from an \"item: <id>\" line in the prompt or in the final message's\n" +
 			"closing paragraph, and the stage from the final message's closing\n" +
 			"\"BOSS: <status>\" or \"STATUS: <status>\" line. A new item stated with no\n" +
-			"stage clears the stage. Run it as an async hook, as in\n" +
+			"stage clears the stage. A Claude's permission mode goes too, in a report of\n" +
+			"its own, as the mode token. Run it as an async hook, as in\n" +
 			"docs/config/claude-hooks.example.json and\n" +
 			"docs/config/codex-turn-hooks.example.toml. worker spawn and team up pass\n" +
 			"the Claude ones to each Claude worker they start, and\n" +

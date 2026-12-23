@@ -143,6 +143,11 @@ type Pane struct {
 	// Usage is the pane's usage token, dated by ModelAt (#280): nil when
 	// absent, with no Model, or left by an agent before this one (GateCtx).
 	Usage *snapshot.Usage
+	// Mode is the permission mode and ModeAt when it was reported, from the
+	// mode token (#280): "" and zero when absent or herdr detects no claude in
+	// the pane, gated as Usage is.
+	Mode   string
+	ModeAt time.Time
 }
 
 // IsAgent reports whether an agent runs in the pane: herdr detected one, or
@@ -330,6 +335,9 @@ func worker(p herdr.PaneInfo, t Target, ids, names map[string]string) Worker {
 	w.Pane.Model, w.Pane.ModelAt = reportedModel(p)
 	if w.Pane.Model != "" {
 		w.Pane.Usage = report.ParseUsage(p.Tokens[report.UsageKey])
+	}
+	if p.Agent == claudeProgram {
+		w.Pane.Mode, w.Pane.ModeAt = report.ParseMode(p.Tokens[report.ModeKey])
 	}
 	w.Pane.CtxAt = ctxAtOf(p)
 	w.Pane.CtxWindow = ctxWindowOf(p, w.Pane.CtxAt)
