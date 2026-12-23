@@ -56,7 +56,6 @@ type InvocationContext struct {
 	FocusedPaneCwd    string `json:"focused_pane_cwd"`
 	FocusedPaneAgent  string `json:"focused_pane_agent"`
 	FocusedPaneStatus string `json:"focused_pane_status"`
-	Worktree          string `json:"worktree"`
 	SelectedText      string `json:"selected_text"`
 	ClickedURL        string `json:"clicked_url"`
 	LinkHandlerID     string `json:"link_handler_id"`
