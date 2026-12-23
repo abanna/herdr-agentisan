@@ -19,6 +19,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/report"
+	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
@@ -139,6 +140,9 @@ type Pane struct {
 	// agent in the pane, as for Ctx.
 	Model   string
 	ModelAt time.Time
+	// Usage is the pane's usage token, dated by ModelAt (#280): nil when
+	// absent, with no Model, or left by an agent before this one (GateCtx).
+	Usage *snapshot.Usage
 }
 
 // IsAgent reports whether an agent runs in the pane: herdr detected one, or
@@ -324,6 +328,9 @@ func worker(p herdr.PaneInfo, t Target, ids, names map[string]string) Worker {
 		w.Pane.StageAt = at
 	}
 	w.Pane.Model, w.Pane.ModelAt = reportedModel(p)
+	if w.Pane.Model != "" {
+		w.Pane.Usage = report.ParseUsage(p.Tokens[report.UsageKey])
+	}
 	w.Pane.CtxAt = ctxAtOf(p)
 	w.Pane.CtxWindow = ctxWindowOf(p, w.Pane.CtxAt)
 	return w

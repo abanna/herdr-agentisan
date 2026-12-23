@@ -54,7 +54,8 @@ const headingMinWidth = 2 + len("Worker") + colGap + ctxCells
 const (
 	// boxedHeight is the shortest terminal whose header is a box with a
 	// blank line under it: four lines of box, the gap, three lines of
-	// groups and the footer. Shorter, the header is two bare lines.
+	// groups and the footer. Shorter, the header is two bare lines. A boss
+	// adds a third line to the box from two lines more (#280).
 	boxedHeight = 9
 	// boxedTop is the first line of the groups under the boxed header.
 	boxedTop = 5
@@ -276,9 +277,10 @@ type layout struct {
 	groups []snapshot.Group // the snapshot's, in its order
 	// boxed is the header in a box with a blank line under it; otherwise
 	// its lines are bare. line1 and line2 are where they are drawn, -1 for
-	// a line that is not.
+	// a line that is not; usage is the boss's third, only in a box.
 	boxed        bool
 	line1, line2 int
+	usage        bool
 	top, avail   int // the groups are drawn on lines [top, top+avail)
 	footer       int // -1 when there is none
 	rows         []row
@@ -309,6 +311,9 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 	switch {
 	case h >= boxedHeight:
 		l.boxed, l.line1, l.line2, l.top = true, 1, 2, boxedTop
+		if h > boxedHeight+1 && f.Snapshot != nil && f.Snapshot.Boss != nil {
+			l.usage, l.top = true, boxedTop+1
+		}
 	case h >= 4:
 		l.line1, l.line2, l.top = 0, 1, 2
 	default:
@@ -550,7 +555,10 @@ func (l layout) drawHeader(canvas []line, f Frame, th Thresholds, light bool) {
 		canvas[0] = line{{"╭" + strings.Repeat("─", max(0, l.w-2)) + "╮", border}}
 		canvas[l.line1] = boxed(one, text, border)
 		canvas[l.line2] = boxed(two, text, border)
-		canvas[3] = line{{"╰" + strings.Repeat("─", max(0, l.w-2)) + "╯", border}}
+		if l.usage {
+			canvas[l.line2+1] = boxed(usageLine(f, text), text, border)
+		}
+		canvas[l.top-2] = line{{"╰" + strings.Repeat("─", max(0, l.w-2)) + "╯", border}}
 		return
 	}
 	canvas[l.line1] = slices.Concat(line{{" ", plainStyle}}, one)
@@ -786,6 +794,54 @@ func bossParts(f Frame, th Thresholds) parts {
 		out = append(out, piece{kind: partRuntime, l: line{{"up " + up, plainStyle}}})
 	}
 	return out
+}
+
+// usageLine is "effort high · mode – · fast off · 5h 23% →18:00 · 7d 41%
+// →Fri 09:00", the boss's third header line (#280): a dash for each value
+// not reported, so nothing moves. The reset times give way first.
+func usageLine(f Frame, width int) line {
+	u := f.Snapshot.Boss.Usage
+	if u == nil {
+		u = &snapshot.Usage{}
+	}
+	fast := ""
+	if u.Fast != nil {
+		fast = "off"
+		if *u.Fast {
+			fast = "on"
+		}
+	}
+	draw := func(resets bool) line {
+		return joinParts([]line{
+			labelled("effort", clean(u.Effort)), labelled("mode", ""), labelled("fast", fast),
+			limitPart("5h", u.FiveHour, "15:04", resets, f.Now), limitPart("7d", u.SevenDay, "Mon 15:04", resets, f.Now),
+		})
+	}
+	if l := draw(true); l.width() <= width {
+		return l
+	}
+	return draw(false).truncate(width)
+}
+
+// labelled is "effort high", or "effort –" for a value not reported.
+func labelled(label, value string) line {
+	if value == "" {
+		return line{{label + " –", dimStyle}}
+	}
+	return line{{label + " ", dimStyle}, {value, plainStyle}}
+}
+
+// limitPart is "5h 23% →18:00", its reset in now's location as layout writes
+// it; a window that is not reported, or has reset, is a dash.
+func limitPart(label string, w *snapshot.Limit, layout string, resets bool, now time.Time) line {
+	if w == nil || !w.ResetsAt.After(now) {
+		return labelled(label, "")
+	}
+	l := line{{label + " ", dimStyle}, {strconv.Itoa(w.Used) + "%", limitStyle(w.Used)}}
+	if resets {
+		l = append(l, seg{" →" + w.ResetsAt.In(now.Location()).Format(layout), dimStyle})
+	}
+	return l
 }
 
 // titleOrder is the order a group's title counts its statuses.

@@ -243,6 +243,11 @@ func (t Thresholds) colour(ctx int) color.Color {
 	}
 }
 
+// limitStyle colours a rate limit's use: yellow from 80, red from 95 (#280).
+func limitStyle(used int) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(Thresholds{Soft: 80, Hard: 95, Ceiling: 95}.colour(used))
+}
+
 // StatusIcon is the glyph drawn for a status. Working and idle are the
 // glyphs v12's $team used (`N · ◐w ●i[ ⚠b][ ⟳r]`, ADR-001 A17), before A28
 // spelled it out.

@@ -146,6 +146,25 @@ type Boss struct {
 	// runtime counts from it. Nil means not reported, as when the start
 	// cannot be read.
 	StartedAt *time.Time `json:"started_at,omitempty"`
+	// Usage is the boss's effort, fast mode and rate limits (#280). Nil means
+	// not reported, as for every Codex boss.
+	Usage *Usage `json:"usage,omitempty"`
+}
+
+// Usage is what Claude's statusline says of a session beside its model. Each
+// field is optional, and a missing one is not reported.
+type Usage struct {
+	Effort   string `json:"effort,omitempty"`
+	Fast     *bool  `json:"fast,omitempty"`
+	FiveHour *Limit `json:"five_hour,omitempty"`
+	SevenDay *Limit `json:"seven_day,omitempty"`
+}
+
+// Limit is one rate limit window: how much of it is used, 0..100, and when
+// it resets. The limits are the login's, not the boss's alone.
+type Limit struct {
+	Used     int       `json:"used"`
+	ResetsAt time.Time `json:"resets_at"`
 }
 
 // Group is one group of agents, e.g. coders or qa.
@@ -359,6 +378,13 @@ func (b Boss) validate() error {
 	if b.Watchers != nil && *b.Watchers < 0 {
 		return fmt.Errorf("%w: %q has watchers %d", errAgent, b.Name, *b.Watchers)
 	}
+	if b.Usage != nil {
+		for _, l := range []*Limit{b.Usage.FiveHour, b.Usage.SevenDay} {
+			if l != nil && (l.Used < 0 || l.Used > 100) {
+				return fmt.Errorf("%w: %q has a rate limit at %d, outside 0..100", errAgent, b.Name, l.Used)
+			}
+		}
+	}
 	return nil
 }
 
@@ -480,6 +506,9 @@ type shape struct {
 	time     bool
 }
 
+// usedKey is the count a test slot's object and a limit's both must hold.
+const usedKey = "used"
+
 var (
 	timeShape = &shape{time: true}
 	agentKeys = map[string]*shape{
@@ -487,13 +516,15 @@ var (
 		"stage_started_at": timeShape, "idle_since": timeShape, "stage_at": timeShape, "stage_stale": nil,
 	}
 	agentShape = &shape{keys: agentKeys}
-	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape})}
+	limitShape = &shape{keys: map[string]*shape{usedKey: nil, "resets_at": timeShape}, required: []string{usedKey, "resets_at"}}
+	usageShape = &shape{keys: map[string]*shape{"effort": nil, "fast": nil, "five_hour": limitShape, "seven_day": limitShape}}
+	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape, "usage": usageShape})}
 	groupShape = &shape{keys: map[string]*shape{
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}
 	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "title": nil, "draft": nil, "closes": nil}}
 	issueShape   = &shape{keys: map[string]*shape{"number": nil, "title": nil, "labels": nil}}
-	slotsShape   = &shape{keys: map[string]*shape{"used": nil, "total": nil, "held": nil}, required: []string{"used", "total"}}
+	slotsShape   = &shape{keys: map[string]*shape{usedKey: nil, "total": nil, "held": nil}, required: []string{usedKey, "total"}}
 	projectShape = &shape{keys: map[string]*shape{
 		"color": nil, "prs": {elem: prShape}, "issues": nil, "slots": slotsShape, "board_unread": nil,
 		"github": nil, "issue_list": {elem: issueShape},

@@ -127,7 +127,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 - `cmd/devctl/` — the development operations CLI's entrypoint, a thin shim.
 - `internal/cli/` — the `herdr-agentisan` cobra tree, which parses, calls a domain package and renders, holding no rule of its own.
 - `internal/plugin/` — the plugin's domain: the environment herdr injects, the manifest, the actions' logic and the state directory a command finds the daemon under.
-- `internal/report/` — an agent pushing its own state (ctx, model, item and stage) to its pane as herdr tokens, from Claude's statusline and Claude and Codex hooks.
+- `internal/report/` — an agent pushing its own state (ctx, model, usage, item and stage) to its pane as herdr tokens, from Claude's statusline and Claude and Codex hooks.
 - `internal/bossshift/` — the interim boss shift's model gate, its `boss shift` brief and wait commands and the bounded local material for `team digest --read-in`.
 - `internal/codexhooks/` — `codex hooks`, which adds the `ctx` and turn hooks to `$CODEX_HOME/hooks.json` after the entries already there, never editing `config.toml` or trusting a hook; tests use temp Codex homes, never the real `~/.codex`.
 - `internal/daemon/` — the daemon, one per herdr server: its lifecycle, the plugin socket's ops and the team poll that reconciles workers, pushes tokens, caches snapshots, sends events and notices and delivers queued messages, with the board-mode inbox route in `routelock/`; tests run daemons in process against herdrtest and a scratch state dir, never the real ones.

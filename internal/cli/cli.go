@@ -193,7 +193,8 @@ func newReportStatuslineCmd() *cobra.Command {
 		Use:   "statusline",
 		Short: "Push ctx and the model from Claude's statusline JSON on stdin",
 		Long: "Reads Claude Code's statusline JSON on stdin and sets this pane's ctx\n" +
-			"token, and the model token, its model.id, with model_at (ADR-001 A56).\n" +
+			"token, and the model token, its model.id, with model_at (ADR-001 A56),\n" +
+			"and the usage token: effort, fast mode and the 5 h and 7 day limits.\n" +
 			"Add one line to the statusline script:\n\n" +
 			"  herdr-agentisan report statusline <<<\"$input\" >/dev/null 2>&1 &\n\n" +
 			"It prints nothing and always exits 0; why it reported nothing goes to\n" +

@@ -206,7 +206,7 @@ func TestArrowKeysMoveTheSelection(t *testing.T) {
 // contentTop is the first line of the groups in a frame the model drew.
 func contentTop(t *testing.T, m dashboard.Model) string {
 	t.Helper()
-	return lines(ansi.Strip(m.View().Content))[5]
+	return lines(ansi.Strip(m.View().Content))[6]
 }
 
 // TestScrollFollowsTheSelection: the groups scroll only as far as the
@@ -216,7 +216,7 @@ func TestScrollFollowsTheSelection(t *testing.T) {
 	t.Parallel()
 
 	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
-	m := started(t, config(src, &recorder{}), 80, 24)
+	m := started(t, config(src, &recorder{}), 80, 25)
 	assert.True(t, strings.HasPrefix(contentTop(t, m), "╭─ CODERS"))
 
 	for range 19 {
@@ -230,7 +230,7 @@ func TestScrollFollowsTheSelection(t *testing.T) {
 	require.Equal(t, "codex", selected(t, m))
 	assert.Equal(t, bottom, contentTop(t, m), "moving within view keeps the view")
 
-	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 13})
 	assert.Contains(t, selectedLine(t, renderAttrs(t, m)), "codex", "a smaller pane scrolls to keep the selection")
 
 	for range 15 {

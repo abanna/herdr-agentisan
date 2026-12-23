@@ -352,6 +352,8 @@ func stampedCtx(t *testing.T, params []byte, before time.Time, want string) stri
 	assert.Equal(t, stamp, tokens["ctx_window_at"])
 	delete(tokens, "ctx_window")
 	delete(tokens, "ctx_window_at")
+	assert.Empty(t, tokens["usage"], "none reported, or a Codex's: cleared (#280)")
+	delete(tokens, "usage")
 	delete(tokens, report.CtxAtKey)
 	out, err := json.Marshal(m)
 	require.NoError(t, err)
