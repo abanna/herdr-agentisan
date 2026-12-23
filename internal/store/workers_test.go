@@ -438,7 +438,7 @@ func TestBindWorkerReusesALostID(t *testing.T) {
 }
 
 // TestBindWorkerKeepsAnotherProjectsID: a lost row is never bound into
-// another project, and OtherProjectsIDs lists every other project's id,
+// another project, and ReservedIDs lists every other project's id,
 // retired or not, which a spawn must not take (QA #78 F4).
 func TestBindWorkerKeepsAnotherProjectsID(t *testing.T) {
 	t.Parallel()
@@ -455,12 +455,47 @@ func TestBindWorkerKeepsAnotherProjectsID(t *testing.T) {
 	assert.Contains(t, err.Error(), "w is live, or is another project's than assay")
 	assert.Equal(t, lost, liveRow(t, s, "w"), "nothing changed")
 
-	ids, err := s.OtherProjectsIDs(ctx, "assay")
+	ids, err := s.ReservedIDs(ctx, "assay", t1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"v", "w"}, ids, "the retired row's id too")
-	ids, err = s.OtherProjectsIDs(ctx, "agentisan")
+	ids, err = s.ReservedIDs(ctx, "agentisan", t1)
 	require.NoError(t, err)
-	assert.Empty(t, ids)
+	assert.Equal(t, []string{"w"}, ids, "only the lost row remains reserved at home")
+}
+
+func TestReservedIDsByRecordedEnd(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	ctx := t.Context()
+	seedWorker(t, s, "live", "w14:p1", 0)
+	seedWorker(t, s, "lost", "w14:p2", 1)
+	require.NoError(t, s.MarkWorkerLost(ctx, liveRow(t, s, "lost")))
+	for _, status := range []string{store.StatusRetired, store.StatusGone, store.StatusFailed} {
+		seedWorker(t, s, status, "w14:"+status, 2)
+		require.NoError(t, s.SetWorkerStatus(ctx, liveRow(t, s, status), status, t1))
+	}
+
+	for _, tc := range []struct {
+		cutoff time.Time
+		want   []string
+	}{
+		{t1.Add(-48 * time.Hour), []string{"failed", "gone", "live", "lost", "retired"}},
+		{t1.Add(-time.Nanosecond), []string{"failed", "gone", "live", "lost", "retired"}},
+		{t1, []string{"live", "lost"}},
+		{t1.Add(time.Nanosecond), []string{"live", "lost"}},
+	} {
+		ids, err := s.ReservedIDs(ctx, "agentisan", tc.cutoff)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, ids, "cutoff %v", tc.cutoff)
+	}
+
+	_, err := s.ReservedIDs(ctx, "agentisan", time.Time{})
+	require.ErrorIs(t, err, store.ErrInvalid)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = s.ReservedIDs(cancelled, "agentisan", t1)
+	require.ErrorIs(t, err, store.ErrStore)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestBindWorkerFailsAStaleHandoff: a handoff left pending on a row retired

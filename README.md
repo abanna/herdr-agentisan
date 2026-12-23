@@ -689,6 +689,11 @@ After a herdr restart, a lost worker's tab can come back with only a shell.
 message says so and names the tab by its label, in the row's workspace, for
 you to close by hand once you see it holds nothing. Retiring by a pane id
 still closes that pane. Then spawn or `team up` refills the group.
+`worker spawn` and `team up` reserve a lost worker's id until retirement.
+For retired, failed and gone workers, they reserve the id for 24 hours
+from the recorded end. They then pick the lowest available number, still
+skipping the team's tab labels, agent names anywhere on the server, live
+rows and every other project's ids. A reserved id alone takes no slot.
 
 For a shift read-in, set `rules` and `progress` to absolute paths under
 `[projects.P.read_in]` in the plugin's `herdr-agentisan.toml`. Only this

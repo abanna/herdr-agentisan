@@ -85,6 +85,35 @@ description = "keeps Linear in sync"
 	assert.Len(t, f.h.params("plugin.pane.open"), 1)
 }
 
+func TestTeamUpSharesReservationAfterReopen(t *testing.T) {
+	t.Parallel()
+	f := upFixture(t, teamConfig)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC)
+	f.svc.Now = func() time.Time { return now }
+	f.bindRow(t, "ha-coder-1", "coder", "w10:p1")
+	f.markLost(t, "ha-coder-1")
+	f.bindRow(t, "ha-coder-2", "coder", "w10:p2")
+	f.bindRow(t, "ha-coder-3", "coder", "w10:p3")
+	f.bindRow(t, "ha-qa-1", "qa", "w10:p4")
+	require.NoError(t, f.st.SetWorkerStatus(ctx, store.Worker{LogicalID: "ha-coder-2"}, store.StatusFailed, now.Add(-23*time.Hour)))
+	require.NoError(t, f.st.SetWorkerStatus(ctx, store.Worker{LogicalID: "ha-coder-3"}, store.StatusRetired, now.Add(-24*time.Hour)))
+	require.NoError(t, f.st.SetWorkerStatus(ctx, store.Worker{LogicalID: "ha-qa-1"}, store.StatusGone, now))
+	require.NoError(t, f.st.Close())
+	st, err := store.Open(ctx, f.db)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	f.svc.Store = st
+
+	res, err := f.svc.Up(ctx, workforce.UpRequest{})
+	require.NoError(t, err)
+	require.Len(t, res.Workers, 3)
+	assert.Equal(t, "ha-coder-3", res.Workers[0].ID)
+	assert.Equal(t, int64(1), res.Workers[0].Generation)
+	assert.Equal(t, "ha-coder-4", res.Workers[1].ID)
+	assert.Equal(t, "ha-qa-2", res.Workers[2].ID)
+}
+
 // TestUpCountsWhatIsThere: a slot is taken by an agent started by hand and by
 // a live row whose agent may still be starting, as spawn counts them; the
 // fill takes the lowest free ids.

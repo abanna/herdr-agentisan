@@ -431,26 +431,31 @@ func refusedStatus(ctx context.Context, tx *sql.Tx, w Worker, status string, end
 	return fmt.Errorf("%w: %s is not a live worker at generation %d", ErrNoWorker, w.LogicalID, w.Generation)
 }
 
-// OtherProjectsIDs returns the logical id of every row of a project other
-// than project, retired or not, in logical id order: ids a spawn into project
-// must not take, since one id has one row across every project and
-// BindWorker never takes another project's (QA #78 F4).
-func (s *Store) OtherProjectsIDs(ctx context.Context, project string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT logical_id FROM workers WHERE project <> ? ORDER BY logical_id", project)
+// ReservedIDs lists, in logical id order, the ids a spawn must skip.
+// Only this project's rows ended at or before cutoff can be reused.
+// Lost rows have no end time and other projects keep their ids forever.
+func (s *Store) ReservedIDs(ctx context.Context, project string, cutoff time.Time) ([]string, error) {
+	ns, err := nanos(cutoff)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read other projects' workers: %w", ErrStore, err)
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT logical_id FROM workers
+WHERE project <> ? OR retired_at IS NULL OR retired_at > ?
+ORDER BY logical_id`, project, ns)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read reserved worker ids: %w", ErrStore, err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only; rows.Err reports what matters
 	out := []string{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("%w: read other projects' workers: %w", ErrStore, err)
+			return nil, fmt.Errorf("%w: read reserved worker ids: %w", ErrStore, err)
 		}
 		out = append(out, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: read other projects' workers: %w", ErrStore, err)
+		return nil, fmt.Errorf("%w: read reserved worker ids: %w", ErrStore, err)
 	}
 	return out, nil
 }

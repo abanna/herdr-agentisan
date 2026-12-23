@@ -221,6 +221,8 @@ VALUES ('ha-handing-off', 'w2:p1', 'w2:p9', 0, 'term_w2:p9', 1, 1)`)
 	starts := &procs{start: map[int]uint64{os.Getpid(): 77, 4242: 9, 5555: 2, 6060: 1, 7777: 1, 1111: 5, 3333: 5}}
 	o := teamOpts(t, dir, th, workforceConfig(t))
 	o.Hooks.StartTime = starts.startTime
+	var logs lockedLog
+	o.Logger = zerolog.New(&logs)
 	serving(t, o, th.fakeHerdr)
 
 	eventually(t, dir, th, "ha-coder-1", workerRow{Pane: "w14:p2", Terminal: "renewed_w14:p2", Status: "active", ShellPID: 4242, ShellStart: 9})
@@ -257,6 +259,9 @@ VALUES ('ha-handing-off', 'w2:p1', 'w2:p9', 0, 'term_w2:p9', 1, 1)`)
 	starts.set(5555, 1)
 	polled(t, th.srv, 2)
 	assert.Equal(t, "lost", row(t, dir, th, "ha-reused").Status, "lost is sticky: the boss's to retire or reuse")
+	t.Run("lost warning", func(t *testing.T) {
+		assert.Contains(t, logs.String(), `"team poll: worker lost; no pane is proven to hold it, so it binds none while it is lost"`)
+	})
 }
 
 // TestTheTeamPollReKeysACodexWorker is A35's re-key for a Codex worker
