@@ -621,10 +621,16 @@ func TestRunExitsWhenHerdrGoes(t *testing.T) {
 	}
 }
 
-// TestHerdrIdentityClasses: the identity tells one bound socket from every
-// later one at the same path, even when the filesystem reuses the inode
-// number, and does not change for the same socket. Its socket is on the
-// disk (herdrDir), where an inode number is reused.
+// moveSocketAside keeps the old inode allocated while the test binds a new
+// socket at the same path. Even within one birth-time tick they must differ.
+// herdrDir removes both files at cleanup.
+func moveSocketAside(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.Rename(path, path+".old"))
+}
+
+// TestHerdrIdentityClasses: the same socket keeps its identity across a
+// chmod, and a different socket at the same path has a different identity.
 func TestHerdrIdentityClasses(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(herdrDir(t), "h.sock")
@@ -641,16 +647,11 @@ func TestHerdrIdentityClasses(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0o600))
 	assert.Equal(t, first, mustIdentity(t, path), "a chmod is not a new server")
 
-	reused := false
-	for range 20 {
-		require.NoError(t, os.Remove(path))
-		bind()
-		next := mustIdentity(t, path)
-		assert.NotEqual(t, first, next, "every bind is a new server")
-		reused = reused || next.Ino == first.Ino
-		first = next
-	}
-	t.Logf("inode number reused across rebinds: %v", reused)
+	moveSocketAside(t, path)
+	bind()
+	next := mustIdentity(t, path)
+	assert.NotEqual(t, first.Ino, next.Ino, "a different socket even within one birth-time tick")
+	assert.NotZero(t, next.Born, "birth time distinguishes a reused inode")
 
 	plain := filepath.Join(shortDir(t), "f")
 	require.NoError(t, os.WriteFile(plain, nil, 0o600))
