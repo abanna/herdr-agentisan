@@ -146,6 +146,34 @@ func TestRetireTrustsTheRowOverTheTab(t *testing.T) {
 	f.h.mu.Unlock()
 }
 
+// TestRetireRefusesALabelHoldingAnotherWorker (#254): a tab label no row has
+// is refused while a recorded worker is in that tab, first there or not, and
+// nothing closes; the worker's own id still retires it.
+func TestRetireRefusesALabelHoldingAnotherWorker(t *testing.T) {
+	t.Parallel()
+	for name, handFirst := range map[string]bool{"the worker alone": false, "a hand-started agent first": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			pane := f.h.addTab(f.ws, "ha-coder-2", "claude", "idle")
+			if handFirst {
+				pane = f.h.addPane(pane, "claude", "idle")
+			}
+			f.bindRow(t, "ha-coder-1", "coder", pane)
+
+			_, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: "ha-coder-2"})
+			require.ErrorIs(t, err, workforce.ErrUnknownWorker)
+			assert.Contains(t, err.Error(), "holds ha-coder-1 on pane "+pane+";")
+			assert.Empty(t, f.h.params("pane.close"))
+			assert.Equal(t, store.StatusActive, f.row(t, "ha-coder-1").Status)
+
+			res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: "ha-coder-1"})
+			require.NoError(t, err)
+			assert.Equal(t, workforce.RetireResult{ID: "ha-coder-1", PaneID: pane, Changed: true, Outcome: workforce.OutcomeRetired}, res)
+		})
+	}
+}
+
 // TestRetireARowBoundToNoPane: a live row bound to no pane, whether lost,
 // written with no terminal, or with a terminal herdr lists nowhere, is
 // retired with nothing closed (A35), even while the pane at its pane id is
