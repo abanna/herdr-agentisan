@@ -100,6 +100,148 @@ func TestLogWriterConcurrentWrites(t *testing.T) {
 	assert.LessOrEqual(t, len(old), 3000)
 }
 
+// TestLogWriterOutlivesAFailedRotation: a rotation that fails costs only the
+// writes made while its cause lasts. Once that is gone the log goes on, in a
+// fresh daemon.log. Not parallel: noNewFiles is process-wide.
+func TestLogWriterOutlivesAFailedRotation(t *testing.T) {
+	tests := map[string]struct {
+		// spoil breaks the next rotation and returns what mends it.
+		spoil func(t *testing.T, path string) (mend func())
+		fails bool // the write that rotates fails
+		old   bool // the first line is in daemon.log.1 in the end
+	}{
+		"it cannot move the file": {fails: true, old: true, spoil: func(t *testing.T, path string) func() {
+			require.NoError(t, os.MkdirAll(filepath.Join(path+".1", "in-the-way"), 0o700))
+			return func() { require.NoError(t, os.RemoveAll(path+".1")) }
+		}},
+		"it moves the file and cannot open a new one": {fails: true, old: true, spoil: func(t *testing.T, _ string) func() {
+			return noNewFiles(t)
+		}},
+		"the file was removed by hand": {spoil: func(t *testing.T, path string) func() {
+			require.NoError(t, os.Remove(path))
+			return func() {}
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "daemon.log")
+			w, err := daemon.NewLogWriter(path, 100)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = w.Close() })
+			first := strings.Repeat("x", 90)
+			_, err = w.Write([]byte(first))
+			require.NoError(t, err)
+
+			mend := tc.spoil(t, path)
+			for range 2 {
+				_, err = w.Write([]byte(strings.Repeat("y", 20)))
+				if tc.fails {
+					require.ErrorIs(t, err, daemon.ErrLog)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			mend()
+
+			const back = "logging again, past the cap\n"
+			_, err = w.Write([]byte(back))
+			require.NoError(t, err, "the cause is gone, and the log is still dead")
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.True(t, strings.HasSuffix(string(got), back), "daemon.log holds the new line: %q", got)
+			if tc.old {
+				old, err := os.ReadFile(path + ".1")
+				require.NoError(t, err)
+				assert.Equal(t, first, string(old), "daemon.log.1 holds what was logged before")
+			}
+		})
+	}
+}
+
+// A small write fits in the old file, but after rename that file is the
+// archive. Leave it intact even while reopening the active log still fails.
+func TestShortWriteAfterFailedReopen(t *testing.T) {
+	for name, replacement := range map[string]string{
+		"still missing":     "",
+		"already recreated": "another line\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "daemon.log")
+			w, err := daemon.NewLogWriter(path, 100)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = w.Close() })
+			first := strings.Repeat("x", 70)
+			_, err = w.Write([]byte(first))
+			require.NoError(t, err)
+
+			allow := noNewFiles(t)
+			_, rotateErr := w.Write([]byte(strings.Repeat("y", 40)))
+			const short = "new line\n"
+			n, writeErr := w.Write([]byte(short))
+			allow()
+			require.ErrorIs(t, rotateErr, daemon.ErrLog)
+			assert.ErrorIs(t, writeErr, daemon.ErrLog)
+			assert.Zero(t, n)
+
+			if replacement != "" {
+				require.NoError(t, os.WriteFile(path, []byte(replacement), 0o600))
+			}
+			n, err = w.Write([]byte(short))
+			assert.NoError(t, err)
+			assert.Equal(t, len(short), n)
+			old, err := os.ReadFile(path + ".1")
+			assert.NoError(t, err)
+			assert.Equal(t, first, string(old))
+			active, err := os.ReadFile(path)
+			assert.NoError(t, err)
+			assert.Equal(t, replacement+short, string(active))
+		})
+	}
+}
+
+// A replacement can appear while reopening is blocked. Refuse a write
+// that would exceed its cap without moving or changing either file.
+func TestReopenChecksReplacementCapacity(t *testing.T) {
+	for name, size := range map[string]int{"one byte left": 99, "full": 100} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "daemon.log")
+			w, err := daemon.NewLogWriter(path, 100)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = w.Close() })
+			first := strings.Repeat("x", 70)
+			_, err = w.Write([]byte(first))
+			require.NoError(t, err)
+
+			allow := noNewFiles(t)
+			_, err = w.Write([]byte(strings.Repeat("y", 40)))
+			allow()
+			require.ErrorIs(t, err, daemon.ErrLog)
+
+			replacement := strings.Repeat("z", size)
+			require.NoError(t, os.WriteFile(path, []byte(replacement), 0o600))
+			n, err := w.Write([]byte("ab"))
+			assert.ErrorIs(t, err, daemon.ErrLog)
+			assert.Zero(t, n)
+			active, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, replacement, string(active))
+
+			if size == 100 {
+				require.NoError(t, os.Truncate(path, 99))
+			}
+			n, err = w.Write([]byte("a"))
+			require.NoError(t, err)
+			assert.Equal(t, 1, n)
+			active, err = os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, replacement[:99]+"a", string(active))
+			old, err := os.ReadFile(path + ".1")
+			require.NoError(t, err)
+			assert.Equal(t, first, string(old))
+		})
+	}
+}
+
 func TestLogWriterOpenFailures(t *testing.T) {
 	t.Parallel()
 

@@ -172,13 +172,28 @@ func listen(opsCtx context.Context, path string, health func() HealthInfo, back 
 	return s, nil
 }
 
+// accept serves connections until the listener closes or the daemon stops.
+// Retry transient failures such as descriptor exhaustion at a fixed interval.
+// Log once per run of failures so a prolonged outage cannot flood the log.
 func (s *server) accept() {
+	failing := false
 	for {
 		conn, err := s.ln.Accept()
-		if err != nil {
-			return // closed
+		if err == nil {
+			failing = false
+			s.wg.Go(func() { s.handle(conn) })
+			continue
 		}
-		s.wg.Go(func() { s.handle(conn) })
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if !failing {
+			failing = true
+			s.log.Warn().Err(err).Msg("daemon socket: accept failed; trying again")
+		}
+		if pause(s.opsCtx) != nil {
+			return
+		}
 	}
 }
 

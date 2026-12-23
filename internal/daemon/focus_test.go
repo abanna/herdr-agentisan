@@ -479,7 +479,7 @@ func TestFocusDialGuardClasses(t *testing.T) {
 			return sock
 		}},
 		"replaced": {path: func(t *testing.T, sock string) string {
-			require.NoError(t, os.Remove(sock))
+			moveSocketAside(t, sock)
 			bind(t, sock)
 			return sock
 		}, want: daemon.ErrHerdrGone},
@@ -535,6 +535,32 @@ func TestFocusDialGuardClasses(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+// TestDialGuardReusedInode: if a replacement gets both the old inode number
+// and the same birth time, the daemon cannot tell the servers apart and
+// sends the request. A difference in birth time alone stops it.
+func TestDialGuardReusedInode(t *testing.T) {
+	t.Parallel()
+	h := newHerdr(t, 22)
+	saved := mustIdentity(t, h.path)
+	h.restart()
+	current := mustIdentity(t, h.path)
+
+	// Model reuse in the saved record. The guard reads the replacement
+	// from disk on each dial, whatever inode and clock resolution we got.
+	o := daemon.Options{HerdrSocket: h.path}
+	saved.Ino = current.Ino
+	saved.Born = current.Born - 1
+	_, err := daemon.ServerClient(o, saved).ListPanes(t.Context())
+	require.ErrorIs(t, err, daemon.ErrHerdrGone)
+
+	saved.Born = current.Born
+	_, err = daemon.ServerClient(o, saved).ListPanes(t.Context())
+	require.NoError(t, err, "equal identities pass the dial guard")
+	requests := h.srv.Requests()
+	require.Len(t, requests, 1)
+	assert.Equal(t, "pane.list", requests[0].Method)
 }
 
 // TestRunStoreFailures: a state database the daemon cannot use stops it at
@@ -798,6 +824,49 @@ func TestHealthReportsTheStore(t *testing.T) {
 			assert.Equal(t, base, got, "everything else is the daemon's own")
 		})
 	}
+}
+
+// TestHealthAnswersWhileTheStoreIsBusy: a health client hears from a daemon
+// whose state.db is held past the exchange, with rows -1, rather than taking
+// it for one that is gone. Another connection holds the write lock, and the
+// writes queued behind it hold the store's one connection in turn.
+func TestHealthAnswersWhileTheStoreIsBusy(t *testing.T) {
+	t.Parallel()
+	dir := shortDir(t)
+	db := filepath.Join(dir, "state.db")
+	st, err := store.Open(t.Context(), db)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	other, err := sql.Open("sqlite", db)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+	lock, err := other.Conn(t.Context())
+	require.NoError(t, err)
+	_, err = lock.ExecContext(t.Context(), "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+	var queued sync.WaitGroup
+	for range 3 {
+		queued.Go(func() { _ = st.RecordFocus(context.Background(), "w1:p1", time.Now()) })
+	}
+	t.Cleanup(func() {
+		_, _ = lock.ExecContext(context.Background(), "ROLLBACK")
+		_ = lock.Close()
+		queued.Wait()
+	})
+	time.Sleep(200 * time.Millisecond) // the first write has the connection
+
+	sock := filepath.Join(dir, "d.sock")
+	stop, err := daemon.ServeHealth(t.Context(), sock, st, daemon.HealthInfo{PID: 7})
+	require.NoError(t, err)
+	t.Cleanup(stop)
+	// Require room for delivery even when both five-second timers would
+	// otherwise expire together and the reply could win the race.
+	ctx, cancel := context.WithTimeout(t.Context(), 4600*time.Millisecond)
+	defer cancel()
+	got, err := daemon.Health(ctx, sock)
+	require.NoError(t, err)
+	assert.Equal(t, 7, got.PID)
+	assert.Equal(t, -1, got.FocusRows, "the rows it could not read in time")
 }
 
 // TestBackoffIsBounded: the wait before each resubscribe doubles from 100 ms

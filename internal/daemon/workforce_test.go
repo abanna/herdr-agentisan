@@ -365,7 +365,9 @@ func TestTheDaemonsWorkforce(t *testing.T) {
 	_, err = svc.Herdr.ListPanes(t.Context())
 	require.NoError(t, err, "its own server")
 
+	moveSocketAside(t, th.path)
 	th.restart()
+	require.NotEqual(t, ident.Ino, mustIdentity(t, th.path).Ino)
 	_, err = svc.Herdr.ListPanes(t.Context())
 	require.ErrorIs(t, err, daemon.ErrHerdrGone, "the socket's replacement is not its server")
 }

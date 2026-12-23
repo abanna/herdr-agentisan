@@ -51,7 +51,7 @@ const (
 	PruneInterval = 24 * time.Hour
 )
 
-// recheck is how often a waiting caller retries the lock.
+// recheck is the retry interval for lock contention and failed accepts.
 const recheck = 50 * time.Millisecond
 
 // More sentinel errors.
@@ -367,7 +367,8 @@ func (o Options) health(ctx context.Context, st *store.Store, base HealthInfo) f
 	return func() HealthInfo {
 		h := base
 		h.StoreVersion = st.UserVersion()
-		ctx, cancel := context.WithTimeout(ctx, ioTimeout)
+		// Leave time to send the health reply when the row count times out.
+		ctx, cancel := context.WithTimeout(ctx, ioTimeout-time.Second)
 		defer cancel()
 		n, err := st.FocusRows(ctx)
 		if err != nil {

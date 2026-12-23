@@ -47,7 +47,7 @@ var disk string
 // Disk is the temporary directory the tests had before Use moved them onto
 // Base, or os.TempDir when it moved nothing. A test that needs a disk's own
 // behaviour makes its files there: tmpfs never gives a new file an old
-// inode number, which TestHerdrIdentityClasses needs a filesystem to do.
+// inode number.
 func Disk() string {
 	if disk != "" {
 		return disk

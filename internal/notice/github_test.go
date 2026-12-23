@@ -1,11 +1,13 @@
 package notice_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/abanna/herdr-agentisan/internal/github"
 	"github.com/abanna/herdr-agentisan/internal/notice"
@@ -43,6 +45,72 @@ func TestGitHubEvents(t *testing.T) {
 		{PR: 54, Kind: notice.Approved, Text: "#54 got a 👍"},
 	}, got)
 	assert.Empty(t, notice.GitHubEvents(nil))
+}
+
+// TestGitHubEventsCountTheChecks follows the same rollup to the dashboard
+// and the notice. Only a later run of the same job replaces a cancellation.
+func TestGitHubEventsCountTheChecks(t *testing.T) {
+	t.Parallel()
+	run := func(workflow, job, conclusion, start string) string {
+		return fmt.Sprintf(`{"workflowName":%q,"name":%q,"status":"COMPLETED","conclusion":%q,"startedAt":%q}`, workflow, job, conclusion, start)
+	}
+	const (
+		first   = "2026-12-14T08:49:00Z"
+		later   = "2026-12-14T08:49:18Z"
+		passed  = "#7 CI passed at 1e0fb1b"
+		failed  = "#7 CI failed at 1e0fb1b (1 of 2 checks)"
+		running = `{"workflowName":"ci","name":"lint","status":"IN_PROGRESS","startedAt":"2026-12-14T08:49:18Z"}`
+		queued  = `{"workflowName":"ci","name":"lint","status":"QUEUED","startedAt":null}`
+	)
+	cancel := run("ci", "lint", "CANCELLED", first)
+	pass := run("ci", "lint", "SUCCESS", later)
+	fail := run("ci", "lint", "FAILURE", later)
+	docs := run("ci", "docs", "SUCCESS", later)
+	for name, tc := range map[string]struct {
+		rows   []string
+		ci     snapshot.CIState
+		checks int
+		line   string
+	}{
+		"cancelled then passed":                {[]string{cancel, pass}, snapshot.CISuccess, 1, passed},
+		"newer failure listed first":           {[]string{docs, fail, cancel}, snapshot.CIFailure, 2, failed},
+		"running again":                        {[]string{cancel, running}, snapshot.CIPending, 1, ""},
+		"first failure while two wait":         {[]string{run("ci", "docs", "FAILURE", first), running, queued}, snapshot.CIFailure, 3, "#7 CI failed at 1e0fb1b (1 of 3 checks, 2 not finished)"},
+		"passed, then run again and cancelled": {[]string{run("ci", "lint", "SUCCESS", first), run("ci", "lint", "CANCELLED", later)}, snapshot.CIFailure, 2, failed},
+		"cancelled alone":                      {[]string{cancel}, snapshot.CIFailure, 1, "#7 CI failed at 1e0fb1b (1 of 1 checks)"},
+		"newer job":                            {[]string{cancel, docs}, snapshot.CIFailure, 2, failed},
+		"other workflow":                       {[]string{cancel, run("other", "lint", "SUCCESS", later)}, snapshot.CIFailure, 2, failed},
+		"same instant":                         {[]string{cancel, run("ci", "lint", "SUCCESS", first)}, snapshot.CIFailure, 2, failed},
+		"later within one second":              {[]string{cancel, run("ci", "lint", "SUCCESS", "2026-12-14T08:49:00.1Z")}, snapshot.CISuccess, 1, passed},
+		"invalid later start":                  {[]string{cancel, run("ci", "lint", "SUCCESS", "unknown")}, snapshot.CIFailure, 2, failed},
+		"zero original start":                  {[]string{run("ci", "lint", "CANCELLED", "0001-01-01T00:00:00Z"), pass}, snapshot.CIFailure, 2, failed},
+		"two cancellations then pass":          {[]string{cancel, pass, run("ci", "lint", "CANCELLED", "2026-12-14T08:49:01Z")}, snapshot.CISuccess, 1, passed},
+		"names compared literally":             {[]string{run("CI", "lint", "CANCELLED", first), pass}, snapshot.CIFailure, 2, failed},
+		"unicode and punctuation":              {[]string{run("ci β", "--check | ✓", "CANCELLED", first), run("ci β", "--check | ✓", "SUCCESS", later)}, snapshot.CISuccess, 1, passed},
+		"queued without a start":               {[]string{cancel, queued}, snapshot.CIFailure, 2, "#7 CI failed at 1e0fb1b (1 of 2 checks, 1 not finished)"},
+		"missing original start":               {[]string{run("ci", "lint", "CANCELLED", ""), pass}, snapshot.CIFailure, 2, failed},
+		"missing job":                          {[]string{run("ci", "", "CANCELLED", first), run("ci", "", "SUCCESS", later)}, snapshot.CIFailure, 2, failed},
+		"missing workflow":                     {[]string{run("", "lint", "CANCELLED", first), run("", "lint", "SUCCESS", later)}, snapshot.CIFailure, 2, failed},
+		"real failure still counts":            {[]string{run("ci", "lint", "FAILURE", first), pass}, snapshot.CIFailure, 2, failed},
+		"both failures count":                  {[]string{cancel, run("ci", "docs", "TIMED_OUT", later)}, snapshot.CIFailure, 2, "#7 CI failed at 1e0fb1b (2 of 2 checks)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw := `[{"number":7,"headRefOid":"` + headA + `","statusCheckRollup":[` + strings.Join(tc.rows, ",") + `]}]`
+			open, err := github.ParseOpenPRs([]byte(raw))
+			require.NoError(t, err)
+			require.Len(t, open.PRs, 1)
+			assert.Equal(t, tc.ci, open.Headers()[0].CI)
+			assert.Equal(t, tc.checks, open.PRs[0].Checks)
+			events := notice.GitHubEvents(open.PRs)
+			if tc.line == "" {
+				assert.Empty(t, events)
+				return
+			}
+			require.Len(t, events, 1)
+			assert.Equal(t, tc.line, events[0].Text)
+		})
+	}
 }
 
 // TestGitHubMerged names the repo, from the configuration, and the merge

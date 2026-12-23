@@ -621,10 +621,16 @@ func TestRunExitsWhenHerdrGoes(t *testing.T) {
 	}
 }
 
-// TestHerdrIdentityClasses: the identity tells one bound socket from every
-// later one at the same path, even when the filesystem reuses the inode
-// number, and does not change for the same socket. Its socket is on the
-// disk (herdrDir), where an inode number is reused.
+// moveSocketAside keeps the old inode allocated while the test binds a new
+// socket at the same path. Even within one birth-time tick they must differ.
+// herdrDir removes both files at cleanup.
+func moveSocketAside(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.Rename(path, path+".old"))
+}
+
+// TestHerdrIdentityClasses: the same socket keeps its identity across a
+// chmod, and a different socket at the same path has a different identity.
 func TestHerdrIdentityClasses(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(herdrDir(t), "h.sock")
@@ -641,16 +647,11 @@ func TestHerdrIdentityClasses(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0o600))
 	assert.Equal(t, first, mustIdentity(t, path), "a chmod is not a new server")
 
-	reused := false
-	for range 20 {
-		require.NoError(t, os.Remove(path))
-		bind()
-		next := mustIdentity(t, path)
-		assert.NotEqual(t, first, next, "every bind is a new server")
-		reused = reused || next.Ino == first.Ino
-		first = next
-	}
-	t.Logf("inode number reused across rebinds: %v", reused)
+	moveSocketAside(t, path)
+	bind()
+	next := mustIdentity(t, path)
+	assert.NotEqual(t, first.Ino, next.Ino, "a different socket even within one birth-time tick")
+	assert.NotZero(t, next.Born, "birth time distinguishes a reused inode")
 
 	plain := filepath.Join(shortDir(t), "f")
 	require.NoError(t, os.WriteFile(plain, nil, 0o600))
@@ -1574,6 +1575,58 @@ func TestSocketProtocolClasses(t *testing.T) {
 			assert.NotEmpty(t, e["message"])
 		})
 	}
+}
+
+// noNewFiles lets this process open no file, as one whose file table is
+// full, until the function it returns runs. The limit is process-wide, so a
+// test that calls it is never parallel.
+func noNewFiles(t *testing.T) (allow func()) {
+	t.Helper()
+	var was syscall.Rlimit
+	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was))
+	allow = func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was) }
+	t.Cleanup(allow)
+	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 0, Max: was.Max}))
+	return allow
+}
+
+// TestSocketOutlivesAFullFileTable: a client connects while the daemon can
+// open no file, so its accept fails. The daemon runs on, answers that client
+// once it can open files again, and every later one, and logs the failure
+// once, not once a retry.
+func TestSocketOutlivesAFullFileTable(t *testing.T) {
+	h := newHerdr(t, 22)
+	dir := shortDir(t)
+	o := opts(t, dir, h)
+	o.Poll = time.Hour // its pings would find the table full too
+	logged := &lockedLog{}
+	o.Logger = zerolog.New(logged)
+	r := serving(t, o, h)
+	sock := socketPath(t, dir, h.path)
+	h.nextStream(t)
+
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	client := os.NewFile(uintptr(fd), "client")
+	t.Cleanup(func() { _ = client.Close() })
+	allow := noNewFiles(t)
+	err = unix.Connect(fd, &unix.SockaddrUnix{Name: sock}) // takes no new file
+	time.Sleep(300 * time.Millisecond)
+	allow()
+	require.NoError(t, err)
+
+	conn, err := net.FileConn(client)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+	_, err = conn.Write([]byte(`{"v":1,"op":"health"}` + "\n"))
+	require.NoError(t, err)
+	_, err = bufio.NewReader(conn).ReadBytes('\n')
+	assert.NoError(t, err, "the client that waited is answered")
+	_, err = daemon.Health(t.Context(), sock)
+	assert.NoError(t, err, "a later client is answered")
+	assert.True(t, r.alive(), "the daemon itself runs on")
+	assert.Equal(t, 1, strings.Count(logged.String(), "accept failed"), "%s", logged.String())
 }
 
 // TestHealthClientClasses: what the client makes of each way the socket can
