@@ -77,8 +77,9 @@ func Load() (Config, error) {
 	// skipped before godotenv opens it — opening a FIFO blocks until a writer
 	// appears, which would hang startup on a developer convenience. Stat
 	// follows symlinks, so a link to a regular file still loads.
+	var dotenv map[string]string
 	if info, err := os.Stat(dotenvFile); err == nil && info.Mode().IsRegular() {
-		_ = godotenv.Load(dotenvFile)
+		dotenv, _ = godotenv.Read(dotenvFile)
 	}
 
 	v := viper.New()
@@ -94,6 +95,16 @@ func Load() (Config, error) {
 	v.SetDefault("trace_sample_ratio", 1.0)
 	v.SetDefault("daemon_lock_wait", "15s")
 	v.SetDefault("allow_unverified", false)
+
+	// The file gives these keys a default and never enters the environment:
+	// commands run in project folders, whose .env would choose the plugin's
+	// directories. A variable that is set, even empty, wins over it.
+	for _, key := range v.AllKeys() {
+		name := EnvPrefix + "_" + strings.ToUpper(key)
+		if _, set := os.LookupEnv(name); !set && dotenv[name] != "" {
+			v.SetDefault(key, dotenv[name])
+		}
+	}
 
 	// AutomaticEnv only resolves keys viper already knows about, and
 	// SetDefault is what registers them — so every key above must have a
