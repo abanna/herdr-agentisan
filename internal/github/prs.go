@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 )
@@ -54,6 +55,9 @@ type ghGroup struct {
 // ghCheck is one entry of a PR's check rollup: a check run (status, then
 // conclusion once completed) or a commit status (state).
 type ghCheck struct {
+	Name       string `json:"name"`
+	Workflow   string `json:"workflowName"`
+	StartedAt  string `json:"startedAt"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	State      string `json:"state"`
@@ -73,8 +77,9 @@ type OpenPR struct {
 	snapshot.PR
 	// Head is the head commit's oid, or "" when what gh printed is not one.
 	Head string
-	// Checks counts the rollup's checks, and Failed those that failed.
-	Checks, Failed int
+	// Checks excludes replaced cancellations. Failed and Waiting count
+	// the remaining checks that failed or have not finished, respectively.
+	Checks, Failed, Waiting int
 	// Reviews are each reviewer's latest review, less the PR author's own, by
 	// submission, then login.
 	Reviews []Review
@@ -129,7 +134,8 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 			continue
 		}
 		seen[p.Number] = true
-		state, failed := ci(p.StatusCheckRollup)
+		checks := currentChecks(p.StatusCheckRollup)
+		state, failed, waiting := ci(checks)
 		head := p.HeadRefOid
 		if !oidPattern.MatchString(head) {
 			head = ""
@@ -143,11 +149,31 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 				Number: p.Number, CI: state, Codex: codex(p.ReactionGroups), Merge: merge(p.MergeStateStatus),
 				Title: title(p.Title), Draft: p.IsDraft,
 			},
-			Head: head, Checks: len(p.StatusCheckRollup), Failed: failed, Reviews: reviews(p.LatestReviews, author),
+			Head: head, Checks: len(checks), Failed: failed, Waiting: waiting, Reviews: reviews(p.LatestReviews, author),
 		})
 	}
 	slices.SortFunc(out.PRs, func(a, b OpenPR) int { return a.Number - b.Number })
 	return out, nil
+}
+
+// currentChecks removes cancelled runs in place only when the same workflow
+// and job started again at this head. GitHub can list both after a PR edit.
+func currentChecks(checks []ghCheck) []ghCheck {
+	type job struct{ workflow, name string }
+	latest := make(map[job]time.Time)
+	for _, c := range checks {
+		key := job{c.Workflow, c.Name}
+		if start, err := time.Parse(time.RFC3339, c.StartedAt); err == nil && start.After(latest[key]) {
+			latest[key] = start
+		}
+	}
+	return slices.DeleteFunc(checks, func(c ghCheck) bool {
+		if c.Conclusion != "CANCELLED" || c.Workflow == "" || c.Name == "" {
+			return false
+		}
+		start, err := time.Parse(time.RFC3339, c.StartedAt)
+		return err == nil && !start.IsZero() && latest[job{c.Workflow, c.Name}].After(start)
+	})
 }
 
 // ci is the rollup, herdr-status.sh's rule with A29's departures: any
@@ -155,12 +181,12 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 // checks is pending; otherwise it passes only when every check did. A
 // commit status counts by its state. A value GitHub does not document makes
 // it unknown, short of a failure, so a new value never reads as a pass. It
-// also counts the checks that failed.
-func ci(checks []ghCheck) (snapshot.CIState, int) {
+// also counts failed and unfinished checks.
+func ci(checks []ghCheck) (state snapshot.CIState, failed, waiting int) {
 	if len(checks) == 0 {
-		return snapshot.CIPending, 0
+		return snapshot.CIPending, 0, waiting
 	}
-	failed, unknown, waiting := 0, false, false
+	unknown := false
 	for _, c := range checks {
 		s := c.Conclusion
 		if s == "" {
@@ -174,20 +200,20 @@ func ci(checks []ghCheck) (snapshot.CIState, int) {
 			failed++
 		case slices.Contains(checkPassed, s):
 		case slices.Contains(checkWaiting, s):
-			waiting = true
+			waiting++
 		default:
 			unknown = true
 		}
 	}
 	switch {
 	case failed > 0:
-		return snapshot.CIFailure, failed
+		return snapshot.CIFailure, failed, waiting
 	case unknown:
-		return snapshot.CIUnknown, 0
-	case waiting:
-		return snapshot.CIPending, 0
+		return snapshot.CIUnknown, 0, waiting
+	case waiting > 0:
+		return snapshot.CIPending, 0, waiting
 	default:
-		return snapshot.CISuccess, 0
+		return snapshot.CISuccess, 0, 0
 	}
 }
 

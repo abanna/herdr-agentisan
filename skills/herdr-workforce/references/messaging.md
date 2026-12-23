@@ -24,8 +24,13 @@ message from a plain pane cannot be answered by name.
 ## Body
 
 - **Size.** At most 8 KiB (8192 bytes). A longer body is refused with
-  `too_large` and nothing is delivered. Put a long report in a file and send
-  its path.
+  `too_large` and nothing is delivered. Use a shared file for long bodies.
+  Use examples without IDs only for non-orders, including
+  `herdr-agentisan send <to> --file <path>`. For every order sent by file,
+  even after `too_large`, use the saved ID with `herdr-agentisan send --message-id <id> --file <path> -- <to>`.
+  With `--file`, omit the body and `-`. The daemon sends a reference. Leave the
+  file unchanged and readable at the same path. The recipient checks the
+  absolute path, byte count and SHA-256 against the message.
 - **Stdin.** A body of `-` is read from stdin, which suits multi-line text:
   `herdr-agentisan send ha-coder-2 - <<'EOF' ... EOF`.
 - **A body that starts with `-`** goes after `--`.

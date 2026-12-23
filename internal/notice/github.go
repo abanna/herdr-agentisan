@@ -24,7 +24,8 @@ type GitHubEvent struct {
 
 // GitHubEvents are every event prs show now: CI failed or passed, and a
 // merge conflict, each at its head, and a 👍, once per PR. A PR with no
-// head oid shows only its 👍.
+// head oid shows only its 👍. The first failure is told once per head,
+// so include the number of checks still waiting at that point.
 func GitHubEvents(prs []github.OpenPR) []GitHubEvent {
 	var out []GitHubEvent
 	for _, p := range prs {
@@ -32,7 +33,11 @@ func GitHubEvents(prs []github.OpenPR) []GitHubEvent {
 			at := short(p.Head)
 			switch p.CI {
 			case snapshot.CIFailure:
-				out = append(out, GitHubEvent{p.Number, CIFailed, p.Head, fmt.Sprintf("#%d CI failed at %s (%d of %d checks)", p.Number, at, p.Failed, p.Checks)})
+				left := ""
+				if p.Waiting > 0 {
+					left = fmt.Sprintf(", %d not finished", p.Waiting)
+				}
+				out = append(out, GitHubEvent{p.Number, CIFailed, p.Head, fmt.Sprintf("#%d CI failed at %s (%d of %d checks%s)", p.Number, at, p.Failed, p.Checks, left)})
 			case snapshot.CISuccess:
 				out = append(out, GitHubEvent{p.Number, CIPassed, p.Head, fmt.Sprintf("#%d CI passed at %s", p.Number, at)})
 			case snapshot.CIPending, snapshot.CIUnknown:
