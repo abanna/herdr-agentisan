@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -19,18 +20,20 @@ type LogWriter struct {
 	cap  int64
 	f    *os.File
 	size int64
+
+	reopen bool // f no longer names the active log
 }
 
 // NewLogWriter opens path for appending, owner-only.
 func NewLogWriter(path string, capBytes int64) (*LogWriter, error) {
 	w := &LogWriter{path: path, cap: capBytes}
-	if err := w.open(); err != nil {
+	if err := w.open(0); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-func (w *LogWriter) open() error {
+func (w *LogWriter) open(writeSize int64) error {
 	f, err := os.OpenFile(w.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return fmt.Errorf("%w: open %s: %w", ErrLog, w.path, err)
@@ -39,6 +42,12 @@ func (w *LogWriter) open() error {
 	if err != nil {
 		_ = f.Close()
 		return fmt.Errorf("%w: stat %s: %w", ErrLog, w.path, err)
+	}
+	// A replacement may have appeared since the move. Keep both files
+	// intact if the pending write no longer fits.
+	if w.reopen && st.Size() > 0 && writeSize > w.cap-st.Size() {
+		_ = f.Close()
+		return fmt.Errorf("%w: replacement log %s lacks room for %d bytes", ErrLog, w.path, writeSize)
 	}
 	w.f, w.size = f, st.Size()
 	return nil
@@ -49,8 +58,8 @@ func (w *LogWriter) open() error {
 func (w *LogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.size > 0 && w.size+int64(len(p)) > w.cap {
-		if err := w.rotate(); err != nil {
+	if w.reopen || (w.size > 0 && w.size+int64(len(p)) > w.cap) {
+		if err := w.rotate(int64(len(p))); err != nil {
 			return 0, err
 		}
 	}
@@ -62,14 +71,22 @@ func (w *LogWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (w *LogWriter) rotate() error {
-	if err := w.f.Close(); err != nil {
-		return fmt.Errorf("%w: close %s: %w", ErrLog, w.path, err)
+// Keep the old descriptor until the new log opens. Once the active path
+// moves or disappears, even a small write must retry just the open.
+func (w *LogWriter) rotate(writeSize int64) error {
+	if !w.reopen {
+		if err := os.Rename(w.path, w.path+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: rotate %s: %w", ErrLog, w.path, err)
+		}
+		w.reopen = true
 	}
-	if err := os.Rename(w.path, w.path+".1"); err != nil {
-		return fmt.Errorf("%w: rotate %s: %w", ErrLog, w.path, err)
+	old := w.f
+	if err := w.open(writeSize); err != nil {
+		return err
 	}
-	return w.open()
+	w.reopen = false
+	_ = old.Close()
+	return nil
 }
 
 // Close closes the log file.

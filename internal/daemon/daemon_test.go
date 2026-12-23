@@ -1576,6 +1576,58 @@ func TestSocketProtocolClasses(t *testing.T) {
 	}
 }
 
+// noNewFiles lets this process open no file, as one whose file table is
+// full, until the function it returns runs. The limit is process-wide, so a
+// test that calls it is never parallel.
+func noNewFiles(t *testing.T) (allow func()) {
+	t.Helper()
+	var was syscall.Rlimit
+	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was))
+	allow = func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was) }
+	t.Cleanup(allow)
+	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 0, Max: was.Max}))
+	return allow
+}
+
+// TestSocketOutlivesAFullFileTable: a client connects while the daemon can
+// open no file, so its accept fails. The daemon runs on, answers that client
+// once it can open files again, and every later one, and logs the failure
+// once, not once a retry.
+func TestSocketOutlivesAFullFileTable(t *testing.T) {
+	h := newHerdr(t, 22)
+	dir := shortDir(t)
+	o := opts(t, dir, h)
+	o.Poll = time.Hour // its pings would find the table full too
+	logged := &lockedLog{}
+	o.Logger = zerolog.New(logged)
+	r := serving(t, o, h)
+	sock := socketPath(t, dir, h.path)
+	h.nextStream(t)
+
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	client := os.NewFile(uintptr(fd), "client")
+	t.Cleanup(func() { _ = client.Close() })
+	allow := noNewFiles(t)
+	err = unix.Connect(fd, &unix.SockaddrUnix{Name: sock}) // takes no new file
+	time.Sleep(300 * time.Millisecond)
+	allow()
+	require.NoError(t, err)
+
+	conn, err := net.FileConn(client)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+	_, err = conn.Write([]byte(`{"v":1,"op":"health"}` + "\n"))
+	require.NoError(t, err)
+	_, err = bufio.NewReader(conn).ReadBytes('\n')
+	assert.NoError(t, err, "the client that waited is answered")
+	_, err = daemon.Health(t.Context(), sock)
+	assert.NoError(t, err, "a later client is answered")
+	assert.True(t, r.alive(), "the daemon itself runs on")
+	assert.Equal(t, 1, strings.Count(logged.String(), "accept failed"), "%s", logged.String())
+}
+
 // TestHealthClientClasses: what the client makes of each way the socket can
 // fail. Every failure is a sentinel a caller can branch on.
 func TestHealthClientClasses(t *testing.T) {

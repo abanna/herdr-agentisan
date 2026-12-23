@@ -60,6 +60,16 @@ func HealthOver(ctx context.Context, st *store.Store, base HealthInfo) HealthInf
 	return Options{Logger: zerolog.Nop()}.health(ctx, st, base)()
 }
 
+// ServeHealth serves the daemon socket at path with the health answer Run
+// serves for base and st. It returns the function that closes the socket.
+func ServeHealth(ctx context.Context, path string, st *store.Store, base HealthInfo) (func(), error) {
+	srv, err := listen(ctx, path, Options{Logger: zerolog.Nop()}.health(ctx, st, base), nil, nil, nil, zerolog.Nop())
+	if err != nil {
+		return nil, err
+	}
+	return srv.close, nil
+}
+
 // ClaimOver is the dispatcher's claim of to's next message on st, under
 // ctx, as serve makes it.
 func ClaimOver(ctx context.Context, st *store.Store, to store.Address) (store.Message, bool, error) {
