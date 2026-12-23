@@ -283,8 +283,9 @@ a Claude, `mode`:
 
 Markdown bold and code ticks around a line are fine; a value over 80
 characters is cut to 79 and `…`. A turn that states neither changes neither,
-so a pipeline step's stage stays. A subagent's turns report nothing, and
-neither does a Claude turn you interrupt, which runs no `Stop` hook. Agents
+so a pipeline step's stage stays. A subagent's turns report nothing. A Claude
+turn you interrupt runs no `Stop` hook, so its end reports nothing; its prompt
+hook has already sent the mode and any item. Agents
 write these lines only when told to, so say it in their instructions
 (`CLAUDE.md`, `AGENTS.md`), for example: "End every turn with a last line
 `BOSS: <what you are doing>`." This repository's own rule, the text to copy

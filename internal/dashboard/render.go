@@ -796,7 +796,7 @@ func bossParts(f Frame, th Thresholds) parts {
 	return out
 }
 
-// usageLine is "effort high · mode – · fast off · 5h 23% →18:00 · 7d 41%
+// usageLine is "effort high · mode auto · fast off · 5h 23% →18:00 · 7d 41%
 // →Fri 09:00", the boss's third header line (#280): a dash for each value
 // not reported, so nothing moves. The reset times give way first.
 func usageLine(f Frame, width int) line {
