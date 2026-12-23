@@ -235,7 +235,8 @@ type TurnResult struct {
 // the start of each turn. A pane pane.list does not show, as an alias
 // trusted with no lineage, keeps its stage. A Claude's permission mode goes
 // first and in a report of its own, also when the turn states nothing (#280);
-// should it fail, the item and stage still go. With no lineage, or one that
+// if herdr refuses it, the item and stage still go, and if herdr does not
+// answer it within CallTimeout, they do not. With no lineage, or one that
 // may hold a Codex, no mode is sent; a Codex's hook whose parents are gone
 // still sends one, which team reads only on a claude pane.
 //

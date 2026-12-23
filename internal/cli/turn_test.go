@@ -102,9 +102,33 @@ func TestReportTurnDoesNothing(t *testing.T) {
 			assert.Empty(t, out)
 			assert.Empty(t, srv.Requests(), "no herdr call")
 			assert.Contains(t, logs.String(), tc.want.Error(), "the reason goes to the debug log")
-			assert.Contains(t, logs.String(), "report turn: nothing reported")
+			assert.Contains(t, logs.String(), "report turn: ended with an error")
 		})
 	}
+}
+
+// TestReportTurnDoesNotDenyWhatLanded: herdr refuses the permission mode's
+// report and takes the item and stage, so the debug line must not say that
+// nothing was reported.
+func TestReportTurnDoesNotDenyWhatLanded(t *testing.T) {
+	t.Parallel()
+	herdr := paneHerdr("w14:p1")
+	srv := herdrtest.Start(t, func(r herdrtest.Request) herdrtest.Reply {
+		if r.Method == "pane.report_metadata" && bytes.Contains(r.Params, []byte(`"mode"`)) {
+			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "invalid_request", Message: "mode refused"}}
+		}
+		return herdr(r)
+	})
+	var logs bytes.Buffer
+
+	out, err := runTurn(cli.WithLineage(reportCtx(t, srv.Path, "w14:p1", &logs), claudeLineage),
+		`{"hook_event_name":"Stop","permission_mode":"auto","last_assistant_message":"item: NERD-5815\nBOSS: done"}`)
+	require.NoError(t, err)
+	assert.Empty(t, out)
+	assert.Contains(t, stageTokens(t, srv.Requests()), map[string]string{"item": "NERD-5815", "stage": "done", "stage_at": stageAtNow})
+	assert.Contains(t, logs.String(), "mode refused")
+	assert.NotContains(t, logs.String(), "nothing reported")
+	assert.Contains(t, logs.String(), "report turn: ended with an error")
 }
 
 // TestClaudeHookSnippetRunsReportTurn keeps the documented Claude hooks
