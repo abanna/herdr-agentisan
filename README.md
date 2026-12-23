@@ -563,7 +563,7 @@ with `not_allowed`. That is a policy, not a security boundary: workers run as
 your user (ADR-001 A60).
 
 ```bash
-herdr-agentisan board read            # your unread posts, oldest first; marks them read
+herdr-agentisan board read            # your unread posts, oldest first; marks them read once printed
 herdr-agentisan board read --all      # the newest posts, newest first, marking nothing
 herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
@@ -581,8 +581,9 @@ most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
 `board read --all` is the same read from the newest post. It stays for the
 recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit
-200`) until #270 removes it; the plugin's own skill page recovers with
-`board peek --after`.
+200`) until #270 removes it. Since ADR-001 A81 `board read` prints before it
+moves your mark, so after a failure the next one can show a post again: skip a
+`seq` you have seen. An older command can mark posts it never printed.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on

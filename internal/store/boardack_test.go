@@ -378,7 +378,7 @@ func TestPostsCarryTheirAck(t *testing.T) {
 	latest, err := newestPosts(t, s, "ha", 5)
 	require.NoError(t, err)
 	assert.Equal(t, want, ackedOf(latest))
-	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderUser, 5)
+	read, err := s.PeekBoard(t.Context(), "ha", store.ReaderUser, nil, false, 5)
 	require.NoError(t, err)
 	assert.Equal(t, want, ackedOf(read.Posts))
 }

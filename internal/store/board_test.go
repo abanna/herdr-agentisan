@@ -33,9 +33,25 @@ func bodies(ps []store.BoardPost) []string {
 	return out
 }
 
+// readThenMark is board read's two steps (A81): reader's unread posts, at most
+// limit, then its mark moved through the last of them. The page's Mark is the
+// one before the read.
+func readThenMark(t *testing.T, s *store.Store, project, reader string, limit int) store.BoardPage {
+	t.Helper()
+	page, err := s.PeekBoard(t.Context(), project, reader, nil, false, limit)
+	require.NoError(t, err)
+	if len(page.Posts) > 0 {
+		last := page.Posts[len(page.Posts)-1].Seq
+		mark, err := s.MarkSeen(t.Context(), project, reader, last)
+		require.NoError(t, err)
+		require.Equal(t, last, mark)
+	}
+	return page
+}
+
 // TestBoardPostAndRead (A60): posts take their project's board in order,
 // each with a seq and an id; a read is the reader's unread posts, oldest
-// first, up to its limit, and moves only its own mark, so the boss reading
+// first, up to its limit, and marking it moves only its own mark, so the boss reading
 // never clears the user's unread. Another project's board is its own.
 func TestBoardPostAndRead(t *testing.T) {
 	t.Parallel()
@@ -48,24 +64,22 @@ func TestBoardPostAndRead(t *testing.T) {
 	post(t, s, teamPost("web", "web-coder-1", "another team"))
 	assert.Greater(t, notice.Seq, first.Seq)
 
-	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderBoss, 2)
-	require.NoError(t, err)
+	read := readThenMark(t, s, "ha", store.ReaderBoss, 2)
 	assert.Equal(t, []string{"PR #12 open", "ha-coder-2 finished a turn"}, bodies(read.Posts))
 	assert.Equal(t, 1, read.More)
-	assert.Equal(t, notice.Seq, read.Mark)
+	assert.Zero(t, read.Mark, "the mark before the read")
 	got := read.Posts[1]
 	assert.Equal(t, notice, got, "a post reads back as it was posted")
 	assert.Equal(t, time.UTC, got.At.Location())
 
-	read, err = s.ReadBoard(t.Context(), "ha", store.ReaderBoss, 2)
-	require.NoError(t, err)
+	read = readThenMark(t, s, "ha", store.ReaderBoss, 2)
 	assert.Equal(t, []string{"from a pane"}, bodies(read.Posts))
 	assert.Equal(t, 0, read.More)
-	mark := read.Mark
+	assert.Equal(t, notice.Seq, read.Mark)
+	mark := read.Posts[0].Seq
 
-	read, err = s.ReadBoard(t.Context(), "ha", store.ReaderBoss, 2)
-	require.NoError(t, err)
-	assert.Empty(t, read.Posts, "a post is read once")
+	read = readThenMark(t, s, "ha", store.ReaderBoss, 2)
+	assert.Empty(t, read.Posts, "a marked post is not read again")
 	assert.Equal(t, mark, read.Mark)
 
 	boss, err := s.BoardStatus(t.Context(), "ha", store.ReaderBoss)
@@ -140,8 +154,7 @@ func TestBoardMarkSeen(t *testing.T) {
 	web, err := s.BoardStatus(t.Context(), "web", store.ReaderUser)
 	require.NoError(t, err)
 	assert.Equal(t, 1, web.Unread, "and another project's")
-	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderUser, 10)
-	require.NoError(t, err)
+	read := readThenMark(t, s, "ha", store.ReaderUser, 10)
 	assert.Equal(t, []string{"four"}, bodies(read.Posts), "a read starts after the seen mark")
 
 	_, err = s.MarkSeen(t.Context(), "ha", "ha-coder-1", 1)
@@ -192,17 +205,17 @@ func TestBoardRefuses(t *testing.T) {
 	}))
 	assert.Equal(t, int64(1), edge.Seq, "nothing refused was written; the cap itself is taken")
 
-	_, err := s.ReadBoard(t.Context(), "ha", "worker", 1)
+	_, err := s.PeekBoard(t.Context(), "ha", "worker", nil, false, 1)
 	require.ErrorIs(t, err, store.ErrInvalid, "workers never read the board")
 	_, err = s.BoardStatus(t.Context(), "ha", "")
 	require.ErrorIs(t, err, store.ErrInvalid)
 	for _, limit := range []int{0, -1, store.MaxBoardRead + 1} {
-		_, err = s.ReadBoard(t.Context(), "ha", store.ReaderBoss, limit)
+		_, err = s.PeekBoard(t.Context(), "ha", store.ReaderBoss, nil, false, limit)
 		require.ErrorIs(t, err, store.ErrInvalid, "limit %d", limit)
 		_, err = newestPosts(t, s, "ha", limit)
 		require.ErrorIs(t, err, store.ErrInvalid, "limit %d", limit)
 	}
-	read, err := s.ReadBoard(t.Context(), "ha", store.ReaderBoss, store.MaxBoardRead)
+	read, err := s.PeekBoard(t.Context(), "ha", store.ReaderBoss, nil, false, store.MaxBoardRead)
 	require.NoError(t, err)
 	assert.Len(t, read.Posts, 1, "the largest read is taken")
 }
@@ -214,7 +227,7 @@ func TestPruneBoard(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))
 	old := post(t, s, teamPost("ha", "ha-coder-1", "old"))
-	_, err := s.ReadBoard(t.Context(), "ha", store.ReaderBoss, 1)
+	_, err := s.MarkSeen(t.Context(), "ha", store.ReaderBoss, old.Seq)
 	require.NoError(t, err)
 	n, err := s.PruneBoard(t.Context(), boardAt.Add(store.BoardRetention))
 	require.NoError(t, err)
@@ -294,8 +307,7 @@ func TestBoardPeekAcross201PostsKeepsBothMarks(t *testing.T) {
 	page, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, new(int64(0)), false, 200)
 	require.NoError(t, err)
 	require.Equal(t, want[:200], page.Posts)
-	read, err := s.ReadBoard(ctx, "ha", store.ReaderBoss, 1)
-	require.NoError(t, err)
+	read := readThenMark(t, s, "ha", store.ReaderBoss, 1)
 	assert.Equal(t, want[:1], read.Posts)
 	last, err := s.PeekBoard(ctx, "ha", store.ReaderBoss, new(page.Posts[199].Seq), false, 200)
 	require.NoError(t, err)
