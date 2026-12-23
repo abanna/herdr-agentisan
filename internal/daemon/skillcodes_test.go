@@ -45,10 +45,11 @@ func TestSkillClassifiesEveryWorkforceCode(t *testing.T) {
 	every := []string{"daemon_unavailable", "unknown_op", "unsupported_version"}
 	upCodes := []string{"unknown_project", "config_invalid", "bypasses_agentisan", "preflight_failed", "invalid_id", "unknown_role", "override_refused", "routing_blocked", "provider_mismatch"}
 	permitted := map[string][]string{
-		"team up":       upCodes,
-		"worker spawn":  append(slices.Clone(upCodes), "unknown_group", "slot_cap", "provider_refused"),
-		"worker retire": {"bad_request", "config_invalid", "bypasses_agentisan", "unknown_worker", "not_a_worker", "handoff_timeout"},
-		"send":          {"bad_request", "too_large", "caller_unverified", "unknown_sender", "unknown_recipient", "herdr_failed", "herdr_gone", "config_invalid", "bypasses_agentisan"},
+		"team up":        upCodes,
+		"worker spawn":   append(slices.Clone(upCodes), "unknown_group", "slot_cap", "provider_refused"),
+		"worker retire":  {"bad_request", "config_invalid", "bypasses_agentisan", "unknown_worker", "not_a_worker", "handoff_timeout"},
+		"message status": {"message_unavailable", "bad_request", "caller_unverified", "unknown_sender", "herdr_failed", "herdr_gone", "config_invalid", "bypasses_agentisan"},
+		"send":           {"message_id_conflict", "bad_request", "too_large", "caller_unverified", "unknown_sender", "unknown_recipient", "herdr_failed", "herdr_gone", "config_invalid", "bypasses_agentisan"},
 	}
 	codes := []string{"bad_request", "unknown_op", "unsupported_version", "not_ready", "timeout", "failed", "daemon_unavailable", "daemon_no_answer", "caller_unverified", "too_large", "herdr_failed", "herdr_gone"}
 	for _, row := range daemon.WorkforceCodeRows() {

@@ -10,6 +10,7 @@ pending, then go to the session that replaces it.
 
 ```bash
 herdr-agentisan send boss "PR #72 open, CI green"
+herdr-agentisan send ha-coder-2 --file "/shared/brief one.md"
 herdr-agentisan send ha-coder-2 - <<'BODY'
 Two lines
 of body, from stdin.
@@ -36,21 +37,90 @@ warning. A refusal exits 1:
 | Code | Why |
 | --- | --- |
 | `unknown_recipient` | No live worker has the id and no team's boss has the name, or `boss` came from a pane in no team |
-| `unknown_sender` | The command runs in no herdr pane it can confirm, and `HERDR_AGENTISAN_WORKER` names no live worker |
+| `unknown_sender` | For a plain send, no pane is confirmed and `HERDR_AGENTISAN_WORKER` names no live worker. For `send --message-id` or `message status`, the daemon cannot prove the caller's pane |
 | `caller_unverified` | The command runs under Codex, but not in its pane's own Codex, so its pane and `HERDR_AGENTISAN_WORKER` may be another session's: start Codex with `--no-daemon`, and run `send` outside its sandbox (A64). Nothing was queued, and the daemon was never asked |
-| `too_large` | The body is over 8 KiB |
+| `too_large` | The body is over 8 KiB. Save the original in a shared file and run `herdr-agentisan send <to> --file <path>`. If you chose a message ID, [keep it](#sending-a-file-by-reference). The command reads only the first 8,193 bytes of oversized stdin |
 | `bad_request` | No body, an empty one, one with a NUL, or one that is not UTF-8. Quote a body with spaces, put one starting with `-` after `--`, or pass `-` |
 | `config_invalid`, `bypasses_agentisan` | The daemon could not read the shared config, or it starts an agent that skips the Agentisan bundle. Nothing was queued: fix the config, then send again |
 | `herdr_failed` | A herdr call failed, finding the sender or reading the layout. Nothing was queued: send again |
 | `herdr_gone` | The daemon's herdr server is gone or was replaced. Nothing was queued: run the daemon-restart action, then send again |
-| `store_failed` | The daemon could not read or write `state.db`. Nothing was queued: send again, and tell the boss if it goes on |
-| `timeout` | The op ran past its 10 s budget while a call failed. Nothing was queued: send again |
+| `store_failed` | The daemon could not read or write `state.db`. Check the saved ID and report the uncertainty |
+| `timeout` | The operation exceeded its budget. Check the saved ID and report the uncertainty |
 | `unknown_op` | The daemon is a build without `send`. Nothing was queued: run the daemon-restart action, or fall back to `herdr agent prompt`, which is not durable. To a boss whose team is on the board (A74), don't fall back: wait for the daemon, since `herdr agent prompt` types into the input box the board keeps clear |
 | `unsupported_version` | The daemon is another build of the plugin. Nothing was queued: run the daemon-restart action, then send again |
 | `daemon_no_answer` | The daemon took the request and gave no answer: it was killed, or ran past the command's wait (A52). The message may be queued, and a queued message is delivered once the daemon runs again, so don't resend it with `herdr agent prompt`. If the daemon isn't running, run the daemon-restart action: a message still queued is delivered then, and one the daemon was typing when it stopped is failed at the next start, and its sender told |
 | `failed` | An answer no other code names, or one the command could not read. The message may be queued, as for `daemon_no_answer` |
 | `not_ready` | The daemon has just started; the command asks again for up to 10 s |
 | `daemon_unavailable` | No daemon answers under `--state-dir`, `HERDR_PLUGIN_STATE_DIR`, or else herdr's state directory for the plugin, from `XDG_STATE_HOME` or `HOME` (A51). Fall back to `herdr agent prompt`, which is not durable. To a boss whose team is on the board (A74), don't fall back: wait for the daemon, since `herdr agent prompt` types into the input box the board keeps clear |
+
+## Sending a file by reference
+
+Use `--file` once with a regular file the recipient can read at the same
+absolute path. Omit the body and stdin dash. After resolving symlinks,
+the absolute path must be valid UTF-8 with no Unicode control characters.
+The command streams the file locally and queues one ordinary message like
+this one.
+
+`File {"path":"/shared/brief one.md","bytes":8326,"sha256":"<64 lowercase hex digits>"}`
+
+If a send with a saved ID gets `too_large`, keep that ID for the same
+order. Save the original brief in a shared file and use both flags before
+`--`. If the answer was lost, check status instead of sending again.
+
+```bash
+herdr-agentisan send --message-id "$id" --file "$path" -- ha-coder-2
+```
+
+Only the reference has the 8 KiB limit. A missing, unreadable or changing
+file can cause `bad_request`. Use a shorter path if the reference is too long.
+Anyone reading the message can see the path and digest. The receipt confirms
+queueing only. Keep the file unchanged and accessible from before sending
+through delivery, handoff or return. The daemon never copies it or checks
+recipient access.
+
+The sender checks identity, size, modification time and change time. If
+another process writes during the read, no check proves the bytes came
+from one version. A coarse clock can hide a rewrite, and the file can
+change after the last check.
+
+Verify the exact bytes you use. For a stable file, compare `wc -c < "$path"`
+and `sha256sum < "$path"` with `bytes` and `sha256`. If the file might change,
+make a private copy and verify and use that copy. If either value differs
+or the file is inaccessible, stop and ask the sender for a fresh reference.
+
+## Recover a lost answer
+
+For an order you may need to check, run `herdr-agentisan message new-id`
+locally. Check for success and save `data.id` in your handoff record with
+the sender, recipient, order and time **before** sending. Use a fresh ID
+for each order, even for identical text. This reserves nothing.
+
+```bash
+herdr-agentisan send --message-id "$id" -- ha-coder-2 'stop after this task'
+# If the answer is lost, read on the same server and database.
+herdr-agentisan message status "$id"
+```
+
+A read shows the committed row's `id`, `from`, current `to`, original worker
+in `returned_from` if returned, `state`, `attempts` and last `reason`. Check
+the parties against your record. A reason can survive successful delivery.
+A row can be `queued`, `dispatching`, `delivered` or `failed`. A board post
+can be delivered with zero prompt attempts. Delivery cannot prove action.
+
+Both commands that use the saved ID require the daemon to place the socket
+peer in a unique pane. Only the sender or the current boss of the original
+sending project can read the row. Older rows lack that project, so only
+the original terminal or worker generation can qualify. A malformed ID
+is `bad_request`. An ID still present gives `message_id_conflict` even for
+identical input. A collision or reused ID cannot prove the intended body.
+
+**Never repeat a send after a lost answer.** A read can race the commit.
+`message_unavailable` covers absent, pruned and unauthorized rows. Final
+rows expire after 14 days. Without a saved ID, or if the read fails or
+leaves any doubt, report the order, time and uncertainty to the user.
+Matching text in a pane proves nothing. Never fall back to a prompt or
+drop the flag on an older build. Report failures and returns too. Wait
+for the user's decision before issuing a new order with a fresh ID.
 
 ## Who the sender is
 
@@ -61,8 +131,14 @@ confirms it, and the daemon reads who that pane is from herdr and
 2. else that team's boss, for a pane in its `<short>-boss` tab;
 3. else the pane itself, by its terminal.
 
-`HERDR_AGENTISAN_WORKER` counts only when the command's own pane can't be
-confirmed, and only for a worker with a live row.
+Only a plain send can fall back to `HERDR_AGENTISAN_WORKER` when the
+command's pane cannot be confirmed. The named worker must have a live row.
+Both `send --message-id` and `message status` require the daemon to verify
+the socket peer's pane, even when that variable names a live worker.
+
+For any send with a known sending project, including a plain send, the
+daemon records the message ID and that project in `send_origins` so its
+current boss can read status. Pruning the message removes that row.
 
 Under Codex, the pane and `HERDR_AGENTISAN_WORKER` count only from the pane's
 own Codex, `codex --no-daemon` as spawned workers run. On the shared
@@ -92,7 +168,8 @@ too.
   `[agentisan] message <ulid> to <recipient> may not have been delivered
   (<reason>); resend if needed: <body>` means its prompt timed out, failed
   after the text may have been typed, or the daemon stopped mid-prompt. Such
-  a message is never retried: resend it if it still matters.
+  a message is never retried. Report the uncertainty and wait for the
+  user to authorize any new order.
 - A retired worker's queue goes to its boss, as
   `[msg <ulid> from <sender>, originally to <worker>] <body>`, and a
   message the daemon sent it as `[agentisan] originally to <worker>: <body>`.
@@ -124,6 +201,33 @@ board wait` in the background, and `board read` when it ends.
 A project's boss has one active wait across all its panes. Starting another
 ends the earlier wait with `superseded`. Each dashboard pane and each
 other project's boss keep their own waits.
+
+A boss can skip CI passes and approvals while waiting for other posts.
+
+```sh
+herdr-agentisan board wait --skip ci_passed,approved --timeout 100m
+```
+
+Choose `ci_passed`, `approved` or both on each call. Leave out any signal
+you need to act on. For example, use `--skip ci_passed` to wake on the
+first thumbs-up. Only single posts by the daemon on its own channel
+qualify. Every part of a split post wakes the boss. So does every
+`turn_ended` or `ctx_soft` notice, since either can carry a worker's
+only report. A duplicate or any kind besides `ci_passed` and `approved`
+is refused before it can replace an active wait.
+
+This wait starts at the boss's mark and refuses `--after`. It marks
+routine-only pages read and keeps waiting. On the first page with matches
+it prints those posts oldest first, then marks the page seen through
+`through`, its last inspected sequence. The counts and mark describe the
+page before that acknowledgement. `more` counts posts beyond the page.
+Run the same wait again to pick them up. Use `board peek --after 0` to
+review retained posts, paging with the last sequence returned.
+
+Exit 3 means the timeout elapsed. Restart the wait. A lost reply or failed
+output can leave matches unread. If marking seen fails after output, the
+command exits 1 and the mark is uncertain. Check it with `board peek` and
+deduplicate by post ID on retry.
 
 Direct notices post in batches of 100, with long bodies split and one
 `undelivered` post per refusal. A typed claim or undrained queue sends

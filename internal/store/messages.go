@@ -67,8 +67,8 @@ var entropy = rand.Reader
 
 // Address is who a message is to or from.
 type Address struct {
-	Kind string
-	ID   string
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 // Message is one row of the inbox.
@@ -117,21 +117,9 @@ func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 }
 
 const sendMessage = `INSERT INTO messages (id, recipient_kind, recipient, project, generation, sender_kind, sender, sender_generation, body, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, max(?10, coalesce(` + heldAfterNew + `, ?10)))
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+ON CONFLICT(id) DO NOTHING
 RETURNING ` + messageColumns
-
-// A write that leaves a boss's row queued takes the later of its ordinary
-// update time and one nanosecond past that boss's highest held cutoff across
-// projects. The lookup runs in the same write transaction as the change.
-// The stamp saturates at SQLite's largest INTEGER, where a strictly later
-// timestamp cannot be represented. NULL leaves the ordinary time in place
-// for a boss with no record or a recipient of another kind.
-const (
-	heldStamp     = `min(max(h.through_at), 9223372036854775806) + 1`
-	heldAfterNew  = `CASE WHEN ?2 = 'boss' THEN (SELECT ` + heldStamp + ` FROM board_held_acks AS h WHERE h.boss = ?3) END`
-	heldAfterRow  = `CASE WHEN recipient_kind = 'boss' THEN (SELECT ` + heldStamp + ` FROM board_held_acks AS h WHERE h.boss = messages.recipient) END`
-	heldAfterBoss = `(SELECT ` + heldStamp + ` FROM board_held_acks AS h WHERE h.boss = ?2)`
-)
 
 // Send queues body, from `from` to `to`, and returns the queued message. A
 // worker, as recipient or sender, must have a live workers row, or it is
@@ -139,6 +127,11 @@ const (
 // A body is UTF-8 text with no NUL, at most MaxBody bytes (ErrTooLarge).
 // Nothing is sent to the daemon.
 func (s *Store) Send(ctx context.Context, to, from Address, body string, at time.Time) (Message, error) {
+	return s.SendFrom(ctx, to, from, body, at, "", Origin{})
+}
+
+// SendFrom queues a user message with its sending project and optional chosen ID.
+func (s *Store) SendFrom(ctx context.Context, to, from Address, body string, at time.Time, id string, origin Origin) (Message, error) {
 	if err := checkAddress(to, true); err != nil {
 		return Message{}, err
 	}
@@ -152,24 +145,34 @@ func (s *Store) Send(ctx context.Context, to, from Address, body string, at time
 	if err != nil {
 		return Message{}, err
 	}
-	id, err := newULID(at, entropy)
-	if err != nil {
-		return Message{}, err
+	if id == "" {
+		id, err = newULID(at, entropy)
+		if err != nil {
+			return Message{}, err
+		}
+	} else if !ValidMessageID(id) {
+		return Message{}, fmt.Errorf("%w: invalid message ID", ErrInvalid)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Message{}, fmt.Errorf("%w: send: %w", ErrStore, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op once committed
-	project, gen, err := binding(ctx, tx, to)
+	project, gen, err := binding(ctx, tx, to, nil)
 	if err != nil {
 		return Message{}, err
 	}
-	_, senderGen, err := binding(ctx, tx, from)
+	_, senderGen, err := binding(ctx, tx, from, &origin)
 	if err != nil {
 		return Message{}, err
 	}
 	m, err := scanMessage(tx.QueryRowContext(ctx, sendMessage, id, to.Kind, to.ID, project, gen, from.Kind, from.ID, senderGen, body, ns))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrIDConflict
+	}
+	if err == nil && origin.Project != "" {
+		_, err = tx.ExecContext(ctx, "INSERT INTO send_origins (message_id, project) VALUES (?, ?)", id, origin.Project)
+	}
 	if err != nil {
 		return Message{}, fmt.Errorf("%w: send: %w", ErrStore, err)
 	}
@@ -181,18 +184,21 @@ func (s *Store) Send(ctx context.Context, to, from Address, body string, at time
 
 // binding is a worker address's live binding, its project and generation;
 // any other address has none.
-func binding(ctx context.Context, tx *sql.Tx, a Address) (string, sql.NullInt64, error) {
+func binding(ctx context.Context, tx *sql.Tx, a Address, origin *Origin) (string, sql.NullInt64, error) {
 	if a.Kind != KindWorker {
 		return "", sql.NullInt64{}, nil
 	}
-	var project string
+	var project, terminal string
 	var gen int64
-	err := tx.QueryRowContext(ctx, "SELECT project, generation FROM workers WHERE logical_id = ? AND retired_at IS NULL", a.ID).Scan(&project, &gen)
+	err := tx.QueryRowContext(ctx, "SELECT project, generation, terminal_id FROM workers WHERE logical_id = ? AND retired_at IS NULL", a.ID).Scan(&project, &gen, &terminal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", sql.NullInt64{}, fmt.Errorf("%w: %s", ErrNotBound, a.ID)
 	}
 	if err != nil {
 		return "", sql.NullInt64{}, fmt.Errorf("%w: read worker %s: %w", ErrStore, a.ID, err)
+	}
+	if origin != nil && origin.Terminal != "" && (origin.Generation != gen || origin.Terminal != terminal || origin.Project != project) {
+		return "", sql.NullInt64{}, fmt.Errorf("%w: sender changed", ErrNotBound)
 	}
 	return project, sql.NullInt64{Int64: gen, Valid: true}, nil
 }
@@ -249,7 +255,7 @@ func (s *Store) Delivered(ctx context.Context, id string, at time.Time) error {
 // nothing, such as a refusal before herdr wrote a byte: the next claim tries
 // again, and reason says why this one did not.
 func (s *Store) Requeue(ctx context.Context, id, reason string, at time.Time) error {
-	const requeueMessage = `UPDATE messages SET state = 'queued', updated_at = max(?2, created_at, coalesce(` + heldAfterRow + `, ?2)), reason = ?3
+	const requeueMessage = `UPDATE messages SET state = 'queued', updated_at = max(?2, created_at), reason = ?3
 WHERE id = ?1 AND state = 'dispatching'`
 	return s.settle(ctx, id, at, "requeue", requeueMessage, CleanReason(reason))
 }
@@ -370,7 +376,7 @@ RETURNING recipient, sender_kind, sender, sender_generation, body, notice_of`
 	// generation is the one it sent from.
 	sendNotice = `INSERT INTO messages (id, recipient_kind, recipient, project, generation, sender_kind, sender, body, notice_of, created_at, updated_at)
 VALUES (?1, ?2, ?3, CASE ?2 WHEN 'worker' THEN coalesce((SELECT project FROM workers WHERE logical_id = ?3), '') ELSE '' END,
-	?4, 'daemon', ?5, ?6, ?7, ?8, max(?8, coalesce(` + heldAfterNew + `, ?8)))`
+	?4, 'daemon', ?5, ?6, ?7, ?8, ?8)`
 	// noticeFormat is what a sender is told: the message's id, its
 	// recipient, why, and the body to resend.
 	noticeFormat = "[agentisan] message %s to %s may not have been delivered (%s); resend if needed: %s"
@@ -407,7 +413,7 @@ func fail(ctx context.Context, tx *sql.Tx, id, reason string, at time.Time, ns i
 // binding has ended to the boss ?2, at ?3, and returns them.
 const returnToBoss = `UPDATE messages
 SET recipient_kind = 'boss', recipient = ?2, generation = NULL, returned_from = ?1,
-	updated_at = max(?3, created_at, coalesce(` + heldAfterBoss + `, ?3))
+	updated_at = max(?3, created_at)
 WHERE recipient_kind = 'worker' AND recipient = ?1 AND project = ?4 AND state = 'queued'
 	AND NOT EXISTS (SELECT 1 FROM workers AS w WHERE w.logical_id = ?1 AND w.retired_at IS NULL AND w.generation = messages.generation)
 RETURNING ` + messageColumns

@@ -17,8 +17,7 @@ import (
 const releasePlease = "release-please--"
 
 // MaxPRNumber is the largest PR number a list may hold: GraphQL's Int is 32
-// bits, and a GitHub notice's receipt (internal/store/boardnotice.go) holds
-// no more.
+// bits.
 const MaxPRNumber = math.MaxInt32
 
 // oidPattern is a commit oid as GitHub prints it: SHA-1, or SHA-256.

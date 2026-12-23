@@ -413,9 +413,7 @@ type state struct {
 	// workspace is the team's workspace; "" when it has none yet.
 	workspace string
 	model     team.Project
-	rows      []store.Worker
-	// foreign are the ids of every other project's rows, retired or not.
-	foreign []string
+	reserved  []string
 }
 
 // resolver is the team's resolver.
@@ -458,11 +456,13 @@ func (s *Service) stateOf(ctx context.Context, t settings.Team, p *settings.Prof
 	if err != nil {
 		return state{}, fmt.Errorf("read workers: %w", err)
 	}
-	foreign, err := s.Store.OtherProjectsIDs(ctx, t.Project)
+	// Spawn and team up hold each ended id for a full day from its recorded end.
+	cutoff := s.now().Add(-24 * time.Hour)
+	reserved, err := s.Store.ReservedIDs(ctx, t.Project, cutoff)
 	if err != nil {
-		return state{}, fmt.Errorf("read workers: %w", err)
+		return state{}, fmt.Errorf("read reserved ids: %w", err)
 	}
-	st := state{team: t, profile: p, layout: l, rows: rows, foreign: foreign}
+	st := state{team: t, profile: p, layout: l, reserved: reserved}
 	st.workspace, _ = st.resolver().Workspace(l.Workspaces)
 	m := team.Build(l.Layout, st.resolver(), rows)
 	if i := slices.IndexFunc(m.Projects, func(pr team.Project) bool { return pr.Name == t.Project }); i >= 0 {

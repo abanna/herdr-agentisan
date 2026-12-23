@@ -183,11 +183,17 @@ func TestPlanPassesAnEffort(t *testing.T) {
 
 // TestSpawnIDs: the lowest n not taken by one of the team's tab labels, any
 // agent name on the server or a live row; another workspace's tab labels take
-// none. A retired worker's id is reused and its row rebound at the next
-// generation (I1). review launches codex.
+// none. A retired worker's id can return at the next generation (I1) after
+// 24 hours, subject to the same label and name checks. review launches codex.
 func TestSpawnIDs(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, teamConfig)
+	end := time.Date(2026, 12, 17, 23, 30, 0, 123, time.UTC)
+	f.svc.Now = func() time.Time { return end.Add(25 * time.Hour) }
+	for _, id := range []string{"ha-coder-1", "ha-coder-2"} {
+		f.bindRow(t, id, "coder", "old-"+id)
+		require.NoError(t, f.st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: id}, store.StatusRetired, end))
+	}
 	f.h.addTab(f.ws, "ha-coder-1", "", "unknown") // a shell tab still holds the label
 	other := f.h.addWorkspace("elsewhere")
 	f.h.addTab(other, "ha-coder-2", "claude", "idle") // an agent named so on the server
@@ -211,26 +217,38 @@ func TestSpawnIDs(t *testing.T) {
 	cfg := strings.Replace(teamConfig, "workers = 2\nslots = 3", "workers = 2\nslots = 9", 1)
 	g := newFixture(t, cfg)
 	g.h.addTab(g.ws, "ha-coder-1", "", "unknown")
-	_, err = g.st.BindWorker(t.Context(), store.Worker{LogicalID: "ha-coder-2", Provider: "claude", Project: "herdr-agentisan", PaneID: "w99:p1", TerminalID: "term_gone"}, time.Now())
+	g.bindRow(t, "ha-coder-2", "coder", "w99:p1")
+	require.NoError(t, g.st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-2"}, store.StatusRetired, end))
+	req := workforce.SpawnRequest{Group: "coder", Count: 1}
+	g.svc.Now = func() time.Time { return end.Add(24*time.Hour - time.Nanosecond) }
+	res, err = g.svc.Spawn(t.Context(), req)
 	require.NoError(t, err)
-	require.NoError(t, g.st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-2"}, store.StatusRetired, time.Now()))
-	res, err = g.svc.Spawn(t.Context(), workforce.SpawnRequest{Selector: workforce.Selector{Project: "herdr-agentisan"}, Group: "coder", Count: 1})
+	assert.Equal(t, "ha-coder-3", res.Workers[0].ID)
+	assert.Zero(t, g.row(t, "ha-coder-2").Generation)
+
+	g.svc.Now = func() time.Time { return end.Add(24 * time.Hour) }
+	res, err = g.svc.Spawn(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "ha-coder-2", res.Workers[0].ID, "the retired id is the lowest free")
 	assert.Equal(t, int64(1), res.Workers[0].Generation)
 	assert.Equal(t, int64(1), g.row(t, "ha-coder-2").Generation)
 }
 
-// TestSpawnReusesALostID: a lost row's id is free again, rebound at its next
-// generation with the new terminal, unless a tab still carries its label; a
-// live row whose terminal herdr lists nowhere keeps its id, since the team
-// poll may yet re-key it (A35).
-func TestSpawnReusesALostID(t *testing.T) {
+// A lost row keeps its id and inbox until retirement. A live row whose
+// terminal herdr lists nowhere may still be re-keyed by the poll (A35).
+func TestSpawnHoldsLostUntilRetiredAndCooled(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, teamConfig)
+	f := newFixture(t, strings.Replace(teamConfig, "slots = 3", "slots = 9", 1))
+	ctx := t.Context()
+	end := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	f.svc.Now = func() time.Time { return end }
 	f.bindRow(t, "ha-coder-1", "coder", "w10:p99")
 	f.exec(t, "UPDATE workers SET terminal_id = 'term_gone' WHERE logical_id = 'ha-coder-1'")
+	to := store.Address{Kind: store.KindWorker, ID: "ha-coder-1"}
+	msg, err := f.st.Send(ctx, to, store.Address{Kind: store.KindBoss, ID: "ha-boss"}, "held", end.Add(-48*time.Hour))
+	require.NoError(t, err)
 	f.markLost(t, "ha-coder-1")
+	lost := f.row(t, to.ID)
 	f.bindRow(t, "ha-coder-2", "coder", "w10:p98")
 	f.exec(t, "UPDATE workers SET terminal_id = 'term_away' WHERE logical_id = 'ha-coder-2'")
 	f.bindRow(t, "ha-coder-3", "coder", f.h.addTab(f.ws, "ha-coder-3", "", "unknown"))
@@ -241,16 +259,38 @@ func TestSpawnReusesALostID(t *testing.T) {
 
 	res, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 2})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ha-coder-1", "ha-coder-4"}, []string{res.Workers[0].ID, res.Workers[1].ID})
-	assert.Equal(t, int64(1), res.Workers[0].Generation)
-	row := f.row(t, "ha-coder-1")
-	assert.Equal(t, store.StatusActive, row.Status)
-	assert.Equal(t, res.Workers[0].PaneID, row.PaneID)
-	assert.NotEqual(t, "term_gone", row.TerminalID, "bound to its new pane's terminal")
+	require.Len(t, res.Workers, 2)
+	assert.Equal(t, []string{"ha-coder-4", "ha-coder-5"}, []string{res.Workers[0].ID, res.Workers[1].ID})
+	assert.Equal(t, lost, f.row(t, to.ID))
+	held, err := f.st.Message(ctx, msg.ID)
+	require.NoError(t, err)
+	assert.Equal(t, msg, held)
 
 	res, err = f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "qa", Count: 1})
 	require.ErrorIs(t, err, workforce.ErrSlotCap, "the lost worker's agent still holds qa's one slot")
 	assert.Empty(t, res.Workers)
+
+	_, err = f.svc.Retire(ctx, workforce.RetireRequest{Target: to.ID})
+	require.NoError(t, err)
+	req := workforce.SpawnRequest{Group: "coder", Count: 1}
+	res, err = f.svc.Spawn(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "ha-coder-6", res.Workers[0].ID)
+	f.svc.Now = func() time.Time { return end.Add(24*time.Hour + time.Nanosecond) }
+	res, err = f.svc.Spawn(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, to.ID, res.Workers[0].ID)
+	assert.Equal(t, int64(1), res.Workers[0].Generation)
+	assert.NotEqual(t, lost.TerminalID, f.row(t, to.ID).TerminalID)
+}
+
+func TestSpawnRefusesInvalidReservationCutoffBeforeOpening(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	f.svc.Now = func() time.Time { return time.Unix(0, math.MinInt64) }
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1})
+	require.ErrorIs(t, err, store.ErrInvalid)
+	assert.Empty(t, f.h.params("tab.create"))
 }
 
 // TestSpawnRefusals: each refusal is its own sentinel, and nothing opens.

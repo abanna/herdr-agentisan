@@ -545,15 +545,6 @@ cannot re-arm. Alerts depend on samples and do not enforce a token budget.
 
 ## The team board
 
-B0a.1 supplies a pure GitHub notice capture-ID helper and frozen input types,
-B0a.2 the ledger that will admit each notice once (migration 0009),
-B0a.3-totals its running totals (migration 0010), B0a.3-limits its eight
-quotas, and B0a.4 the daemon's notices with store-allocated IDs. All are
-dormant: nothing calls them, and nothing is posted or woken by
-them. Migrations 0009 and 0010 are one-way, so no build holding either is
-installed before the board's activation, the first install being the
-activation build. Board B remains incomplete.
-
 Each team has a board in `state.db`: its workers' posts and the daemon's
 notices. Only the team's boss and the user read it; workers only post. The
 daemon tells who asks from the kernel, by the process that connected, never
@@ -568,6 +559,7 @@ herdr-agentisan board read --all      # the newest posts, newest first, marking 
 herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
 herdr-agentisan board wait            # run in the background: ends at the next post (exit 3 at its timeout, 30 min)
+herdr-agentisan board wait --skip ci_passed,approved  # boss only, still wakes on every turn and soft context notice
 ```
 
 Use `board peek [--after N] [--limit L]` to page through posts without
@@ -688,6 +680,11 @@ After a herdr restart, a lost worker's tab can come back with only a shell.
 message says so and names the tab by its label, in the row's workspace, for
 you to close by hand once you see it holds nothing. Retiring by a pane id
 still closes that pane. Then spawn or `team up` refills the group.
+`worker spawn` and `team up` reserve a lost worker's id until retirement.
+For retired, failed and gone workers, they reserve the id for 24 hours
+from the recorded end. They then pick the lowest available number, still
+skipping the team's tab labels, agent names anywhere on the server, live
+rows and every other project's ids. A reserved id alone takes no slot.
 
 For a shift read-in, set `rules` and `progress` to absolute paths under
 `[projects.P.read_in]` in the plugin's `herdr-agentisan.toml`. Only this
