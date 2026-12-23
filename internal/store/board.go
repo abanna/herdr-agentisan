@@ -61,9 +61,6 @@ type BoardPost struct {
 	Worker  string
 	Body    string
 	At      time.Time
-	// Acked is whether the user acknowledged it (A74): a record of its own,
-	// in board_acks, which reads give it and Post never sets.
-	Acked bool
 }
 
 // BoardRead is one reader's read of a project's board.
@@ -319,11 +316,9 @@ func checkLimit(limit int) error {
 
 // The posts' reads, each with every column scanPosts reads, in its order.
 const (
-	selectUnread = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at,
-	EXISTS (SELECT 1 FROM board_acks a WHERE a.seq = board_posts.seq)
+	selectUnread = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at
 FROM board_posts WHERE project = ? AND seq > ? ORDER BY seq LIMIT ?`
-	selectLatest = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at,
-	EXISTS (SELECT 1 FROM board_acks a WHERE a.seq = board_posts.seq)
+	selectLatest = `SELECT seq, id, project, channel, author_kind, author, kind, subject, worker, body, created_at
 FROM board_posts WHERE project = ? ORDER BY seq DESC LIMIT ?`
 )
 
@@ -333,7 +328,7 @@ func scanPosts(rows *sql.Rows) ([]BoardPost, error) {
 	for rows.Next() {
 		var p BoardPost
 		var ns int64
-		if err := rows.Scan(&p.Seq, &p.ID, &p.Project, &p.Channel, &p.Author.Kind, &p.Author.ID, &p.Kind, &p.Subject, &p.Worker, &p.Body, &ns, &p.Acked); err != nil {
+		if err := rows.Scan(&p.Seq, &p.ID, &p.Project, &p.Channel, &p.Author.Kind, &p.Author.ID, &p.Kind, &p.Subject, &p.Worker, &p.Body, &ns); err != nil {
 			return nil, fmt.Errorf("%w: read a post: %w", ErrStore, err)
 		}
 		p.At = time.Unix(0, ns).UTC()
@@ -558,8 +553,7 @@ WHERE project = ?1 AND seq > (SELECT coalesce(max(seq), 0) FROM board_marks WHER
 // the newest change by its last update, which an appended line moves. A
 // notice of a failed delivery (notice_of) or a returned row (returned_from)
 // is none, whatever it quotes: posted, rowPosts gives it no notices kind. It
-// runs on messages_inbox. PR 3c adds its acknowledgement filter to this
-// WHERE, and the ceilings are then read over the same rows.
+// runs on messages_inbox.
 const pendingHeld = `SELECT count(*), min(created_at),
   min(CASE WHEN sender_kind = 'daemon' AND notice_of = '' AND returned_from = '' AND instr(body, ?2) > 0 THEN created_at END),
   max(CASE WHEN sender_kind = 'daemon' AND notice_of = '' AND returned_from = '' AND instr(body, ?2) > 0 THEN updated_at END)
