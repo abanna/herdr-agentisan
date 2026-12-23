@@ -130,6 +130,44 @@ func TestUpCountsWhatIsThere(t *testing.T) {
 	assert.Equal(t, []string{"ha-coder-3", "ha-qa-1"}, []string{res.Workers[0].ID, res.Workers[1].ID})
 }
 
+// TestUpCountsARecordedWorkerWhereverItsTabIs (#254): a live row's pane takes
+// a slot of its row's type whatever its tab says, so team up opens no worker
+// past the default.
+func TestUpCountsARecordedWorkerWhereverItsTabIs(t *testing.T) {
+	t.Parallel()
+	for name, place := range map[string]func(f *fixture) string{
+		"its tab renamed":                 func(f *fixture) string { return f.h.addTab(f.ws, "notes", "claude", "idle") },
+		"its tab renamed to another type": func(f *fixture) string { return f.h.addTab(f.ws, "ha-qa-9", "claude", "idle") },
+		"in another workspace": func(f *fixture) string {
+			return f.h.addTab(f.h.addWorkspace("elsewhere"), "ha-coder-1", "claude", "idle")
+		},
+		"a split in the boss's tab": func(f *fixture) string { return f.h.addPane(f.boss, "claude", "idle") },
+		"the team's workspace renamed": func(f *fixture) string {
+			f.h.mu.Lock()
+			for _, ws := range f.h.workspaces {
+				ws.label = "renamed"
+			}
+			f.h.mu.Unlock()
+			return f.h.addTab(f.ws, "ha-coder-1", "claude", "idle")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := upFixture(t, teamConfig)
+			pane := place(f)
+			f.h.setPane(pane, func(p *fakePane) { p.name = "ha-coder-1" })
+			f.bindRow(t, "ha-coder-1", "coder", pane)
+
+			res, err := f.svc.Up(t.Context(), workforce.UpRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, workforce.GroupFill{Name: "coder", Workers: 2, Occupied: 1, Spawned: 1}, res.Groups[0])
+			assert.Equal(t, workforce.GroupFill{Name: "qa", Workers: 1, Spawned: 1}, res.Groups[1])
+			require.Len(t, res.Workers, 2)
+			assert.Equal(t, []string{"ha-coder-2", "ha-qa-1"}, []string{res.Workers[0].ID, res.Workers[1].ID})
+		})
+	}
+}
+
 // TestUpLeavesAGroupPastItsDefault: a group the boss spawned past its
 // workers count is left as it is, with nothing spawned there and never a
 // negative count, and the other groups still fill (QA #96 P2).

@@ -1,11 +1,14 @@
 package workforce
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
 )
@@ -17,8 +20,8 @@ type StatusRequest struct {
 
 // Member is one pane of a team: a worker, or one of the boss's panes.
 type Member struct {
-	// ID is the worker's logical id: its row's, else its tab's label (a
-	// tabs team), else its pane id.
+	// ID is the worker's logical id: its row's, else its tab's label when
+	// Retire takes this pane by it (retireLabel), else its pane id.
 	ID string `json:"id"`
 	// Recorded is true when a live workers row binds the pane.
 	Recorded bool   `json:"recorded"`
@@ -129,7 +132,7 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 	if err != nil {
 		return StatusResult{}, fmt.Errorf("read workers: %w", err)
 	}
-	m := team.Build(l.Layout, l.resolver(t), rows)
+	m := team.Build(l.Layout, recorded{l.resolver(t), rows}, rows)
 	var pr team.Project
 	if i := slices.IndexFunc(m.Projects, func(p team.Project) bool { return p.Name == t.Project }); i >= 0 {
 		pr = m.Projects[i]
@@ -139,7 +142,7 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 		out.Workspaces = []string{}
 	}
 	for _, w := range pr.Boss {
-		out.Boss = append(out.Boss, s.member(w, layout{}, nil))
+		out.Boss = append(out.Boss, s.member(w, nil))
 	}
 	found := map[string]team.Group{}
 	for _, g := range pr.Groups {
@@ -161,7 +164,11 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 			g.Targets = append(g.Targets, tg.WorkspaceID)
 		}
 		for _, w := range found[name].Workers {
-			g.Members = append(g.Members, s.member(w, l, rows))
+			mem := s.member(w, rows)
+			if !w.Bound {
+				mem.ID = cmp.Or(s.retireLabel(ctx, w.Pane, teams, l, rows), mem.ID)
+			}
+			g.Members = append(g.Members, mem)
 		}
 		out.Groups = append(out.Groups, g)
 	}
@@ -184,9 +191,25 @@ func unbound(project string, l layout, rows []store.Worker) []UnboundWorker {
 	return out
 }
 
-// member reports one worker of the model, named by its tab's label in l
-// when no row binds it, with the provider its row among rows records.
-func (s *Service) member(w team.Worker, l layout, rows []store.Worker) Member {
+// retireLabel is the tab label Retire takes pane p by, "" when it takes
+// another pane, or none, by it: a row has the id, ended or not, or a recorded
+// worker is in the tab (#254). A row it cannot read is "" too, since a pane id
+// always names its pane.
+func (s *Service) retireLabel(ctx context.Context, p team.Pane, teams []settings.Team, l layout, rows []store.Worker) string {
+	label := l.tabLabel(p.TabID)
+	pane, ok := workerPane(label, teams, l)
+	if _, held := boundInTab(p.TabID, l, team.Bindings(rows)); !ok || held || pane.PaneID != p.ID {
+		return ""
+	}
+	if _, err := s.Store.WorkerRow(ctx, label); !errors.Is(err, store.ErrNoWorker) {
+		return ""
+	}
+	return label
+}
+
+// member reports one worker of the model, with the provider its row among
+// rows records.
+func (s *Service) member(w team.Worker, rows []store.Worker) Member {
 	m := Member{
 		ID: w.ID, Recorded: w.Bound, PaneID: w.Pane.ID, Agent: w.Pane.Agent, Status: string(w.Pane.Status),
 		Item: w.Pane.Item, Stage: w.Pane.Stage,
@@ -194,13 +217,6 @@ func (s *Service) member(w team.Worker, l layout, rows []store.Worker) Member {
 	if i := slices.IndexFunc(rows, func(r store.Worker) bool { return w.Bound && r.LogicalID == w.ID }); i >= 0 {
 		m.Provider = rows[i].Provider
 		m.Generation = new(rows[i].Generation)
-	}
-	if !w.Bound {
-		if p, ok := l.pane(w.Pane.ID); ok {
-			if label := l.tabLabel(p.TabID); label != "" {
-				m.ID = label
-			}
-		}
 	}
 	// The poll's last starts gate it as they gate the snapshot's (A61).
 	if n, ok := team.ParseCtx(team.CurrentCtx(w.Pane, s.Starts.Start(w.Pane.ID, w.Pane.TerminalID))); ok {
@@ -276,7 +292,7 @@ func (s *Service) WorkerCtx(ctx context.Context, caller string) (WorkerCtxResult
 	if err := s.provePane(ctx, pane); err != nil {
 		return res, err
 	}
-	res.Ctx = s.member(worker, l, rows).Ctx
+	res.Ctx = s.member(worker, rows).Ctx
 	var window int64
 	if res.Ctx != nil {
 		window = worker.Pane.CtxWindow
