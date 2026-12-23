@@ -21,6 +21,13 @@ import (
 // reply, as the daemon's back op would, and passes on each request line.
 func fakeDaemon(t *testing.T, e daemonEnv, reply string) <-chan string {
 	t.Helper()
+	return fakeDaemonWith(t, e, func(string) string { return reply })
+}
+
+// fakeDaemonWith is fakeDaemon answering each request with what reply says;
+// for "" it hangs up without an answer.
+func fakeDaemonWith(t *testing.T, e daemonEnv, reply func(request string) string) <-chan string {
+	t.Helper()
 	p, err := daemon.PathsFor(e.stateDir, e.herdrSock)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(p.Dir, 0o700))
@@ -41,7 +48,9 @@ func fakeDaemon(t *testing.T, e daemonEnv, reply string) <-chan string {
 			}
 			line, _ := bufio.NewReader(conn).ReadString('\n')
 			got <- line
-			_, _ = conn.Write([]byte(reply + "\n"))
+			if answer := reply(line); answer != "" {
+				_, _ = conn.Write([]byte(answer + "\n"))
+			}
 			_ = conn.Close()
 		}
 	}()

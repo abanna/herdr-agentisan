@@ -86,7 +86,7 @@ func TestBoardOpsPlaceTheCallerByTheKernel(t *testing.T) {
 		seen = append(seen, p)
 		return theBoss, nil
 	})
-	_, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	_, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
 	mu.Lock()
 	defer mu.Unlock()
@@ -94,8 +94,9 @@ func TestBoardOpsPlaceTheCallerByTheKernel(t *testing.T) {
 	assert.Equal(t, daemon.Peer{PID: os.Getpid(), UID: uint32(os.Getuid()), Known: true}, seen[0]) //nolint:gosec // G115: a test's uid fits
 }
 
-// TestBoardRead (A60): the boss's read is its unread posts, oldest first,
-// moving its mark; --all is the newest, newest first, moving none; a caller
+// TestBoardRead (A60, A81): the boss's read is its unread posts, oldest first,
+// and board.seen then moves its mark past them; --all is the newest, newest
+// first, moving none; a caller
 // placed nowhere is refused, and a bad limit too.
 func TestBoardRead(t *testing.T) {
 	t.Parallel()
@@ -106,7 +107,7 @@ func TestBoardRead(t *testing.T) {
 	boardPost(t, st, "web", "not ha's")
 	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
 
-	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{Limit: 2})
+	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{Limit: 2})
 	require.NoError(t, err)
 	assert.Equal(t, "ha", got.Project)
 	assert.Equal(t, store.ReaderBoss, got.Reader)
@@ -114,13 +115,16 @@ func TestBoardRead(t *testing.T) {
 	assert.Equal(t, "one", got.Posts[0].Body)
 	assert.Equal(t, daemon.BoardPostView{Seq: got.Posts[1].Seq, ID: got.Posts[1].ID, Channel: "team", AuthorKind: "worker", Author: "ha-coder-1", Kind: "post", Body: "two", At: boardNow}, got.Posts[1])
 	assert.Equal(t, 1, got.More)
-	assert.Equal(t, got.Posts[1].Seq, got.Mark)
+	assert.Zero(t, got.Mark, "the mark before the read")
 	assert.Equal(t, got.Posts[1].Seq+1, got.Newest)
+	seen, err := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardSeen, daemon.BoardSeenRequest{Upto: got.Posts[1].Seq, BossProject: &got.Project})
+	require.NoError(t, err)
+	assert.Equal(t, got.Posts[1].Seq, seen.Mark)
 
-	got, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	got, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
 	assert.Len(t, got.Posts, 1, "the default limit takes the rest")
-	assert.Equal(t, got.Newest, got.Mark)
+	assert.Equal(t, seen.Mark, got.Mark)
 
 	all, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{All: true, Limit: 2})
 	require.NoError(t, err)
@@ -130,21 +134,37 @@ func TestBoardRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, user.Unread, "the boss's reads leave the user's mark")
 
-	_, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{Limit: store.MaxBoardRead + 1})
+	_, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{All: true, Limit: store.MaxBoardRead + 1})
 	assert.Equal(t, "bad_request", refusedWith(t, err))
-	_, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, map[string]any{"reader": "boss"})
+	_, err = boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, map[string]any{"all": true, "reader": "boss"})
 	assert.Equal(t, "bad_request", refusedWith(t, err), "the request cannot say who reads")
 
 	refused, _, _ := daemon.ServeBoard(t, shortDir(t), st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
 		return daemon.BoardCaller{}, daemon.ErrNotAllowed
 	})
-	_, err = boardOp[daemon.BoardReadResult](t, refused, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	_, err = boardOp[daemon.BoardReadResult](t, refused, daemon.OpBoardRead, daemon.BoardReadRequest{All: true})
 	assert.Equal(t, "not_allowed", refusedWith(t, err))
 	cannot, _, _ := daemon.ServeBoard(t, shortDir(t), st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
 		return daemon.BoardCaller{}, daemon.ErrCannotPlace
 	})
-	_, err = boardOp[daemon.BoardReadResult](t, cannot, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	_, err = boardOp[daemon.BoardReadResult](t, cannot, daemon.OpBoardRead, daemon.BoardReadRequest{All: true})
 	assert.Equal(t, "herdr_failed", refusedWith(t, err))
+}
+
+// TestBoardReadWithoutAllIsRefused (A81, #271): board.read without all, an
+// older command's consuming read, is refused whoever asks, and marks nothing.
+func TestBoardReadWithoutAllIsRefused(t *testing.T) {
+	t.Parallel()
+	st, socket, who, _ := peekBoard(t)
+	for _, caller := range []*daemon.BoardCaller{&theBoss, &theUser, nil} {
+		who.Store(caller)
+		for _, args := range []string{`{}`, `{"limit":2}`, `{"all":false}`} {
+			_, err := daemon.Workforce(t.Context(), socket, daemon.OpBoardRead, json.RawMessage(args))
+			require.Error(t, err, args)
+			assert.Equal(t, "bad_request", refusedWith(t, err), args)
+		}
+	}
+	assert.Equal(t, [2]int64{0, 0}, marksOf(t, st), "marks nothing")
 }
 
 // TestBoardSeen (A60): board.seen moves the caller's own mark to what it
@@ -184,6 +204,61 @@ func TestBoardSeen(t *testing.T) {
 	boss, err = st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
 	require.NoError(t, err)
 	assert.Equal(t, 2, boss.Unread, "a refused caller moves nothing")
+}
+
+// TestBoardSeenMarksOnlyTheReaderNamed (A81, #271): the caller's place can
+// change between the read and its mark. board.seen names the reader and the
+// project the page was printed for, and moves a mark only when the caller is
+// still placed as exactly that; otherwise it is refused and no mark moves.
+func TestBoardSeenMarksOnlyTheReaderNamed(t *testing.T) {
+	t.Parallel()
+	webBoss, webUser := theBoss, theUser
+	webBoss.Project, webUser.Project = "web", "web"
+	readers := map[string]*daemon.BoardCaller{"ha's boss": &theBoss, "ha's user": &theUser, "web's boss": &webBoss, "web's user": &webUser, "a worker": nil}
+	for from, printed := range readers {
+		if printed == nil {
+			continue // a worker is shown no page
+		}
+		for to, placed := range readers {
+			t.Run(from+" then "+to, func(t *testing.T) {
+				t.Parallel()
+				st, socket, who, _ := peekBoard(t)
+				marks := func() map[string]int64 {
+					out := map[string]int64{}
+					for name, r := range readers {
+						if r != nil {
+							s, err := st.BoardStatus(t.Context(), r.Project, r.Reader)
+							require.NoError(t, err)
+							out[name] = s.Mark
+						}
+					}
+					return out
+				}
+				want := marks()
+				who.Store(printed)
+				page, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
+				require.NoError(t, err)
+				last := page.Posts[len(page.Posts)-1].Seq
+				who.Store(placed)
+				_, err = daemon.Workforce(t.Context(), socket, daemon.OpBoardSeen, seenArgs(page, last))
+				if from == to {
+					require.NoError(t, err)
+					want[from] = last
+				} else {
+					assert.Error(t, err)
+				}
+				assert.Equal(t, want, marks())
+				if err != nil {
+					assert.Equal(t, "not_allowed", refusedWith(t, err))
+				}
+			})
+		}
+	}
+}
+
+// seenArgs is the board.seen that board read sends once it printed page.
+func seenArgs(page daemon.BoardReadResult, upto int64) map[string]any {
+	return map[string]any{"upto": upto, page.Reader + "_project": page.Project}
 }
 
 // TestBoardWait (A60): a wait answers at once when a post is past its mark,
@@ -235,7 +310,7 @@ func TestBoardWait(t *testing.T) {
 	got, err := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Minute})
 	require.NoError(t, err, "an unread post answers at once")
 	assert.Equal(t, 1, got.Unread)
-	_, err = st.ReadBoard(t.Context(), "ha", store.ReaderBoss, 10)
+	_, err = st.MarkSeen(t.Context(), "ha", store.ReaderBoss, p.Seq)
 	require.NoError(t, err)
 	got, err = boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: 50 * time.Millisecond})
 	require.NoError(t, err)
@@ -533,26 +608,26 @@ func TestBoardWaitsNeverStack(t *testing.T) {
 	_ = d
 }
 
-// TestBoardReadAsTheUser (A60, QA #133 F4): the dashboard reads through
-// board.read as the user, with its own mark: the boss's read left the user's
-// posts unread, and the user's read moves only the user's mark.
+// TestBoardReadAsTheUser (A60, A81, QA #133 F4): the user reads with its own
+// mark: the boss's read left the user's posts unread, and marking the user's
+// read moves only the user's mark.
 func TestBoardReadAsTheUser(t *testing.T) {
 	t.Parallel()
 	st := boardStore(t)
 	boardPost(t, st, "ha", "one")
-	boardPost(t, st, "ha", "two")
-	_, err := st.ReadBoard(t.Context(), "ha", store.ReaderBoss, 10)
+	two := boardPost(t, st, "ha", "two")
+	_, err := st.MarkSeen(t.Context(), "ha", store.ReaderBoss, two.Seq-1)
 	require.NoError(t, err)
 	socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theUser))
 
-	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, store.ReaderUser, got.Reader)
 	assert.Len(t, got.Posts, 2, "the boss's read left the user's two unread")
-	user, err := st.BoardStatus(t.Context(), "ha", store.ReaderUser)
+	user, err := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardSeen, daemon.BoardSeenRequest{Upto: two.Seq})
 	require.NoError(t, err)
 	assert.Zero(t, user.Unread)
-	assert.Equal(t, got.Newest, user.Mark)
+	assert.Equal(t, [2]int64{two.Seq - 1, two.Seq}, marksOf(t, st), "the user's read leaves the boss's mark")
 }
 
 // TestBoardWaitIsOnTheCallersTeam (A60, QA #133 F4): a wait answers a post on
@@ -675,7 +750,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 		_, err := daemon.Workforce(t.Context(), socket, "board.peek", json.RawMessage(bad))
 		assert.Equal(t, "bad_request", refusedWith(t, err), bad)
 	}
-	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
 	require.Len(t, read.Posts, 1)
 	assert.Equal(t, p.Seq, read.Posts[0].Seq)
@@ -770,7 +845,7 @@ func TestFilteredWaitPreservesReview(t *testing.T) {
 	plain, err := boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, 1, plain.Unread)
-	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+	read, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, got.Posts, read.Posts)
 }

@@ -110,7 +110,7 @@ func TestBoardOpsOnTheRealDaemon(t *testing.T) {
 	require.True(t, r.OK, "%+v", r.Error)
 
 	forged := []string{
-		`{"v":1,"op":"board.read","args":{}}`,
+		`{"v":1,"op":"board.peek","args":{}}`,
 		`{"v":1,"op":"board.read","args":{"all":true,"limit":200}}`,
 		`{"v":1,"op":"board.wait","args":{"after":0,"timeout":5000000000}}`,
 		`{"v":1,"op":"board.read","args":{"reader":"boss","caller_pane":"w14:p1","worker":"ha-boss","project":"ha"}}`,
@@ -139,14 +139,18 @@ func TestBoardOpsOnTheRealDaemon(t *testing.T) {
 	}
 
 	place(map[string]uint32{"w14:p1": pid})
-	r = decodeReply(t, askLine(t, sock, `{"v":1,"op":"board.read","args":{}}`))
+	r = decodeReply(t, askLine(t, sock, `{"v":1,"op":"board.peek","args":{}}`))
 	require.True(t, r.OK, "%+v", r.Error)
 	assert.Contains(t, string(r.Data), marker)
 	assert.Contains(t, string(r.Data), `"reader":"boss"`)
 	assert.Contains(t, string(r.Data), `"project":"ha"`)
+	var page daemon.BoardReadResult
+	require.NoError(t, json.Unmarshal(r.Data, &page))
+	r = decodeReply(t, askLine(t, sock, fmt.Sprintf(`{"v":1,"op":"board.seen","args":{"upto":%d,"boss_project":"ha"}}`, page.Newest)))
+	require.True(t, r.OK, "%+v", r.Error)
 	r = decodeReply(t, askLine(t, sock, `{"v":1,"op":"board.wait","args":{"timeout":5000000000}}`))
 	require.True(t, r.OK, "%+v", r.Error)
-	assert.Contains(t, string(r.Data), `"timed_out":true`, "the read marked every post, so the wait times out")
+	assert.Contains(t, string(r.Data), `"timed_out":true`, "every post is marked, so the wait times out")
 }
 
 // TestBoardReadsAsTheBossInAnyPaneOfTheBossTab (A60, QA #133 F0): for a tabs
