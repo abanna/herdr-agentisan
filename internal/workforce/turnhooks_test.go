@@ -295,11 +295,13 @@ func TestSpawnGivesCodexNoTurnHooksPlugin(t *testing.T) {
 
 // TestUpWarnsOfCodexHooks: team up fills a Codex group too, and warns, never
 // refusing, of its ctx hooks and its turn hooks when either is missing,
-// as a spawn does (A42, A43). A check that fails is said; a fill with no
-// Codex asks nothing (NERD-5507).
+// as a spawn does (A42, A43). A group's own warning comes first, then the
+// machine's: a Claude group left without the plugin's hooks before Codex's.
+// A check that fails is said; a fill with no Codex asks nothing (NERD-5507).
 func TestUpWarnsOfCodexHooks(t *testing.T) {
 	t.Parallel()
 	config := strings.Replace(teamConfig, "groups.review]\nworkers = 0", "groups.review]\nworkers = 1", 1)
+	ownSettings := strings.Replace(config, "[projects.herdr-agentisan.groups.coder]\n", "[projects.herdr-agentisan.groups.coder]\nagent = { command = [\"claude\", \"--settings\", \"x\"] }\n", 1)
 	for name, tc := range map[string]struct {
 		config          string
 		ctx, turned     bool
@@ -313,10 +315,14 @@ func TestUpWarnsOfCodexHooks(t *testing.T) {
 		"no Codex group":     {config: teamConfig, workers: 3},
 		"turn hooks missing": {config: config, ctx: true, want: []string{"Codex's turn hooks are not installed"}},
 		"both installed":     {config: config, ctx: true, turned: true},
+		"and the coders' own --settings": {config: ownSettings, want: []string{
+			"coder's agent command passes a --settings of its own", "Codex's ctx hooks are not installed", "Codex's turn hooks are not installed",
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := upFixture(t, tc.config)
+			f.svc.Debugger.Root = t.TempDir() // a checkout without the Claude plugin
 			asked := 0
 			f.svc.CodexHooks = func() (bool, error) { asked++; return tc.ctx, tc.ctxErr }
 			f.svc.CodexTurnHooks = func() (bool, error) { asked++; return tc.turned, tc.turnErr }

@@ -144,7 +144,7 @@ delivery = "typed"
 # with a --settings of its own keeps it, and takes the turn hooks spawn passes
 # every other Claude worker from claude-plugin/ in the plugin's checkout, as
 # --plugin-dir, since Claude Code applies only one --settings; without those
-# files it starts with no turn hooks, and spawn warns of it (A42). The
+# files it starts with no turn hooks, and spawn warns of it (A84). The
 # debugger runs the plugin's read-only launch (docs/debugger.md, [debugger] below), whose one --settings carries the turn
 # hooks: its group sets a model only, never a command, and [agent]'s command
 # never applies to it.

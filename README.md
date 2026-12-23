@@ -679,8 +679,9 @@ after a `daemon-restart`. A worker whose row no pane is bound to, such as one
 lost after a herdr live handoff, is listed under `unbound` (ADR-001 A35).
 A recorded worker takes a slot of its own group wherever its tab is. A pane
 no row binds is listed by its tab's label only when `worker retire` takes it
-by that label, else by its pane id. `worker retire` refuses the label of a
-tab that holds a recorded worker (`unknown_worker`) (ADR-001 A83).
+by that label, else by its pane id. `worker retire` takes a worker's id first,
+live or ended; it refuses a tab label that is no worker's id
+(`unknown_worker`) when that tab holds a recorded worker (ADR-001 A83).
 A project renamed in the config while its workers run no longer counts them, so
 `team up` can open more: retire them before the rename.
 Compare `id` and `generation` with the spawn receipt to spot a reused id.
