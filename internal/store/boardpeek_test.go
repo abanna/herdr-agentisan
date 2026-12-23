@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"sync"
 	"testing"
 
@@ -122,4 +123,24 @@ func TestPeekBoardPageAndMarkAreOneSnapshot(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// TestPeekBoardWaitsOnNoWriter (#310): a peek is a read, so it answers while
+// another connection holds the write lock, and so never takes that lock from
+// a daemon about to post.
+func TestPeekBoardWaitsOnNoWriter(t *testing.T) {
+	t.Parallel()
+	path := dbPath(t)
+	s := open(t, path)
+	post(t, s, teamPost("ha", "w", "one"))
+	writer, err := sql.Open("sqlite", path+"?_txlock=immediate")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	held, err := writer.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer held.Rollback() //nolint:errcheck // releases the lock; nothing to keep
+
+	posts, err := newestPosts(t, s, "ha", 1)
+	require.NoError(t, err, "a peek needs no write lock")
+	assert.Equal(t, []string{"one"}, bodies(posts))
 }

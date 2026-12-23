@@ -387,7 +387,7 @@ func (s *Store) PeekBoard(ctx context.Context, project, reader string, after *in
 	if after != nil && (newest || *after < 0) {
 		return BoardPage{}, fmt.Errorf("%w: a peek after %d, newest %t", ErrInvalid, *after, newest)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true}) // no write lock (#310)
 	if err != nil {
 		return BoardPage{}, fmt.Errorf("%w: peek at %q's board: %w", ErrStore, project, err)
 	}

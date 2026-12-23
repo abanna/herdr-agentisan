@@ -140,7 +140,7 @@ func failed(what string, err error) error {
 // user_version bump, so a failure leaves the database at the last migration
 // that succeeded.
 //
-// The version is read inside that transaction, never before it: the store's
+// The version is read inside that transaction, never before it: migration
 // transactions are BEGIN IMMEDIATE, so the read happens under the write lock,
 // and an opener racing this one on the same file sees every migration the
 // other committed and does not run it again.
