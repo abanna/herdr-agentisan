@@ -584,8 +584,9 @@ PageUp/PageDown by page, and Home/End reach its beginning/end. Escape closes
 help, then the expansion, then the panel. Closing returns to the overview or group view you opened it from.
 The `board N` badge in the header and tab bar counts the user's unread posts.
 The panel reads at most 200 newest posts every 3 seconds while open, and
-marks through the newest post under its filter. With team-only on, that
-passes older hidden daemon posts too; newer hidden daemon posts stay unread.
+marks through the newest post it draws under its filter: nothing while no post
+row fits or the help is open. With team-only on, that passes older hidden daemon
+posts too; newer hidden daemon posts stay unread.
 
 ## The debugger
 
