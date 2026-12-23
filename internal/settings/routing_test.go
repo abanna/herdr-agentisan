@@ -336,7 +336,7 @@ func TestRoutingOffKeepsTheModelKeys(t *testing.T) {
 // Load never checked is refused, not decided by.
 func TestResolvedPolicy(t *testing.T) {
 	t.Parallel()
-	res, err := loadRouting(t, "[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-6\"\n", "", nil, false)
+	res, err := loadRouting(t, "[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-5\"\n", "", nil, false)
 	require.NoError(t, err)
 	p, err := res.Policy()
 	require.NoError(t, err)
@@ -360,7 +360,7 @@ func TestResolvedPolicy(t *testing.T) {
 // whose facts and overrides are in that version.
 func TestProfilePolicyIsTheResolvedOne(t *testing.T) {
 	t.Parallel()
-	res, err := loadRouting(t, "[routing]\nenabled = true\n[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-6\"\nefforts = [\"high\", \"max\"]\n[routing.overrides]\nresearcher = \"claude_small\"\n", "", nil, true)
+	res, err := loadRouting(t, "[routing]\nenabled = true\n[routing.bindings.claude_mid]\nmodel_id = \"claude-sonnet-5-5\"\nefforts = [\"high\", \"max\"]\n[routing.overrides]\nresearcher = \"claude_small\"\n", "", nil, true)
 	require.NoError(t, err)
 	resolved, err := res.Policy()
 	require.NoError(t, err)

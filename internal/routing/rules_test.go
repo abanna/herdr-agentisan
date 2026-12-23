@@ -186,7 +186,7 @@ func TestPolicyVersion(t *testing.T) {
 	assert.Equal(t, base, policy(t, routing.Deployment{}).Version(), "the same deployment, the same version")
 	for name, d := range map[string]routing.Deployment{
 		"routing on":      {Enabled: true},
-		"a new model id":  {Bindings: map[string]routing.Facts{"claude_mid": {ModelID: new("claude-sonnet-5-6")}}},
+		"a new model id":  {Bindings: map[string]routing.Facts{"claude_mid": {ModelID: new("claude-sonnet-5-5")}}},
 		"a binding off":   {Bindings: map[string]routing.Facts{"claude_mid": {Enabled: new(false)}}},
 		"a user override": {Overrides: map[string]routing.RoleOverride{"coder": {"claude_strong"}}},
 	} {
