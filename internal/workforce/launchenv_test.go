@@ -59,6 +59,7 @@ func TestSpawnTurnsOffTheAgentsViewAndSuggestionsForClaude(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, tc.config)
+			f.svc.Debugger = checkout(t) // for the turn hooks' plugin
 			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: tc.group, Count: 1})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, tabEnv(t, f, "tab.create", tc.id))

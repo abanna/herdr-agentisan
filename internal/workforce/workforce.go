@@ -134,7 +134,8 @@ type Service struct {
 	// Debugger is what a debugger worker's launch names besides the
 	// project's repo, the config dir and the env file it names (A32): the
 	// plugin's checkout and binary, and the daemon's directory. Without a
-	// checkout and a binary, a debugger spawn is refused.
+	// checkout and a binary, a debugger spawn is refused. The checkout also
+	// holds the Claude plugin of a command with its own --settings (#239).
 	Debugger debugger.Launch
 	// Routed records each routing decision a spawn opens workers on,
 	// applied or not (A50); nil records nothing. The daemon sends it as a

@@ -280,14 +280,14 @@ func (s *Service) warnings(ws []opened) []string {
 
 // settingsWarnings warns once for each group whose Claude workers start
 // without the turn hooks, since their command passes a --settings of its own
-// (A42): the worker runs, but reports its item and stage only through hooks
-// the user installed.
+// and the plugin's checkout lacks the Claude plugin (A42, #239): the worker
+// runs, but reports its item and stage only through hooks the user installed.
 func settingsWarnings(ws []opened) []string {
 	var groups, out []string
 	for _, w := range ws {
-		if w.launch.ownSettings && !slices.Contains(groups, w.group) {
+		if w.launch.noHooks != nil && !slices.Contains(groups, w.group) {
 			groups = append(groups, w.group)
-			out = append(out, fmt.Sprintf("%s's agent command passes a --settings of its own, and Claude Code applies only one, so its workers start without the turn hooks: each reports its item and stage only through hooks you installed", w.group))
+			out = append(out, fmt.Sprintf("%s's agent command passes a --settings of its own, so its turn hooks come from the plugin's checkout, which cannot give them: %v: its workers will not report their item and stage, unless you installed the turn hooks yourself; restart the daemon from a complete checkout of the plugin", w.group, w.launch.noHooks))
 		}
 	}
 	return out
@@ -372,6 +372,7 @@ func (s *Service) planAndOpen(ctx context.Context, sel Selector, planFn func(sta
 	if err != nil {
 		return nil, st, err
 	}
+	s.addTurnHooksPlugin(plans)
 	out := make([]opened, 0, len(plans))
 	for _, p := range plans {
 		o, left, err := s.open(ctx, &st, p)
@@ -534,12 +535,14 @@ const noUpdateCheck = "check_for_update_on_startup=false"
 // launch is how one worker's agent is started: herdr's kind, which picks its
 // executable, the arguments after it, and what its tab's shell is given
 // besides the worker's id. ownSettings reports a Claude command that passes
-// a --settings of its own, so the launch has no turn hooks.
+// a --settings of its own, so its turn hooks come from the Claude plugin;
+// noHooks is why it has none after all.
 type launch struct {
 	kind        string
 	args        []string
 	env         map[string]string
 	ownSettings bool
+	noHooks     error
 }
 
 // A Claude worker's tab sets Claude Code's agents view off, so a left arrow
@@ -567,12 +570,39 @@ const turnHooks = `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","co
 // passesSettings reports whether a Claude command's arguments pass
 // --settings, as --settings x or --settings=x; Claude matches a long flag
 // whole (A53). Any argument that reads as one counts, a flag's value or a
-// prompt included: a launch then goes without the turn hooks, and never has
-// two.
+// prompt included: a launch then takes the turn hooks from the plugin
+// (addTurnHooksPlugin), and never has two.
 func passesSettings(args []string) bool {
 	return slices.ContainsFunc(args, func(a string) bool {
 		return a == settingsFlag || strings.HasPrefix(a, settingsFlag+"=")
 	})
+}
+
+// addTurnHooksPlugin gives each launch that passes its own --settings A42's
+// turn hooks from the Claude plugin in the plugin's checkout: Claude Code runs
+// a --plugin-dir's hooks beside that --settings, whose hooks and permissions
+// it keeps (Claude Code 2.1.356, #239). A checkout without the plugin's files
+// leaves the launch as it is, with why in noHooks, which spawn warns of.
+func (s *Service) addTurnHooksPlugin(plans []planned) {
+	dir := filepath.Join(s.Debugger.Root, "claude-plugin")
+	for i := range plans {
+		p := &plans[i]
+		if !p.launch.ownSettings {
+			continue
+		}
+		_, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json"))
+		if err == nil {
+			_, err = os.Stat(filepath.Join(dir, "hooks", "hooks.json"))
+		}
+		if !filepath.IsAbs(dir) {
+			err = fmt.Errorf("%q is not an absolute path", dir)
+		}
+		if err != nil {
+			p.launch.noHooks = err
+			continue
+		}
+		p.launch.args = append(p.launch.args, "--plugin-dir", dir)
+	}
 }
 
 // withTurnHooks is the debugger's launch args with A42's turn hooks put into
@@ -633,7 +663,7 @@ var effortPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 // absent, its type's sandbox for a Codex whose command chooses none (A59),
 // c's model and effort, for Codex the update check turned off, and, for Claude
 // only, --name with the id (herdr names a Codex), then the turn hooks as --settings, unless the command passes its
-// own; the debugger's go into its launch's one --settings object instead
+// own (addTurnHooksPlugin); the debugger's go into its launch's one --settings object instead
 // (withTurnHooks). A debugger's tab also gets its launch's environment, and
 // every Claude worker's the two switches above.
 func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger.Command) ([]planned, error) {
@@ -685,8 +715,8 @@ func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger
 		}
 		env[disableAgentViewEnv], env[promptSuggestionEnv] = "1", "0"
 	}
-	// own is a command passing a --settings of the user's, which starts
-	// without the turn hooks; the debugger's is the plugin's fence, which
+	// own is a command passing a --settings of the user's, which takes the
+	// turn hooks from the plugin; the debugger's is the plugin's fence, which
 	// carries them already.
 	hooked := typ == settings.DebuggerType
 	own := kind == claudeKind && !hooked && passesSettings(agent.Command[1:])
