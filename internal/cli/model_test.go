@@ -27,7 +27,7 @@ func TestReportStatuslinePushesTheModel(t *testing.T) {
 		notLogs []string
 	}{
 		"beside ctx": {
-			stdin: `{"model":{"id":"claude-opus-5-5","display_name":"Opus"},"context_window":{"used_percentage":42.6}}`,
+			stdin: `{"model":{"id":"claude-opus-5-5","display_name":"Opus"},"context_window":{"used_percentage":42.6,"context_window_size":1000000}}`,
 			ctx:   "43", logs: []string{`"ctx":43`, `"model":"claude-opus-5-5"`},
 		},
 		"alone": {
@@ -61,6 +61,13 @@ func TestReportStatuslinePushesTheModel(t *testing.T) {
 			assert.Equal(t, tc.ctx, ctx)
 			_, hasCtxAt := params.Tokens[report.CtxAtKey]
 			assert.Equal(t, hasCtx, hasCtxAt, "ctx_at rides ctx, and a model alone sets none (A61)")
+			if hasCtx {
+				assert.Equal(t, "1000000", params.Tokens["ctx_window"])
+				assert.Equal(t, params.Tokens[report.CtxAtKey], params.Tokens["ctx_window_at"])
+			} else {
+				assert.Contains(t, params.Tokens, "ctx_window")
+				assert.Empty(t, params.Tokens["ctx_window"])
+			}
 			at, ok := report.ParseModelAt(params.Tokens[report.ModelAtKey])
 			require.True(t, ok, "model_at is Unix milliseconds")
 			assert.False(t, at.Before(before.Truncate(time.Millisecond)), "stamped by the command's own clock")

@@ -32,6 +32,17 @@ message from a plain pane cannot be answered by name.
 - **Refused as `bad_request`** (per herdr-agentisan's docs): an empty body, a
   body with a NUL, a body that is not UTF-8.
 
+## Keep an ID before sending
+
+Run `herdr-agentisan message new-id` and record the successful `data.id`
+with the order before `herdr-agentisan send --message-id <id> -- <to> <body|->`.
+After a lost answer, use `herdr-agentisan message status <id>` on the same
+server. The sender or its sending team's boss can check the parties, route,
+state, prompt attempts and last reason. Check `returned_from` for a return.
+A read can race the send. An unavailable row, conflict, missing ID or
+uncertain ownership leaves the order unresolved. Report it to the user.
+Never repeat the send. Give each separately authorized order a fresh ID.
+
 ## Delivery
 
 `send` answers with a queue receipt, `{"ok":true,"data":{"id":…,"state":"queued",…}}`:
@@ -69,6 +80,6 @@ only): it shows whether a turn is running, not which message started it.
 
 ## From a script
 
-From a script use `herdr-agentisan send -- <logical-id> '<body>'`, or pass `-`
+From a script save the ID first and use `herdr-agentisan send --message-id "$id" -- <logical-id> '<body>'`, or pass `-`
 and supply the body on stdin. On an unknown outcome follow the same rule: do not
 resend.

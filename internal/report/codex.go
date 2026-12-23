@@ -30,6 +30,7 @@ const (
 	// codexBaselineTokens is Codex's BASELINE_TOKENS: context the TUI counts
 	// as always in use, taken off both the window and the usage.
 	codexBaselineTokens = 12000
+	codexAgent          = "codex"
 )
 
 var (
@@ -232,28 +233,41 @@ func (l *Lineage) runsCodex() bool {
 	})
 }
 
+// ContextScale puts a token limit and window on the pane's displayed scale.
+func ContextScale(agent string, limit, window int64) (int64, int64) {
+	if agent == codexAgent {
+		return max(0, limit-codexBaselineTokens), window - codexBaselineTokens
+	}
+	return limit, window
+}
+
 // TranscriptContext returns the context use Codex's TUI shows as "Context
 // N% used", from the latest token count in the tail of the rollout at path.
 // path must be absolute and name a regular file, or a link to one.
 func TranscriptContext(path string) (int, error) {
+	pct, _, err := transcriptContext(path)
+	return pct, err
+}
+
+func transcriptContext(path string) (int, int64, error) {
 	if !filepath.IsAbs(path) {
-		return 0, fmt.Errorf("%w: transcript path %q is not absolute", ErrMalformed, path)
+		return 0, 0, fmt.Errorf("%w: transcript path %q is not absolute", ErrMalformed, path)
 	}
 	f, err := openNonBlocking(path)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrMalformed, err)
+		return 0, 0, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, fmt.Errorf("%w: stat transcript: %w", ErrMalformed, err)
+		return 0, 0, fmt.Errorf("%w: stat transcript: %w", ErrMalformed, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return 0, fmt.Errorf("%w: transcript %s is not a regular file", ErrMalformed, path)
+		return 0, 0, fmt.Errorf("%w: transcript %s is not a regular file", ErrMalformed, path)
 	}
 	tail, err := readTail(f, fi.Size())
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	return latestContext(tail)
 }
@@ -316,30 +330,33 @@ type codexTokenInfo struct {
 // Codex sent again unchanged, as it does when only the rate limits changed,
 // is the same count; one with no count before it in the tail reads 100
 // (A27).
-func latestContext(tail []byte) (int, error) {
+func latestContext(tail []byte) (int, int64, error) {
 	pct := 0
 	var overflow *codexTokenInfo // the newest count, when it has the overflow's total
 	for _, line := range slices.Backward(bytes.Split(tail, []byte{'\n'})) {
 		if overflow != nil && isCompacted(line) {
-			return pct, nil
+			return pct, *overflow.Window, nil
 		}
 		info := tokenCountInfo(line)
 		switch {
 		case info == nil, overflow != nil && overflow.resentAs(*info):
 			continue
 		case overflow != nil:
-			return 100, nil
+			return 100, *overflow.Window, nil
 		}
 		var err error
-		if pct, err = info.percent(); err != nil || !info.overflowed() {
-			return pct, err
+		if pct, err = info.percent(); err != nil {
+			return 0, 0, err
+		}
+		if !info.overflowed() {
+			return pct, *info.Window, nil
 		}
 		overflow = info
 	}
 	if overflow != nil {
-		return 100, nil
+		return 100, *overflow.Window, nil
 	}
-	return 0, fmt.Errorf("%w: no codex token count in the last %d bytes of the transcript", ErrNoContext, MaxTranscriptTail)
+	return 0, 0, fmt.Errorf("%w: no codex token count in the last %d bytes of the transcript", ErrNoContext, MaxTranscriptTail)
 }
 
 // tokenCountInfo returns the info of line when it is a token count Codex
@@ -428,10 +445,10 @@ func Codex(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (Result, e
 		return Result{}, err
 	}
 	rd := Reading{Model: hook.Model}
-	pct, err := codexContext(hook.TranscriptPath)
+	rd.Ctx, rd.Window, err = codexContext(hook.TranscriptPath)
 	switch {
 	case err == nil:
-		rd.Ctx, rd.HasCtx = pct, true
+		rd.HasCtx = true
 	case !errors.Is(err, ErrNoContext) || rd.Model == "":
 		return Result{}, err
 	}
@@ -440,9 +457,9 @@ func Codex(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (Result, e
 
 // codexContext is TranscriptContext's count for the rollout at path, and
 // ErrNoContext when the session keeps none.
-func codexContext(path string) (int, error) {
+func codexContext(path string) (int, int64, error) {
 	if path == "" {
-		return 0, fmt.Errorf("%w: the codex session keeps no transcript", ErrNoContext)
+		return 0, 0, fmt.Errorf("%w: the codex session keeps no transcript", ErrNoContext)
 	}
-	return TranscriptContext(path)
+	return transcriptContext(path)
 }
