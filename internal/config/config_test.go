@@ -143,6 +143,16 @@ func TestLoadEnvironmentClasses(t *testing.T) {
 			env:    map[string]string{"HERDR_AGENTISAN_LOG_LEVEL": "warn"},
 			dotenv: "HERDR_AGENTISAN_LOG_LEVEL=debug\n", wantEnv: "development", wantLevel: "warn",
 		},
+		"an empty value in .env keeps the default": {
+			dotenv: "HERDR_AGENTISAN_LOG_LEVEL=\n", wantEnv: "development", wantLevel: "info",
+		},
+		"an empty variable wins over .env": {
+			env:    map[string]string{"HERDR_AGENTISAN_LOG_LEVEL": ""},
+			dotenv: "HERDR_AGENTISAN_LOG_LEVEL=debug\n", wantEnv: "development", wantLevel: "info",
+		},
+		"a .env that does not parse is ignored": {
+			dotenv: "HERDR_AGENTISAN_LOG_LEVEL=debug\nnot a line\n", wantEnv: "development", wantLevel: "info",
+		},
 		"a .env directory is ignored, not fatal": {
 			dotenv: "<dir>", wantEnv: "development", wantLevel: "info",
 		},
@@ -150,9 +160,8 @@ func TestLoadEnvironmentClasses(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			// godotenv.Load writes into the process environment. Registering
-			// the key with t.Setenv first and then unsetting it lets the
-			// cleanup restore the original state whatever .env sets.
+			// The variable must be unset for .env to count. Registering the key
+			// with t.Setenv first lets the cleanup restore what was there.
 			t.Setenv("HERDR_AGENTISAN_LOG_LEVEL", "")
 			require.NoError(t, os.Unsetenv("HERDR_AGENTISAN_LOG_LEVEL"))
 			for k, v := range tc.env {
@@ -177,6 +186,10 @@ func TestLoadEnvironmentClasses(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantEnv, cfg.Env)
 			assert.Equal(t, tc.wantLevel, cfg.LogLevel)
+			want, exported := tc.env["HERDR_AGENTISAN_LOG_LEVEL"]
+			got, present := os.LookupEnv("HERDR_AGENTISAN_LOG_LEVEL")
+			assert.Equal(t, exported, present)
+			assert.Equal(t, want, got)
 		})
 	}
 }
