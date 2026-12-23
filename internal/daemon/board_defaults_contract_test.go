@@ -49,7 +49,7 @@ func TestBoardDefaultsAreWhatTheDaemonUses(t *testing.T) {
 		}
 		socket, _, _ := daemon.ServeBoard(t, shortDir(t), st, as(theBoss))
 
-		got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardRead, daemon.BoardReadRequest{})
+		got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 		require.NoError(t, err)
 		require.Len(t, got.Posts, 50, "a read given no limit returns 50 of 51 unread posts")
 		assert.Equal(t, "post 0", got.Posts[0].Body, "oldest first")

@@ -63,16 +63,6 @@ type BoardPost struct {
 	At      time.Time
 }
 
-// BoardRead is one reader's read of a project's board.
-type BoardRead struct {
-	// Posts are the reader's unread posts, oldest first, at most the limit.
-	Posts []BoardPost
-	// More counts the unread posts left after Posts.
-	More int
-	// Mark is the reader's mark after the read.
-	Mark int64
-}
-
 // BoardState is where a reader of a project's board stands.
 type BoardState struct {
 	// Newest is the newest post's seq, 0 when the board is empty.
@@ -372,46 +362,6 @@ func (s *Store) BoardStatus(ctx context.Context, project, reader string) (BoardS
 
 const setMark = `INSERT INTO board_marks (project, reader, seq) VALUES (?1, ?2, ?3)
 ON CONFLICT (project, reader) DO UPDATE SET seq = max(seq, excluded.seq)`
-
-// ReadBoard is reader's unread posts on project's board, oldest first, at
-// most limit (1 to MaxBoardRead), and moves reader's mark past them in the
-// same transaction: a post is read once. It moves no other reader's mark.
-func (s *Store) ReadBoard(ctx context.Context, project, reader string, limit int) (BoardRead, error) {
-	if err := checkReader(reader); err != nil {
-		return BoardRead{}, err
-	}
-	if err := checkLimit(limit); err != nil {
-		return BoardRead{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	defer tx.Rollback() //nolint:errcheck // a no-op once committed
-	st, err := boardState(ctx, tx, project, reader)
-	if err != nil {
-		return BoardRead{}, err
-	}
-	rows, err := tx.QueryContext(ctx, selectUnread, project, st.Mark, limit)
-	if err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	posts, err := scanPosts(rows)
-	if err != nil {
-		return BoardRead{}, err
-	}
-	read := BoardRead{Posts: posts, More: st.Unread - len(posts), Mark: st.Mark}
-	if len(posts) > 0 {
-		read.Mark = posts[len(posts)-1].Seq
-		if _, err := tx.ExecContext(ctx, setMark, project, reader, read.Mark); err != nil {
-			return BoardRead{}, fmt.Errorf("%w: mark %q's board read: %w", ErrStore, project, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return BoardRead{}, fmt.Errorf("%w: read %q's board: %w", ErrStore, project, err)
-	}
-	return read, nil
-}
 
 // BoardPage is a peek's posts and where its reader stands, read together.
 type BoardPage struct {

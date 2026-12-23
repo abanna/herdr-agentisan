@@ -132,7 +132,7 @@ func TestSpawnAsksJevOnce(t *testing.T) {
 	starts := f.h.params("agent.start")
 	require.Len(t, starts, 2)
 	for _, s := range starts {
-		assert.Equal(t, withHooksAny("--model", "claude-opus-5-5", "--effort", "high", "--name", s["name"]), s["args"])
+		assert.Equal(t, withHooksAny("--model", "claude-opus-5-6", "--effort", "high", "--name", s["name"]), s["args"])
 	}
 	routed := rec.all()
 	require.Len(t, routed, 1)
@@ -145,8 +145,8 @@ func TestSpawnAsksJevOnce(t *testing.T) {
 	assert.Empty(t, d.JevError)
 	require.Len(t, res.Workers, 2)
 	for _, w := range res.Workers {
-		assert.Equal(t, workforce.Spawned{ID: w.ID, Group: "coder", PaneID: w.PaneID, Agent: "claude", Binding: "claude_strong", Model: "claude-opus-5-5", Effort: "high"}, w)
-		assert.Equal(t, &store.Routing{Role: "coder", Provider: "claude", Binding: "claude_strong", ModelID: "claude-opus-5-5", Effort: "high", AssignmentDigest: d.AssignmentDigest, PolicyVersion: d.PolicyVersion}, routingOf(t, f, w.ID))
+		assert.Equal(t, workforce.Spawned{ID: w.ID, Group: "coder", PaneID: w.PaneID, Agent: "claude", Binding: "claude_strong", Model: "claude-opus-5-6", Effort: "high"}, w)
+		assert.Equal(t, &store.Routing{Role: "coder", Provider: "claude", Binding: "claude_strong", ModelID: "claude-opus-5-6", Effort: "high", AssignmentDigest: d.AssignmentDigest, PolicyVersion: d.PolicyVersion}, routingOf(t, f, w.ID))
 	}
 }
 
@@ -170,20 +170,20 @@ func TestSpawnLaunchesWhatJevsAnswerMaps(t *testing.T) {
 		reason   routing.Reason
 		jevError string
 	}{
-		"bounded":                              {ans: jevAnswer(routing.ComplexityBounded, 0.9, 0.95), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high"},
-		"demanding":                            {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), binding: "claude_strong", model: "claude-opus-5-5", effortTo: "high"},
-		"demanding, at the boss's effort":      {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), config: jevOn + "\n[routing.bindings.claude_mid]\nefforts = [\"high\", \"xhigh\"]\n", effort: "xhigh", binding: "claude_strong", model: "claude-opus-5-5", effortTo: "xhigh"},
-		"demanding, its threshold met exactly": {ans: jevAnswer(routing.ComplexityDemanding, 0.7, 0.85), config: jevOn + "confidence_pct = 70\nsufficiency_pct = 85\n", binding: "claude_strong", model: "claude-opus-5-5", effortTo: "high"},
-		"demanding, the strong binding off":    {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), config: jevOn + "\n[routing.bindings.claude_strong]\nenabled = false\n", binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonEscalationIneligible},
-		"unknown":                              {ans: jevAnswer(routing.ComplexityUnknown, 0.9, 0.95), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevUnknown},
-		"low confidence":                       {ans: jevAnswer(routing.ComplexityDemanding, 0.74, 0.95), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevLowConfidence},
-		"insufficient":                         {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.79), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevInsufficient},
-		"another model":                        {ans: jev.Answer{Model: "jev-2", Answers: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95).Answers}, binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "Jev answered as another model than jev-1.13.0"},
-		"a 429":                                {err: fmt.Errorf("%w: 429 Too Many Requests", jev.ErrStatus), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "TypeSafe refused the request: 429 Too Many Requests"},
-		"a refused key":                        {err: fmt.Errorf("%w: %w: 401 Unauthorized", jev.ErrStatus, jev.ErrUnauthorized), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "TypeSafe refused the request: the key was refused: 401 Unauthorized"},
-		"the timeout":                          {err: fmt.Errorf("%w: %w", jev.ErrCall, context.DeadlineExceeded), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "the TypeSafe call failed: context deadline exceeded"},
-		"no key":                               {err: noKey, binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevKeyUnavailable, jevError: noKey.Error()},
-		"no key in the file":                   {err: fmt.Errorf("%w: %s's %s", jev.ErrNoKey, jevEnvFile, key), binding: "claude_mid", model: "claude-sonnet-5-5", effortTo: "high", reason: routing.ReasonJevKeyUnavailable, jevError: "no TypeSafe key: " + jevEnvFile + "'s " + key},
+		"bounded":                              {ans: jevAnswer(routing.ComplexityBounded, 0.9, 0.95), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high"},
+		"demanding":                            {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), binding: "claude_strong", model: "claude-opus-5-6", effortTo: "high"},
+		"demanding, at the boss's effort":      {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), config: jevOn + "\n[routing.bindings.claude_mid]\nefforts = [\"high\", \"xhigh\"]\n", effort: "xhigh", binding: "claude_strong", model: "claude-opus-5-6", effortTo: "xhigh"},
+		"demanding, its threshold met exactly": {ans: jevAnswer(routing.ComplexityDemanding, 0.7, 0.85), config: jevOn + "confidence_pct = 70\nsufficiency_pct = 85\n", binding: "claude_strong", model: "claude-opus-5-6", effortTo: "high"},
+		"demanding, the strong binding off":    {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), config: jevOn + "\n[routing.bindings.claude_strong]\nenabled = false\n", binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonEscalationIneligible},
+		"unknown":                              {ans: jevAnswer(routing.ComplexityUnknown, 0.9, 0.95), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevUnknown},
+		"low confidence":                       {ans: jevAnswer(routing.ComplexityDemanding, 0.74, 0.95), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevLowConfidence},
+		"insufficient":                         {ans: jevAnswer(routing.ComplexityDemanding, 0.9, 0.79), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevInsufficient},
+		"another model":                        {ans: jev.Answer{Model: "jev-2", Answers: jevAnswer(routing.ComplexityDemanding, 0.9, 0.95).Answers}, binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "Jev answered as another model than jev-1.13.0"},
+		"a 429":                                {err: fmt.Errorf("%w: 429 Too Many Requests", jev.ErrStatus), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "TypeSafe refused the request: 429 Too Many Requests"},
+		"a refused key":                        {err: fmt.Errorf("%w: %w: 401 Unauthorized", jev.ErrStatus, jev.ErrUnauthorized), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "TypeSafe refused the request: the key was refused: 401 Unauthorized"},
+		"the timeout":                          {err: fmt.Errorf("%w: %w", jev.ErrCall, context.DeadlineExceeded), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevFailure, jevError: "the TypeSafe call failed: context deadline exceeded"},
+		"no key":                               {err: noKey, binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevKeyUnavailable, jevError: noKey.Error()},
+		"no key in the file":                   {err: fmt.Errorf("%w: %s's %s", jev.ErrNoKey, jevEnvFile, key), binding: "claude_mid", model: "claude-sonnet-5-6", effortTo: "high", reason: routing.ReasonJevKeyUnavailable, jevError: "no TypeSafe key: " + jevEnvFile + "'s " + key},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

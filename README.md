@@ -554,7 +554,7 @@ with `not_allowed`. That is a policy, not a security boundary: workers run as
 your user (ADR-001 A60).
 
 ```bash
-herdr-agentisan board read            # your unread posts, oldest first; marks them read
+herdr-agentisan board read            # your unread posts, oldest first; marks them read once printed
 herdr-agentisan board read --all      # the newest posts, newest first, marking nothing
 herdr-agentisan board peek            # the posts after your read mark, oldest first, marking nothing
 herdr-agentisan board peek --after 0  # first page of retained posts, oldest first, marking nothing
@@ -572,8 +572,9 @@ most 2,000 a team). Each answer carries your `mark` and the `newest` seq.
 An empty page means you have caught up. The same reader rules apply.
 `board read --all` is the same read from the newest post. It stays for the
 recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit
-200`) until #270 removes it; the plugin's own skill page recovers with
-`board peek --after`.
+200`) until #270 removes it. Since ADR-001 A81 `board read` prints before it
+moves your mark, so after a failure the next one can show a post again: skip a
+`seq` you have seen. An older command can mark posts it never printed.
 
 The boss and the user each have a read mark, so the boss reading never
 moves the user's. Posts are kept 30 days, at most 2,000 a team. Delivery depends on
@@ -584,8 +585,9 @@ PageUp/PageDown by page, and Home/End reach its beginning/end. Escape closes
 help, then the expansion, then the panel. Closing returns to the overview or group view you opened it from.
 The `board N` badge in the header and tab bar counts the user's unread posts.
 The panel reads at most 200 newest posts every 3 seconds while open, and
-marks through the newest post under its filter. With team-only on, that
-passes older hidden daemon posts too; newer hidden daemon posts stay unread.
+marks through the newest post it draws under its filter: nothing while no post
+row fits or the help is open. With team-only on, that passes older hidden daemon
+posts too; newer hidden daemon posts stay unread.
 
 ## The debugger
 
@@ -671,6 +673,12 @@ When there is no unambiguous team, pass `--project`. A worker's logical id,
 the daemon does, and a team added to the configuration since gets them
 after a `daemon-restart`. A worker whose row no pane is bound to, such as one
 lost after a herdr live handoff, is listed under `unbound` (ADR-001 A35).
+A recorded worker takes a slot of its own group wherever its tab is. A pane
+no row binds is listed by its tab's label only when `worker retire` takes it
+by that label, else by its pane id. `worker retire` refuses the label of a
+tab that holds a recorded worker (`unknown_worker`) (ADR-001 A83).
+A project renamed in the config while its workers run no longer counts them, so
+`team up` can open more: retire them before the rename.
 Compare `id` and `generation` with the spawn receipt to spot a reused id.
 `team status` includes `generation` even at zero for recorded members and
 every `unbound` row. Boss panes and unrecorded members omit it.
@@ -807,11 +815,11 @@ route. A model override skips Jev. `team up` uses defaults. A Codex coder
 defaults to Sol 6.2 at medium.
 A demanding answer that meets the thresholds raises it to high. With no
 qualifying answer, including when Jev is off, unreachable, or missing its
-key, the coder keeps its default. Claude coders default to Sonnet 5.5 at high
-and can move to Opus 5.5 at high. The routed event's `fallback_reason` and
+key, the coder keeps its default. Claude coders default to Sonnet 5.6 at high
+and can move to Opus 5.6 at high. The routed event's `fallback_reason` and
 `jev_error` record any fallback.
 
-Research defaults to Sonnet 5.5 at high or Sol 6.2 at medium. Librarians
+Research defaults to Sonnet 5.6 at high or Sol 6.2 at medium. Librarians
 default to Haiku 5.5 or Luna 6 at low. For small jobs, bosses can choose an
 allowed model per spawn, such as `--model claude_small` for a Claude coder
 or `--provider codex --model codex_terra` for a Codex coder. Those bindings

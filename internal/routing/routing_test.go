@@ -18,7 +18,7 @@ import (
 
 // rulesSHA256 is the sha256 of the user's approved rules v1. A
 // change to the rules changes it, deliberately: the rules are the spec.
-const rulesSHA256 = "9a2accdea2e138e034ed862166389e73ee82dcae73d6e38c7faf509e7032decb"
+const rulesSHA256 = "f72a3c2bcac2c36c0daf240ed8b9c04dd62368692aa6902dccb5f3b18d267e33"
 
 // rulesFile is the embedded rules, as committed.
 const rulesFile = "rules/jev-routing-v1.json"
@@ -188,17 +188,17 @@ func TestEveryRoleAndProviderResolvesToItsDefault(t *testing.T) {
 		role, provider, binding, model, effort string
 		selection                              routing.Selection
 	}{
-		{"boss", routing.Claude, "claude_strong", "claude-opus-5-5", "high", routing.SelectExplicit},
-		{"coder", routing.Claude, "claude_mid", "claude-sonnet-5-5", "high", routing.SelectJevComplexity},
+		{"boss", routing.Claude, "claude_strong", "claude-opus-5-6", "high", routing.SelectExplicit},
+		{"coder", routing.Claude, "claude_mid", "claude-sonnet-5-6", "high", routing.SelectJevComplexity},
 		{"coder", routing.Codex, "codex_strong", "gpt-6.2-sol", "medium", routing.SelectJevComplexity},
 		{"clerk", routing.Claude, "claude_small", "claude-haiku-5-5", "low", routing.SelectFixed},
 		{"clerk", routing.Codex, "codex_small", "gpt-6-luna", "low", routing.SelectFixed},
-		{"researcher", routing.Claude, "claude_mid", "claude-sonnet-5-5", "high", routing.SelectFixed},
+		{"researcher", routing.Claude, "claude_mid", "claude-sonnet-5-6", "high", routing.SelectFixed},
 		{"researcher", routing.Codex, "codex_strong", "gpt-6.2-sol", "medium", routing.SelectFixed},
-		{"pre_check", routing.Claude, "claude_mid", "claude-sonnet-5-5", "high", routing.SelectFixed},
+		{"pre_check", routing.Claude, "claude_mid", "claude-sonnet-5-6", "high", routing.SelectFixed},
 		{"pre_check", routing.Codex, "codex_strong", "gpt-6.2-sol", "high", routing.SelectFixed},
 		{"code_review", routing.Codex, "codex_strong", "gpt-6.2-sol", "high", routing.SelectFixed},
-		{"alex_debugger", routing.Claude, "claude_strong", "claude-opus-5-5", "high", routing.SelectExplicit},
+		{"alex_debugger", routing.Claude, "claude_strong", "claude-opus-5-6", "high", routing.SelectExplicit},
 		{"alex_debugger", routing.Codex, "codex_strong", "gpt-6.2-sol", "high", routing.SelectExplicit},
 	}
 	for _, tc := range tests {
@@ -233,7 +233,7 @@ func TestCoderDefaultEffortFollowsConfiguredBindingOrder(t *testing.T) {
 		efforts                              []string
 	}{
 		{routing.Codex, "codex_strong", "gpt-6.2-sol", "high", []string{"high", "medium", "xhigh"}},
-		{routing.Claude, "claude_mid", "claude-sonnet-5-5", "medium", []string{"medium", "high"}},
+		{routing.Claude, "claude_mid", "claude-sonnet-5-6", "medium", []string{"medium", "high"}},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			t.Parallel()
@@ -263,7 +263,7 @@ func TestResolveOverrides(t *testing.T) {
 		reason                 routing.Reason
 	}{
 		"the boss names a binding": {
-			req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "claude_strong"}, binding: "claude_strong", model: "claude-opus-5-5", effort: "high",
+			req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "claude_strong"}, binding: "claude_strong", model: "claude-opus-5-6", effort: "high",
 			override: routing.Override{Binding: "claude_strong", By: "boss"},
 		},
 		"the boss names a model id": {
@@ -271,7 +271,7 @@ func TestResolveOverrides(t *testing.T) {
 			override: routing.Override{Binding: "codex_strong", By: "boss"},
 		},
 		"the boss names a binding and an effort": {
-			req: routing.Request{Role: "boss", Provider: routing.Claude, Model: "claude_strong", Effort: "xhigh"}, binding: "claude_strong", model: "claude-opus-5-5", effort: "xhigh",
+			req: routing.Request{Role: "boss", Provider: routing.Claude, Model: "claude_strong", Effort: "xhigh"}, binding: "claude_strong", model: "claude-opus-5-6", effort: "xhigh",
 			override: routing.Override{Binding: "claude_strong", By: "boss", Effort: "xhigh"},
 		},
 		"the boss names only an effort, and the coder keeps its reason": {
@@ -279,11 +279,11 @@ func TestResolveOverrides(t *testing.T) {
 			override: routing.Override{Effort: "xhigh"}, reason: routing.ReasonTaskNotFound,
 		},
 		"the user's premium override": {
-			req: routing.Request{Role: "alex_debugger", Provider: routing.Claude}, binding: "claude_premium", model: "claude-fable-5-1", effort: "high",
+			req: routing.Request{Role: "alex_debugger", Provider: routing.Claude}, binding: "claude_premium", model: "claude-fable-5-2", effort: "high",
 			override: routing.Override{Binding: "claude_premium", By: "user"},
 		},
 		"the boss names what the user chose": {
-			req: routing.Request{Role: "alex_debugger", Provider: routing.Claude, Model: "claude_premium", Effort: "xhigh"}, binding: "claude_premium", model: "claude-fable-5-1", effort: "xhigh",
+			req: routing.Request{Role: "alex_debugger", Provider: routing.Claude, Model: "claude_premium", Effort: "xhigh"}, binding: "claude_premium", model: "claude-fable-5-2", effort: "xhigh",
 			override: routing.Override{Binding: "claude_premium", By: "user", Effort: "xhigh"},
 		},
 	}
@@ -321,11 +321,11 @@ func TestResolveRefuses(t *testing.T) {
 		"an effort's case variant":                  {req: routing.Request{Role: "coder", Provider: routing.Claude, Effort: "HIGH"}, wantErr: routing.ErrOverrideRefused},
 		"a provider that is neither":                {req: routing.Request{Role: "coder", Provider: "aider"}, wantErr: routing.ErrProviderMismatch},
 		"a premium binding from the boss":           {req: routing.Request{Role: "alex_debugger", Provider: routing.Claude, Model: "claude_premium"}, wantErr: routing.ErrOverrideRefused, wantIn: "only the user chooses"},
-		"a premium model id from the boss":          {req: routing.Request{Role: "alex_debugger", Provider: routing.Claude, Model: "claude-fable-5-1"}, wantErr: routing.ErrOverrideRefused, wantIn: "only the user chooses"},
+		"a premium model id from the boss":          {req: routing.Request{Role: "alex_debugger", Provider: routing.Claude, Model: "claude-fable-5-2"}, wantErr: routing.ErrOverrideRefused, wantIn: "only the user chooses"},
 		"a binding the role does not allow":         {req: routing.Request{Role: "clerk", Provider: routing.Claude, Model: "claude_strong"}, wantErr: routing.ErrOverrideRefused, wantIn: "claude_small, codex_small"},
-		"a model id the role does not allow":        {req: routing.Request{Role: "clerk", Provider: routing.Claude, Model: "claude-opus-5-5"}, wantErr: routing.ErrOverrideRefused, wantIn: "claude_small, codex_small"},
+		"a model id the role does not allow":        {req: routing.Request{Role: "clerk", Provider: routing.Claude, Model: "claude-opus-5-6"}, wantErr: routing.ErrOverrideRefused, wantIn: "claude_small, codex_small"},
 		"a model id the boss's role does not allow": {req: routing.Request{Role: "boss", Provider: routing.Claude, Model: "claude-haiku-5-5"}, wantErr: routing.ErrOverrideRefused, wantIn: "claude_strong, codex_strong"},
-		"an alias, not a model id":                  {req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "Opus 5.5"}, wantErr: routing.ErrOverrideRefused},
+		"an alias, not a model id":                  {req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "Opus 5.6"}, wantErr: routing.ErrOverrideRefused},
 		"a short name":                              {req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "opus"}, wantErr: routing.ErrOverrideRefused},
 		"a binding of the other provider":           {req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "codex_strong"}, wantErr: routing.ErrProviderMismatch, wantIn: "boss's --model"},
 		"an effort the binding does not take":       {req: routing.Request{Role: "clerk", Provider: routing.Claude, Effort: "high"}, wantErr: routing.ErrOverrideRefused, wantIn: "takes low"},
@@ -377,7 +377,7 @@ func TestResolveFilters(t *testing.T) {
 			wantErr: routing.ErrOverrideRefused, wantIn: "user's [routing.overrides]",
 		},
 		"two bindings with the model id asked for": {
-			d: routing.Deployment{Bindings: map[string]routing.Facts{"claude_mid": {ModelID: new("claude-opus-5-5")}}}, req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "claude-opus-5-5"},
+			d: routing.Deployment{Bindings: map[string]routing.Facts{"claude_mid": {ModelID: new("claude-opus-5-6")}}}, req: routing.Request{Role: "coder", Provider: routing.Claude, Model: "claude-opus-5-6"},
 			wantErr: routing.ErrOverrideRefused, wantIn: "name the binding",
 		},
 	}

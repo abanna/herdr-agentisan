@@ -77,8 +77,8 @@ type BoardPeekRequest struct {
 
 // BoardReadRequest is board.read's args: at most Limit posts,
 // DefaultBoardLimit when 0. All reads the newest posts, newest first, and
-// moves no mark, as the dashboard's panel does; otherwise the read is the
-// caller's unread posts, oldest first, and moves its mark past them.
+// moves no mark, as the dashboard's panel does; without it the read is
+// refused (A81): board read peeks, and marks only what it printed.
 type BoardReadRequest struct {
 	Limit int  `json:"limit,omitempty"`
 	All   bool `json:"all,omitempty"`
@@ -111,10 +111,12 @@ type BoardReadResult struct {
 	After   *int64          `json:"after,omitempty"`
 }
 
-// BoardSeenRequest is board.seen's args: every post up to Upto was shown.
+// BoardSeenRequest is board.seen's args: every post up to Upto was shown, to
+// the boss of BossProject or the user of UserProject when one is given.
 type BoardSeenRequest struct {
 	Upto        int64   `json:"upto"`
 	BossProject *string `json:"boss_project,omitempty"`
+	UserProject *string `json:"user_project,omitempty"`
 }
 
 // BoardStateResult is board.seen's answer, and board.wait's: where the
@@ -239,6 +241,9 @@ func boardCode(err error) string {
 }
 
 func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult, error) {
+	if !req.All {
+		return BoardReadResult{}, fmt.Errorf("%w: board.read takes only all, and marked nothing; an older command sent this", workforce.ErrBadRequest)
+	}
 	who, err := b.place(ctx, peerFrom(ctx))
 	if err != nil {
 		return BoardReadResult{}, err
@@ -247,21 +252,7 @@ func (b *board) read(ctx context.Context, req BoardReadRequest) (BoardReadResult
 	if limit == 0 {
 		limit = DefaultBoardLimit
 	}
-	if req.All {
-		return b.peek(ctx, who, nil, true, limit)
-	}
-	res := BoardReadResult{Project: who.Project, Reader: who.Reader}
-	r, err := b.st.ReadBoard(ctx, who.Project, who.Reader, limit)
-	if err != nil {
-		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
-	}
-	st, err := b.st.BoardStatus(ctx, who.Project, who.Reader)
-	if err != nil {
-		return BoardReadResult{}, fmt.Errorf("read %q's board: %w", who.Project, err)
-	}
-	res.Mark, res.Newest = st.Mark, st.Newest
-	res.Posts, res.More = boardPostViews(r.Posts), r.More
-	return res, nil
+	return b.peek(ctx, who, nil, true, limit)
 }
 
 // peek is board.peek's read for a placed caller, and board.read's with all:
@@ -296,8 +287,10 @@ func (b *board) seen(ctx context.Context, req BoardSeenRequest) (BoardStateResul
 	if err != nil {
 		return BoardStateResult{}, err
 	}
-	if req.BossProject != nil && (who.Reader != store.ReaderBoss || who.Project != *req.BossProject) {
-		return BoardStateResult{}, ErrNotAllowed
+	for reader, project := range map[string]*string{store.ReaderBoss: req.BossProject, store.ReaderUser: req.UserProject} {
+		if project != nil && (who.Reader != reader || who.Project != *project) {
+			return BoardStateResult{}, ErrNotAllowed
+		}
 	}
 	if _, err := b.st.MarkSeen(ctx, who.Project, who.Reader, req.Upto); err != nil {
 		return BoardStateResult{}, fmt.Errorf("mark %q's board seen: %w", who.Project, err)

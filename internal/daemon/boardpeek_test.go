@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -109,23 +110,29 @@ func TestBoardPeekAnswersWhereTheCallerStands(t *testing.T) {
 	assert.Equal(t, [2]int64{seqs[2], seqs[0]}, marksOf(t, st), "a peek moves no mark")
 }
 
-// TestBoardPeekAfterALostRead (#232, the #219 P1): a board read that
-// committed after its caller stopped listening moved the mark past posts
-// nobody saw. A peek after the mark the boss last knew, L, returns every
-// post after L, and the mark now, so the boss sees what the lost read took.
-func TestBoardPeekAfterALostRead(t *testing.T) {
+// TestALostReadCostsNoPost (A81, #271): board read's caller hangs up one byte
+// into the answer, so the daemon's read has ended and its posts reach nobody.
+// It has moved no mark: the next read returns every post, and board.seen then
+// marks what that one printed.
+func TestALostReadCostsNoPost(t *testing.T) {
 	t.Parallel()
 	st, socket, _, seqs := peekBoard(t)
-	lost := seqs[0]
-	_, err := st.MarkSeen(t.Context(), "ha", store.ReaderBoss, lost)
+	conn, err := net.Dial("unix", socket)
 	require.NoError(t, err)
-	_, err = st.ReadBoard(t.Context(), "ha", store.ReaderBoss, 2) // its answer never arrives
+	_, err = conn.Write([]byte(`{"v":1,"op":"board.peek","args":{"limit":50}}` + "\n"))
 	require.NoError(t, err)
+	n, err := conn.Read(make([]byte, 1))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.NoError(t, conn.Close())
+	assert.Equal(t, [2]int64{0, 0}, marksOf(t, st), "the lost read marked nothing")
 
-	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{After: &lost, Limit: store.MaxBoardRead})
+	got, err := boardOp[daemon.BoardReadResult](t, socket, daemon.OpBoardPeek, daemon.BoardPeekRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"two", "three", "four", "five"}, viewBodies(got.Posts))
-	assert.Equal(t, seqs[2], got.Mark, "the lost read took two and three")
+	assert.Equal(t, []string{"one", "two", "three", "four", "five"}, viewBodies(got.Posts))
+	_, err = boardOp[daemon.BoardStateResult](t, socket, daemon.OpBoardSeen, daemon.BoardSeenRequest{Upto: seqs[4], BossProject: &got.Project})
+	require.NoError(t, err)
+	assert.Equal(t, [2]int64{seqs[4], 0}, marksOf(t, st))
 }
 
 // TestBoardPeekBelowTheMark (#232, the customer's first condition): a peek

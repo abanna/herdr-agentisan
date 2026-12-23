@@ -5,11 +5,11 @@
   "bindings": {
     "claude_small": {"model_id": "claude-haiku-5-5", "alias": "Haiku 5.5", "efforts": ["low"]},
     "codex_small": {"model_id": "gpt-6-luna", "alias": "Luna 6", "efforts": ["low"]},
-    "claude_mid": {"model_id": "claude-sonnet-5-5", "alias": "Sonnet 5.5", "efforts": ["high"]},
-    "claude_strong": {"model_id": "claude-opus-5-5", "alias": "Opus 5.5", "efforts": ["high", "xhigh"]},
+    "claude_mid": {"model_id": "claude-sonnet-5-6", "alias": "Sonnet 5.6", "efforts": ["high"]},
+    "claude_strong": {"model_id": "claude-opus-5-6", "alias": "Opus 5.6", "efforts": ["high", "xhigh"]},
     "codex_strong": {"model_id": "gpt-6.2-sol", "alias": "Sol 6.2", "efforts": ["medium", "high", "xhigh"]},
     "codex_terra": {"model_id": "gpt-6.1-terra", "alias": "Terra 6.1", "efforts": ["low"]},
-    "claude_premium": {"model_id": "claude-fable-5-1", "alias": "Fable 5.1", "efforts": ["high", "xhigh"]},
+    "claude_premium": {"model_id": "claude-fable-5-2", "alias": "Fable 5.2", "efforts": ["high", "xhigh"]},
     "codex_premium": {"model_id": "gpt-6.2-astra", "alias": "Astra 6.2", "efforts": ["high", "xhigh"]}
   },
   "roles": {
@@ -84,6 +84,6 @@
       "Test representative assignments offline and calibrate thresholds; no live calls have been run."
     ]
   },
-  "binding_notes": "Anthropic direct Claude API IDs and selected effort values verified from official documentation October 10, 2026. Fable current version is 5.1, not 5.5. OpenAI IDs match available runtime metadata. Availability in user clients/accounts remains to be verified; no live inference performed.",
+  "binding_notes": "On December 22, 2026, Anthropic's Models overview listed claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5 and claude-fable-5-2. These rules use claude-fable-5-2 for claude_premium. OpenAI IDs match available runtime metadata. Availability in user clients/accounts remains to be verified; no live inference performed.",
   "model_sources": ["https://platform.claude.com/docs/en/models/overview", "https://platform.claude.com/docs/en/build-with-claude/effort"]
 }

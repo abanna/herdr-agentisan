@@ -82,7 +82,7 @@ The workforce commands are:
 
 | Command | Use |
 | --- | --- |
-| `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (one whose tab was renamed out of the team is not counted) |
+| `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (a recorded worker counts for its own group, wherever its tab is) |
 | `team status [--project <p>]` | Every worker's group, status, ctx, item, stage and idle time, plus open slots |
 | `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` and the task packet's preference must agree (else `provider_mismatch`); either wins over the group's default; `--effort` is subject to the configured routing constraints |
 | `worker retire <id> [--after-handoff]` | Close a worker's pane; with `--after-handoff`, once a handoff mark is on it (see [Shrink the team](#shrink-the-team)) |
@@ -163,9 +163,8 @@ Matching text never proves delivery. After an unknown outcome of `team up`, `wor
   where your team keeps what waits on the user, if it keeps such a place.
   Then wait for their decision on that group or worker.
 
-`message status`, `team status` and `board wait` change nothing: run them again freely. A
-lost `board read` has its own recovery:
-[A lost board read](#a-lost-board-read).
+`message status`, `team status` and `board wait` change nothing: run them again freely. Run
+`board read` again only as [The loop](#the-loop) says.
 
 ## Refusals
 
@@ -227,6 +226,11 @@ Check a board command directly with `herdr-agentisan board wait --help` (or
 
 - If the help check fails, tell the user the command is unavailable and quote
   the error. Never emulate it with raw herdr pane or agent commands.
+- Before the session's first `board read`: `board read --help | cat` must say
+  `After a failed read`. If it does not, the installed command is older than
+  this page and can mark posts read before it prints them. Do not run
+  `board read` or start the loop until it is updated: tell the user so, and
+  that posts after the last `seq` you acted on may be marked read unseen.
 
 ### The loop
 
@@ -240,7 +244,11 @@ wait returns immediately. Use `--board` without `--project`, `--read-in` or
 - Keep one `herdr-agentisan board wait` running in the background.
 - When it ends:
   - exit 0: run `herdr-agentisan board read` (again while `more` > 0), act,
-    and start the wait again;
+    and start the wait again. Record each `seq` you act on, and skip a post whose
+    `seq` you already acted on: a read can return one again. If a read's output
+    was lost after it printed, page through its posts with
+    `herdr-agentisan board peek --after <last seq you acted on>`. With no such
+    `seq`, tell the user that posts may be missing;
   - exit 3: start it again;
   - `superseded`: another wait as your team's boss, from any pane, replaced
     yours, and no answer shows that it runs for you: start yours again. If it
@@ -249,9 +257,13 @@ wait returns immediately. Use `--board` without `--project`, `--read-in` or
   - `daemon_gone`, `daemon_unavailable` or `daemon_no_answer`: start it
     again once `herdr-agentisan daemon health` answers. A wait changes
     nothing, so a repeat is safe. Never fall back to `herdr agent prompt`;
-  - `board read` ending in any `error.code` but `bad_request` or
-    `daemon_unavailable`: follow [A lost board read](#a-lost-board-read)
-    before you read again. A read can move your mark and still fail.
+  - `board read` ending in any `error.code` but `bad_request`: make the
+    [check](#availability-board-loop) again. If it passes, the read marked
+    nothing: read again once `herdr-agentisan daemon health` answers, within a
+    finite budget ([boss-loop.md](references/boss-loop.md));
+  - `board read` ending in exit 1 after an `ok` answer: act on its posts. Your
+    mark may not have moved, so the next read can return them again. If the same
+    page comes back a second time, stop and tell the user.
 - Another program in your tab can read the board as you do (ADR-001 A60),
   and each consuming `board read` moves the one mark you share. A post it takes never
   reaches you. No answer names what was taken: the `mark` that `board wait`
@@ -286,9 +298,9 @@ herdr-agentisan board wait
 | Command | Use |
 | --- | --- |
 | `board wait [--timeout <d>]` | Ends when a post past your read mark is on the board, at once if one is there already. `--timeout` defaults to 30m, at most 6h. Leave `--after` unset: it defaults to your read mark |
-| `board read [--limit <n>]` | Your unread posts, oldest first, and moves your read mark past them. `more` is how many are left. `--limit` defaults to 50, from 1 to 200 |
+| `board read [--limit <n>]` | Your unread posts, oldest first; it moves your read mark past them once it has printed them. `more` is how many are left. `--limit` defaults to 50, from 1 to 200 |
 | `board peek --after <seq> [--limit <n>]` | The posts after that seq, oldest first, read or not. It moves no mark and takes no wait. A page shorter than `--limit` is the end. `--limit` defaults to 50, from 1 to 200. Always give `--after`: a daemon built before #276, such as 00fec10, refuses a peek without it (`bad_request`), and one built before #257 has no peek (`unknown_op`) |
-| `board read --all [--limit <n>]` | The newest posts, newest first, read or not. It moves no mark and reports your `mark`. It shows at most 200 and cannot page, so it never replaces the peek in [A lost board read](#a-lost-board-read). It is the recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit 200`), and runs on every build until #270 removes it |
+| `board read --all [--limit <n>]` | The newest posts, newest first, read or not. It moves no mark and reports your `mark`. It shows at most 200 and cannot page. It is the recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit 200`), and runs on every build until #270 removes it |
 | `daemon health` | Answers while the daemon is up |
 
 ### Read the result
@@ -298,37 +310,13 @@ stdout is one JSON object: `{"ok":true,"data":…}` or
 
 | Exit | stdout | What you do |
 | --- | --- | --- |
-| 0 | `ok`, with `data.unread` | `board read`, again while `more` > 0; act on the batch; start the wait again |
+| 0 | `ok`, with `data.unread` | `board read`, again while `more` > 0; act on the batch, but skip a `seq` you already acted on; start the wait again |
 | 3 | `ok`, with `data.timed_out` true | Start it again |
 | 1 | `error.code` is `superseded` | Another wait as your team's boss, from any pane, replaced it; no answer shows that it runs for you: start yours again, and if it is superseded again, tell the user and report `blocked` |
 | 1 | `board wait`: `error.code` is `daemon_gone`, `daemon_unavailable` or `daemon_no_answer` | Start it again once `herdr-agentisan daemon health` answers. Poll it within a finite budget ([boss-loop.md](references/boss-loop.md)). Never fall back to `herdr agent prompt` |
-| 1 | `board read`: any `error.code` but `bad_request` or `daemon_unavailable` | The daemon may have moved your read mark past posts that never reached you, even with an error: the mark is written before the answer. Follow [A lost board read](#a-lost-board-read) |
+| 1 | `board read`: any `error.code` but `bad_request` | Make the [check](#availability-board-loop) again. If it passes, the read marked nothing: read again once `herdr-agentisan daemon health` answers, within a finite budget ([boss-loop.md](references/boss-loop.md)) |
+| 1 | `board read`, after an `ok` answer | The posts were printed, but your read mark may not have moved: act on them, and skip any that the next read returns again. If the same page comes back a second time, stop and tell the user |
 | 1 | any other `error.code` | Do not restart it in a loop. Tell the user, quoting `error.message` |
-
-### A lost board read
-
-Keep `data.mark` from the last board answer that reached you: `board wait`
-and `board read` both report it. Call it `L`. A lost read may have taken the
-posts with `seq` above `L`.
-
-1. Tell the user now that posts after `L` may be missing: the board drops
-   posts (see above), and no command lists what a lost read took. Name `L`,
-   in your final message of the turn and also where your team keeps what
-   waits on the user, if it keeps such a place. On a build with #276 the
-   peek in step 3 also answers your `mark`: the posts between `L` and it
-   never reached you.
-2. Wait 25 s from when the lost read ended: until it has settled it may
-   still move your mark.
-3. Run `herdr-agentisan board peek --after L --limit 200`, then again with
-   `--after` the last post's `seq` while a page holds 200 posts. It moves no
-   mark: if it fails, run it again once `herdr-agentisan daemon health`
-   answers, within a finite budget ([boss-loop.md](references/boss-loop.md)).
-4. Act, oldest first, on every post the pages return, and tell the user the
-   seqs you saw. Record each seq you act on. Then go on with the loop, and
-   skip a post a later `board read` returns again.
-5. With no `L` (no board answer has reached you this session), run steps 3
-   and 4 from the last seq your own record shows as handled; with no such
-   record, tell the user that posts may be missing and nothing bounds them.
 
 ## Context notices (D7)
 
@@ -367,8 +355,7 @@ continuity or inbox transfer.
 `worker retire <id> --after-handoff` closes the pane once a handoff mark is
 on it, and returns its undelivered messages to you. Retire, with or without
 `--after-handoff`, only a member `team status` lists with `"recorded": true`,
-by its `id`: any other member's id can name another worker's pane (one whose
-tab was renamed), so retire nothing and tell the user. A mark can be left
+by its `id`. For any other member, retire nothing and tell the user. A mark can be left
 from an earlier rotation, and no answer shows which checkpoint it stands for, so:
 
 1. Once `team status` shows the worker `idle` or `done`, wait 25 s: a `handoff ready`
@@ -409,11 +396,11 @@ for your successor: until your pane closes, the daemon types them into it,
 or posts them on the board, where your reads move the mark your successor
 reads from. A message after your checkpoint may reach no one. So the
 successor, after it acknowledges, reads the checkpoint again, runs
-`herdr-agentisan board peek --after <the checkpoint's board seq> --limit 200`
-as in [A lost board read](#a-lost-board-read) step 3, acts, oldest first, on
-each post it returns that the checkpoint does not record as handled,
-recording each and skipping one its `board read` returns again, asks each
-worker with outstanding work for its latest result with `send`, and
-tells the user that messages between the checkpoint and its takeover may be
-lost. It starts its board wait only after it acknowledges. Exactly one boss
+`herdr-agentisan board peek --after <the checkpoint's board seq> --limit 200`,
+then again with `--after` the last post's `seq` while a page holds 200 posts,
+acts, oldest first, on each post it returns that the checkpoint
+does not record as handled, recording each and skipping one its
+`board read` returns again, asks each worker with outstanding work for its
+latest result with `send`, and tells the user that messages between the
+checkpoint and its takeover may be lost. It starts its board wait only after it acknowledges. Exactly one boss
 is in charge at all times.

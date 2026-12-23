@@ -105,8 +105,8 @@ func TestPeekBoardPageAndMarkAreOneSnapshot(t *testing.T) {
 				return
 			default:
 			}
-			_, _ = s.Post(ctx, teamPost("ha", "w", "busy"))
-			_, _ = s.ReadBoard(ctx, "ha", store.ReaderBoss, 1)
+			p, _ := s.Post(ctx, teamPost("ha", "w", "busy"))
+			_, _ = s.MarkSeen(ctx, "ha", store.ReaderBoss, p.Seq)
 		}
 	})
 	for range 200 {
