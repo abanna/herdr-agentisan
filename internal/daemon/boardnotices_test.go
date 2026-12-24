@@ -286,7 +286,23 @@ func TestBoardModeLogLineAndEvent(t *testing.T) {
 	}}, got)
 }
 
-func TestBoardModeCeilingPostsItsKindAndStillToasts(t *testing.T) {
+func TestDirectCeilingKeepsItsKind(t *testing.T) {
+	t.Parallel()
+	cfgs := boardOn("ha")
+	boss := bossPane("ha-boss", "claude")
+	c := notice.Crossing{Project: "ha", Boss: true, Worker: team.Worker{Pane: boss}, Ctx: 80, Level: team.LevelCeiling, Threshold: 75}
+	r := newBoardRig(t, []settings.Team{haTabs}, cfgs, batch(notice.NewBatcher(cfgs), nil, c.Notice(true)))
+	r.p.EndPoll(haModel(boss))
+
+	posts := r.posts(t, "ha")
+	require.Len(t, posts, 1)
+	assert.Equal(t, "ctx_ceiling", posts[0].Kind)
+	assert.Equal(t, store.ChannelDaemon, posts[0].Channel)
+	assert.Equal(t, boss.ID, posts[0].Subject)
+}
+
+// A queued ceiling can share a notices post with other lines (#310).
+func TestBoardModePostsTheCeilingLineAndStillToasts(t *testing.T) {
 	t.Parallel()
 	th, p, dir := haTeam(t)
 	st := stateStore(t, dir, th)
@@ -298,17 +314,23 @@ func TestBoardModeCeilingPostsItsKindAndStillToasts(t *testing.T) {
 	var ceiling store.BoardPost
 	require.Eventually(t, func() bool {
 		for _, post := range boardOf(t, st, "ha") {
-			if strings.Contains(post.Body, line) {
+			if !strings.HasPrefix(post.Body, "[agentisan]") && slices.Contains(strings.Split(post.Body, "\n"), line) {
 				ceiling = post
 				return true
 			}
 		}
 		return false
 	}, ready, 10*time.Millisecond, "the ceiling line is never posted")
-	assert.Equal(t, "ctx_ceiling", ceiling.Kind)
 	assert.Equal(t, store.ChannelDaemon, ceiling.Channel)
-	assert.Equal(t, "w14:p1", ceiling.Subject)
-	assert.False(t, strings.HasPrefix(ceiling.Body, "[agentisan]"), "the line alone")
+	if ceiling.Kind == "notices" {
+		m := stateOf(t, st, ceiling.ID)
+		assert.Equal(t, store.MessageDelivered, m.State)
+		assert.Equal(t, store.Daemon, m.From)
+		assert.Equal(t, haBoss, m.To)
+	} else {
+		assert.Equal(t, "ctx_ceiling", ceiling.Kind)
+		assert.Equal(t, "w14:p1", ceiling.Subject)
+	}
 	var sounds []string
 	for _, n := range toasts(t, th) {
 		if strings.Contains(n.Body, "the boss is past the 75% ceiling") {

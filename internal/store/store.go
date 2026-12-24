@@ -224,7 +224,7 @@ func dsn(path string) string {
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", BusyTimeout.Milliseconds()))
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(FULL)")
-	// BEGIN IMMEDIATE: a transaction takes the write lock when it starts,
+	// BEGIN IMMEDIATE: a read-write transaction takes the write lock at the start,
 	// never by upgrading a read lock part way through.
 	q.Set("_txlock", "immediate")
 	// Read-write, never create: only Open creates state.db, owner-only. A
