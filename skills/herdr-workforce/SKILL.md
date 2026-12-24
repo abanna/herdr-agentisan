@@ -173,9 +173,11 @@ again freely. For `board read` and `board wait --skip`, follow
   configuration. Retire or rotate a worker first, or ask the user to raise it.
 - **Jev (A57).** A coder `worker spawn` with `--task-file` can send its
   packet to Jev, a billed request, before it answers `slot_cap`,
-  `unknown_group`, `unknown_project`, `config_invalid`, `bypasses_agentisan`
-  or `preflight_failed`, and no answer shows whether it did. Spawn only into
-  a group `team status` shows with a free slot, and after such a refusal
+  `unknown_group`, `unknown_project`, `bypasses_agentisan` or
+  `preflight_failed` after a change. Even on an unchanged team, an invalid
+  stronger model can cause `config_invalid`. Check `team status` for a free
+  slot first. Sending does not prove billing. Report the Jev status in
+  `error.message`. For unknown delivery, missing status or no answer,
   tell the user a request may have been billed.
 - **tdaddy (D12, A10).** In a repo with a `go.mod`, `team up` and
   `worker spawn` refuse unless `tdaddy` is on the daemon's PATH and the repo's Taskfile has

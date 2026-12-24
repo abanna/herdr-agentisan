@@ -85,7 +85,13 @@ type SpawnResult struct {
 // Each gets the lowest free id, a tab of its own (the team's workspace first
 // when it has none) and its agent; one whose agent does not come up has its
 // pane closed and its row failed, named in ErrSpawnFailed; the others stay.
-func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
+func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (result SpawnResult, err error) {
+	var jevStatus string
+	defer func() {
+		if err != nil && req.Task != nil {
+			err = fmt.Errorf("%s: %w", cmp.Or(jevStatus, "no Jev request"), err)
+		}
+	}()
 	if req.Count < 1 {
 		return SpawnResult{}, fmt.Errorf("%w: --count %d is below 1", ErrBadRequest, req.Count)
 	}
@@ -131,10 +137,7 @@ func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, err
 	if err != nil {
 		return SpawnResult{}, err
 	}
-	if d != nil {
-		*d = s.askJev(ctx, p, *d, req.Task)
-	}
-	pending, st, err := s.planAndOpen(ctx, req.Selector, func(st state) ([]planned, error) {
+	planSpawn := func(st state) ([]planned, error) {
 		if st.profile.Repo != p.Repo {
 			return nil, fmt.Errorf("%w: the repo changed from %s to %s during the preflight; spawn again", ErrPreflight, p.Repo, st.profile.Repo)
 		}
@@ -161,7 +164,22 @@ func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, err
 		}
 		c := choice{model: cmp.Or(req.Model, agent.Model), effort: req.Effort, asked: req.Provider}
 		return planRouted(st.profile, req.Group, c, d, ids, dbg)
-	})
+	}
+	if d != nil && d.AsksJev() && s.Jev != nil {
+		if policy, err := p.Policy(); err == nil && policy.JevEnabled() {
+			// Refuse before paying for Jev. This plan reserves nothing, so
+			// planAndOpen must check again under the lock with Jev's decision.
+			st, err := s.load(ctx, req.Selector)
+			if err != nil {
+				return SpawnResult{}, err
+			}
+			if _, err := planSpawn(st); err != nil {
+				return SpawnResult{}, err
+			}
+			*d, jevStatus = s.askJev(ctx, p, policy, *d, req.Task)
+		}
+	}
+	pending, st, err := s.planAndOpen(ctx, req.Selector, planSpawn)
 	if err != nil {
 		return SpawnResult{}, err
 	}
