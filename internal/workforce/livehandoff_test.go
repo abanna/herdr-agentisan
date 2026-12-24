@@ -229,6 +229,7 @@ func TestRetireRefusesAPendingHandoffAcrossALiveHandoff(t *testing.T) {
 	liveHandoff(f.h, w.PaneID)
 	f.h.mu.Unlock()
 
+	version, before := dataVersion(t, f)
 	for name, req := range map[string]workforce.RetireRequest{
 		"by logical id": {Target: w.ID},
 		"by pane id":    {Target: w.PaneID},
@@ -236,6 +237,7 @@ func TestRetireRefusesAPendingHandoffAcrossALiveHandoff(t *testing.T) {
 	} {
 		_, err := f.svc.Retire(t.Context(), req)
 		require.ErrorIs(t, err, workforce.ErrHandoffPending, name)
+		assert.Equal(t, before, version())
 		assert.Contains(t, err.Error(), next, name)
 	}
 	assert.Empty(t, f.h.params("pane.close"))
@@ -473,12 +475,15 @@ func TestRetireByPaneIDRefusesAPaneRekeyedMeanwhile(t *testing.T) {
 			f.h.mu.Lock()
 			liveHandoff(f.h, w.PaneID)
 			lists := 0
+			version, before := dataVersion(t, f)
 			var rekeyed error
 			f.h.onCall = func(method string) { // under the fake's lock
 				if method == "pane.list" {
 					if lists++; lists == 2 { // the wait's first poll
 						f.h.pane(w.PaneID).tokens = map[string]string{team.HandoffKey: "⟳ READY"}
+						assert.Equal(t, before, version())
 						rekeyed = f.st.RekeyWorker(context.Background(), row, w.PaneID, "term_renewed")
+						before = version()
 					}
 				}
 			}
@@ -487,6 +492,7 @@ func TestRetireByPaneIDRefusesAPaneRekeyedMeanwhile(t *testing.T) {
 			res, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.PaneID, AfterHandoff: true})
 			f.h.mu.Lock()
 			assert.NoError(t, rekeyed)
+			assert.Equal(t, before, version())
 			f.h.mu.Unlock()
 			if pending {
 				assert.ErrorIs(t, err, workforce.ErrHandoffPending, "answered %+v", res)
