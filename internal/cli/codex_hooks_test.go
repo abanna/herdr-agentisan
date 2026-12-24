@@ -211,3 +211,40 @@ func TestCodexHooksTurnRefusesASecondCopy(t *testing.T) {
 	require.ErrorIs(t, err, codexhooks.ErrInConfigTOML)
 	assert.NoFileExists(t, filepath.Join(home, codexhooks.FileName))
 }
+
+func TestCodexHooksRefusesChangedHome(t *testing.T) {
+	t.Parallel()
+	a, b := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	raw := a + "/link/.."
+	for _, key := range []string{"CODEX_HOME", "HOME"} {
+		ctx := codexEnv(t, map[string]string{key: raw})
+		for _, args := range [][]string{{"codex", "hooks"}, {"codex", "hooks", "--check"}} {
+			out, err := runCtx(ctx, args...)
+			if assert.ErrorIs(t, err, codexhooks.ErrNoHome, "%s %v: %s", key, args, out) {
+				assert.ErrorContains(t, err, raw)
+				assert.ErrorContains(t, err, `"`+a+`"`)
+			}
+		}
+	}
+	for _, home := range []string{a, b, a + "/.codex", b + "/.codex"} {
+		assert.NoFileExists(t, filepath.Join(home, codexhooks.FileName))
+		assert.NoFileExists(t, filepath.Join(home, "config.toml"))
+	}
+}
+
+func TestRelativeCodexHomeUnderLogicalPWD(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	for raw, cwd := range map[string]string{"..": a + "/link", ".": a + "/link/.."} {
+		t.Chdir(cwd)
+		t.Setenv("PWD", cwd)
+		ctx := codexEnv(t, map[string]string{"CODEX_HOME": raw})
+		_, err := runCtx(ctx, "codex", "hooks", "--check")
+		assert.ErrorIs(t, err, codexhooks.ErrNoHome)
+		assert.ErrorContains(t, err, `"`+raw+`"`)
+		assert.ErrorContains(t, err, `"`+a+`"`)
+	}
+}

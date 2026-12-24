@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,7 +42,15 @@ func (m merged) checkTests() error {
 			return m.invalidf(testLocksPath, "entry %d is not a path", i+1)
 		case !filepath.IsAbs(p):
 			return m.invalidf(testLocksPath, "entry %d, %s, is not an absolute path; ~ is not expanded", i+1, FormatValue(p))
-		case slices.Contains(seen, filepath.Clean(p)):
+		}
+		dir, name := filepath.Split(p)
+		if name == ".." {
+			dir = p
+		}
+		if !CleanKeepsDir(dir, filepath.Clean(dir), os.Stat) {
+			return m.invalidf(testLocksPath, "entry %d: cannot verify the same directory for %q and %q", i+1, p, filepath.Clean(p))
+		}
+		if slices.Contains(seen, filepath.Clean(p)) {
 			return m.invalidf(testLocksPath, "entry %d, %s, names a lock file already listed", i+1, FormatValue(p))
 		}
 		seen = append(seen, filepath.Clean(p))

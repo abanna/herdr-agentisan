@@ -33,6 +33,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/abanna/herdr-agentisan/internal/settings"
 )
 
 const (
@@ -211,6 +213,9 @@ func Home(lookup func(string) (string, bool)) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: CODEX_HOME %s: %w", ErrNoHome, v, err)
 		}
+		if !settings.CleanKeepsDir(v, abs, os.Stat) {
+			return "", fmt.Errorf("%w: cannot verify CODEX_HOME %q and %q are the same directory", ErrNoHome, v, abs)
+		}
 		st, err := os.Stat(abs)
 		if err != nil {
 			return "", fmt.Errorf("%w: CODEX_HOME: %w", ErrNoHome, err)
@@ -223,6 +228,9 @@ func Home(lookup func(string) (string, bool)) (string, error) {
 	home, ok := lookup("HOME")
 	if !ok || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("%w: neither CODEX_HOME nor an absolute HOME is set", ErrNoHome)
+	}
+	if !settings.CleanKeepsDir(home, filepath.Clean(home), os.Stat) {
+		return "", fmt.Errorf("%w: cannot verify HOME %q and %q are the same directory", ErrNoHome, home, filepath.Clean(home))
 	}
 	return filepath.Join(home, ".codex"), nil
 }
