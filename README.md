@@ -835,14 +835,14 @@ percents in place of the rules' 75 and 80. Like the rest of `[routing]` it
 belongs to the shared file and `--set`. `config resolve --check-secrets`
 reads the key from the file, and prints only whether it is there. While
 both are enabled, `worker spawn` asks Jev once about a coder's task packet,
-before it opens anything, if it has an assignment and Jev can change the
+if the first plan passes, the packet has an assignment and Jev can change the
 route. A model override skips Jev. `team up` uses defaults. A Codex coder
 defaults to Sol 6.2 at medium.
 A demanding answer that meets the thresholds raises it to high. With no
 qualifying answer, including when Jev is off, unreachable, or missing its
 key, the coder keeps its default. Claude coders default to Sonnet 5.6 at high
-and can move to Opus 5.6 at high. The routed event's `fallback_reason` and
-`jev_error` record any fallback.
+and can move to Opus 5.6 at high. For spawns that opened workers, the
+routed event's `fallback_reason` and `jev_error` record any fallback.
 
 Research defaults to Sonnet 5.6 at high or Sol 6.2 at medium. Librarians
 default to Haiku 5.5 or Luna 6 at low. For small jobs, bosses can choose an

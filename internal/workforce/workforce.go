@@ -472,7 +472,7 @@ func (s *Service) resolve(ctx context.Context, sel Selector) (settings.Team, *se
 	return t, p, l, nil
 }
 
-// load reads one team's state for an op that changes it, under the
+// load reads one team's state. Changes require a fresh read under the
 // workforce lock.
 func (s *Service) load(ctx context.Context, sel Selector) (state, error) {
 	t, p, l, err := s.resolve(ctx, sel)
