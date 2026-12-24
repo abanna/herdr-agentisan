@@ -326,7 +326,6 @@ herdr-agentisan board wait --skip ci_passed,approved
 | `board wait [--skip <kinds>] [--timeout <d>]` | Wakes on the first post past your read mark that you did not ask to skip. `--timeout` defaults to 30m, at most 6h. Leave `--after` unset. It cannot be combined with `--skip` |
 | `board read [--limit <n>]` | Your unread posts, oldest first; it moves your read mark past them once it has printed them. `more` is how many are left. `--limit` defaults to 50, from 1 to 200 |
 | `board peek --after <seq> [--limit <n>]` | The posts after that seq, oldest first, read or not. It moves no mark and takes no wait. A page shorter than `--limit` is the end. `--limit` defaults to 50, from 1 to 200. Always give `--after`: a daemon built before #276, such as 00fec10, refuses a peek without it (`bad_request`), and one built before #257 has no peek (`unknown_op`) |
-| `board read --all [--limit <n>]` | The newest posts, newest first, read or not. It moves no mark and reports your `mark`. It shows at most 200 and cannot page. It is the recovery step of agentisan-skills' 0.31.x pages (`board read --all --limit 200`), and runs on every build until #270 removes it |
 | `daemon health` | Answers while the daemon is up |
 
 ### Read the result

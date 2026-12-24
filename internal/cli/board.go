@@ -42,7 +42,6 @@ func newBoardReadCmd() *cobra.Command {
 	var (
 		f     opFlags
 		limit int
-		all   bool
 	)
 	c := &cobra.Command{
 		Use:   "read",
@@ -50,15 +49,9 @@ func newBoardReadCmd() *cobra.Command {
 		Long: "Reads your team's board as its boss, or as the user from the dashboard in the\n" +
 			"boss's tab: prints the posts after your read mark, oldest first, then moves the\n" +
 			"mark past them; more says how many are left. After a failed read, the next one\n" +
-			"may show a post again: skip a seq you have seen. With --all, the newest posts\n" +
-			"instead, newest first, read or not, and no mark moves.",
+			"may show a post again: skip a seq you have seen.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if all {
-				return f.runOp(cmd, args, daemon.OpBoardRead, func() (any, error) {
-					return daemon.BoardReadRequest{Limit: limit, All: true}, nil
-				})
-			}
 			return f.runOpThen(cmd, args, daemon.OpBoardPeek, func() (any, error) {
 				return daemon.BoardPeekRequest{Limit: limit}, nil
 			}, func(socket string, data json.RawMessage) error {
@@ -75,7 +68,6 @@ func newBoardReadCmd() *cobra.Command {
 	}
 	f.add(c, false)
 	c.Flags().IntVar(&limit, "limit", daemon.DefaultBoardLimit, fmt.Sprintf("at most this many posts, 1 to %d", store.MaxBoardRead))
-	c.Flags().BoolVar(&all, "all", false, "the newest posts, newest first, read or not, moving no mark")
 	return c
 }
 
