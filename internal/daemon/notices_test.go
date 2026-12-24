@@ -380,8 +380,8 @@ func TestNoticesSettleOnlyWhatTheSinkAccepted(t *testing.T) {
 	assert.True(t, acked)
 }
 
-// TestNoticesDropARepeat: the default repeat window (300 s) holds at the
-// poll's pace: a worker blocked, unblocked and blocked again is told once.
+// TestNoticesDropARepeat: after an unblock, the next block is news even
+// inside the default 300 s window. Further polls add no more lines.
 func TestNoticesDropARepeat(t *testing.T) {
 	t.Parallel()
 	th := newTeamHerdr(t)
@@ -393,10 +393,10 @@ func TestNoticesDropARepeat(t *testing.T) {
 	th.setPane("wN:p1", "agent_status", "blocked")
 	waitLine(t, &logs, "pee01 is blocked")
 	th.setPane("wN:p1", "agent_status", "working")
-	polled(t, th.srv, 2)
+	waitLine(t, &logs, "pee01 is no longer blocked")
 	th.setPane("wN:p1", "agent_status", "blocked")
 	polled(t, th.srv, 3)
-	assert.Equal(t, 1, waitLine(t, &logs, "pee01 is blocked"), "the repeat inside 300 s is dropped")
+	assert.Equal(t, 2, waitLine(t, &logs, "pee01 is blocked"))
 }
 
 // TestNoticesFollowEachProjectsTable: a project's own [projects.<p>.notices]

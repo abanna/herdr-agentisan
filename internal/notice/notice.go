@@ -66,8 +66,8 @@ var Kinds = []Kind{TurnEnded, Blocked, Unblocked, Unknown, Gone, Started, CtxSof
 // but the context ceiling, which always reaches the boss (D7).
 func (k Kind) Skippable() bool { return k != CtxCeiling }
 
-// Repeats reports whether a notice of k again inside the repeat window is
-// dropped. A turn's end and a start are events, never repeats, and the
+// Repeats reports whether k participates in Config.Repeat.
+// A turn's end and a start are events, never repeats, and the
 // context levels are not either: their source keeps a memory of its own
 // per level, and a level crossed again after it re-armed is news. Nor are
 // GitHub's: its seen-set tells each once, and a PR's CI failing again at a
@@ -80,8 +80,7 @@ func (k Kind) Repeats() bool {
 type Notice struct {
 	// Project is the team whose boss it is for.
 	Project string
-	// Subject is what it is about, such as a pane id: a repeat is the same
-	// subject and kind again (Config.Repeat).
+	// Subject is what it is about, such as a pane id (Config.Repeat).
 	Subject string
 	// Worker is the worker it is about, by the name a mute takes
 	// (WorkerName); "" for a notice about no worker, which no mute silences.
@@ -109,8 +108,8 @@ type Config struct {
 	// Gap is the least time between two messages to the boss: notices that
 	// come sooner wait and go out together. Zero sends every poll's.
 	Gap time.Duration
-	// Repeat is how long the same subject and kind is dropped after it was
-	// let through, for a kind that repeats (Kind.Repeats). Zero drops none.
+	// Repeat suppresses a match by worker and kind for this long after
+	// the last repeatable notice accepted for the subject. Zero drops none.
 	Repeat time.Duration
 	// Board says the team's notices.delivery is board (A74): its boss's
 	// notices and messages are posted on its board while it runs Claude.

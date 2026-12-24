@@ -100,13 +100,14 @@ type Batcher struct {
 	pending map[string][]Notice
 	// sent is when each team's boss was last sent a message.
 	sent map[string]time.Time
-	// passed is when each team's subject and kind was last let through.
+	// passed records the last repeatable notice accepted per team and subject.
 	passed map[repeatKey]time.Time
 }
 
 type repeatKey struct {
 	project, subject string
 	kind             Kind
+	worker           string
 }
 
 // NewBatcher is a Batcher with each team's Config.
@@ -132,17 +133,20 @@ func (b *Batcher) Add(now time.Time, ns []Notice) {
 	}
 }
 
-// repeat reports whether n repeats a notice let through within its team's
+// repeat checks the subject's last accepted notice within its team's
 // window, and otherwise records it as let through now. Only a kind that
 // Repeats can be a repeat.
 func (b *Batcher) repeat(cfg Config, n Notice, now time.Time) bool {
 	if !n.Kind.Repeats() || cfg.Repeat <= 0 {
 		return false
 	}
-	k := repeatKey{n.Project, n.Subject, n.Kind}
+	k := repeatKey{n.Project, n.Subject, n.Kind, n.Worker}
 	if at, ok := b.passed[k]; ok && now.Sub(at) < cfg.Repeat {
 		return true
 	}
+	maps.DeleteFunc(b.passed, func(old repeatKey, _ time.Time) bool {
+		return old.project == k.project && old.subject == k.subject
+	})
 	b.passed[k] = now
 	return false
 }

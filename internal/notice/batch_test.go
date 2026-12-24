@@ -12,6 +12,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
+	"github.com/abanna/herdr-agentisan/internal/team"
 )
 
 var t0 = time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
@@ -60,9 +61,8 @@ func TestBatcherGap(t *testing.T) {
 	assert.Empty(t, b.Flush(t0.Add(time.Hour)), "and nothing more")
 }
 
-// TestBatcherRepeat: the same subject and kind is dropped for the repeat
-// window after it was let through, and acknowledged; a turn ending and a
-// start never are.
+// TestBatcherRepeat: a match for the last repeatable notice is dropped
+// and acknowledged inside the window. Turn ends and starts never repeat.
 func TestBatcherRepeat(t *testing.T) {
 	t.Parallel()
 	cfg := notice.Config{Repeat: notice.DefaultRepeat}
@@ -90,6 +90,100 @@ func TestBatcherRepeat(t *testing.T) {
 
 	b.Add(t0.Add(notice.DefaultRepeat), []notice.Notice{blocked("ha", "p1")})
 	assert.Equal(t, []string{"p1 is blocked"}, lines(b.Flush(t0.Add(notice.DefaultRepeat)))["ha"], "at the window's end it is let through")
+}
+
+func TestBatcherStatusChanges(t *testing.T) {
+	t.Parallel()
+	working := agentPane("w1:p1", "a", team.StatusWorking)
+	blocked := agentPane("w1:p1", "a", team.StatusBlocked)
+	unknown := agentPane("w1:p1", "a", team.StatusUnknown)
+	next := agentPane("w1:p1", "b", team.StatusWorking)
+	shell := team.Worker{ID: "w1:p1", Pane: team.Pane{ID: "w1:p1", Status: team.StatusUnknown}}
+	for name, tc := range map[string]struct {
+		polls []team.Worker
+		want  []string
+	}{
+		"blocked again": {
+			[]team.Worker{blocked, working, blocked},
+			[]string{"a is blocked", "a is no longer blocked", "a is blocked"},
+		},
+		"second block ends": {
+			[]team.Worker{blocked, working, blocked, working},
+			[]string{"a is blocked", "a is no longer blocked", "a is blocked", "a is no longer blocked"},
+		},
+		"blocked after reported unknown": {
+			[]team.Worker{blocked, unknown, unknown, blocked},
+			[]string{"a is blocked", "a's status is unknown", "a is blocked"},
+		},
+		"one unknown poll does not end a block": {
+			[]team.Worker{blocked, unknown, blocked},
+			[]string{"a is blocked"},
+		},
+		"two agents exit the same pane": {
+			[]team.Worker{shell, next, shell},
+			[]string{"a's agent exited (pane w1:p1)", "b's agent exited (pane w1:p1)"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := notice.NewWatch()
+			w.Observe(teamOf(nil, working), nil, true)
+			b := notice.NewBatcher(notice.Configs{Default: notice.DefaultConfig()})
+			var got []string
+			for i, p := range tc.polls {
+				now := t0.Add(time.Duration(i) * 3 * time.Second)
+				b.Add(now, w.Observe(teamOf(nil, p), nil, true))
+				got = append(got, lines(b.Flush(now))["ha"]...)
+			}
+			got = append(got, lines(b.Flush(t0.Add(notice.DefaultGap)))["ha"]...)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Only an accepted repeatable notice for this project and pane replaces
+// its last one, even when the first worker returns before the next flush.
+func TestBatcherLastWorkerPerPane(t *testing.T) {
+	t.Parallel()
+	cfg := notice.DefaultConfig()
+	cfg.Skip = map[notice.Kind]bool{notice.Unknown: true}
+	b := notice.NewBatcher(notice.Configs{Default: cfg})
+	a, other := about("a", notice.Gone), about("b", notice.Gone)
+	other.Subject = a.Subject
+	elsewhere := other
+	elsewhere.Project = "other"
+	b.Add(t0, []notice.Notice{
+		a, elsewhere, about("b", notice.Blocked), about("a", notice.TurnEnded),
+		about("a", notice.Unknown), a, other, other, a,
+	})
+	assert.Equal(t, map[string][]string{
+		"ha":    {"a gone", "b blocked", "a turn_ended", "b gone", "a gone"},
+		"other": {"b gone"},
+	}, lines(b.Flush(t0)))
+}
+
+func TestBatcherFlippingWorker(t *testing.T) {
+	t.Parallel()
+	w := notice.NewWatch()
+	w.Observe(teamOf(nil, agentPane("w1:p1", "a", team.StatusWorking)), nil, false)
+	b := notice.NewBatcher(notice.Configs{Default: notice.DefaultConfig()})
+	var messages, delivered int
+	for i := range 100 { // Five minutes at one poll every three seconds.
+		now := t0.Add(time.Duration(i) * 3 * time.Second)
+		status := team.StatusBlocked
+		if i%2 == 1 {
+			status = team.StatusWorking
+		}
+		b.Add(now, w.Observe(teamOf(nil, agentPane("w1:p1", "a", status)), nil, false))
+		for _, m := range b.Flush(now) {
+			messages++
+			delivered += len(m.Lines)
+			assert.LessOrEqual(t, len(m.Lines), 10)
+		}
+	}
+	assert.Equal(t, 10, messages)
+	assert.Equal(t, 91, delivered, "one at 0 s and ten per gap through 270 s")
+	assert.Len(t, lines(b.Flush(t0.Add(5 * time.Minute)))["ha"], 9, "the rest wait until 300 s")
 }
 
 // TestBatcherSkip drops and acknowledges the kinds a team skips, except the

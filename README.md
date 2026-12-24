@@ -484,8 +484,13 @@ ha-coder-2 finished a turn · ctx 44% · NERD-5322 · verify
 ```
 
 The daemon only informs; it never acts on a notice. Each team's notices are
-coalesced, and its boss gets at most one message every `gap` seconds. The same
-worker and kind again within `repeat` seconds is dropped. `[notices]` in
+coalesced, and its boss gets at most one message every `gap` seconds. For
+each pane, the team remembers the last `blocked`, `unblocked`, `unknown` or
+`gone` notice it accepted. Within `repeat` seconds it drops only a match
+for both that worker and that kind. If a worker unblocks and blocks
+again, the boss hears about both changes unless a notice is skipped or
+muted. Skipped or muted notices leave that memory unchanged, so skipping
+`unblocked` can suppress the next block too. `[notices]` in
 `herdr-agentisan.toml`, or `[projects.<p>.notices]`, sets these and `skip`,
 the kinds not told; see the sample. The daemon reads them when it starts.
 A `[notices.attention]` table left from an older sample does nothing: it is
