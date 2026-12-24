@@ -140,7 +140,7 @@ func TestLocateRefusesChangedUVDirectory(t *testing.T) {
 	later := withUV(t)
 	require.NoError(t, os.Mkdir(b+"/child", 0o700))
 	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
-	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700))
+	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
 	raw := a + "/link/.."
 	for _, path := range []string{raw, raw + ":" + filepath.Dir(later)} {
 		t.Setenv("PATH", path)
@@ -150,7 +150,7 @@ func TestLocateRefusesChangedUVDirectory(t *testing.T) {
 			assert.ErrorContains(t, err, `"`+a+`"`)
 		}
 	}
-	require.NoError(t, os.WriteFile(a+"/uv", nil, 0o700))
+	require.NoError(t, os.WriteFile(a+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
 	t.Setenv("PATH", raw)
 	got, err := bundle.Locate(repo, "v1")
 	if assert.ErrorIs(t, err, bundle.ErrUnavailable, "selected %v", got.Argv) {
@@ -209,7 +209,7 @@ func TestUVParentStepsAndLogicalPWD(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700))
+	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
 	t.Chdir(a + "/link/..")
 	t.Setenv("PWD", a+"/link/..")
 	t.Setenv("GODEBUG", "execerrdot=0")
