@@ -279,8 +279,8 @@ func TestBossUsageDefersWorkerRekey(t *testing.T) {
 	ctxRun(t, o, &lockedLog{})
 	polled(t, th.srv, 3)
 	require.EqualValues(t, 4242, row(t, dir, th, "ha-coder-1").ShellPID)
-	const token = "- - 98@4000000500 -"
-	reportLimits(th, "w14:p2", token)
+	const sample = "- - 98@4000000500 -"
+	reportLimits(th, "w14:p2", sample)
 	th.setShell("w14:p2", 4242, true)
 	th.setPane("w14:p2", "terminal_id", "renewed")
 	polled(t, th.srv, 3)
@@ -291,7 +291,7 @@ func TestBossUsageDefersWorkerRekey(t *testing.T) {
 	require.Equal(t, "renewed", row(t, dir, th, "ha-coder-1").Terminal)
 	require.Empty(t, toasts(t, th))
 	th.setAgents(named("w14:p1", "ha-boss"), named("w14:p2", "ha-coder-1"))
-	reportLimits(th, "w14:p1", token)
+	reportLimits(th, "w14:p1", sample)
 	polled(t, th.srv, 3)
 	require.Len(t, toasts(t, th), 1, "the real boss still gets its warning")
 }
