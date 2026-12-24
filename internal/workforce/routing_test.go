@@ -245,7 +245,7 @@ func TestSpawnRoutingRefusals(t *testing.T) {
 		"an alias, not a binding":     {req: workforce.SpawnRequest{Group: "coder", Count: 1, Model: "opus"}, want: routing.ErrOverrideRefused},
 		"a premium binding":           {req: workforce.SpawnRequest{Group: "debugger", Count: 1, Model: "claude_premium"}, config: strings.Replace(routingOn, opsGroup, "\n[projects.herdr-agentisan.groups.debugger]\nworkers = 0\nslots = 1\n", 1) + debuggerEnvFile, want: routing.ErrOverrideRefused, says: "premium"},
 		"the other provider's model":  {req: workforce.SpawnRequest{Group: "coder", Count: 1, Model: "codex_strong"}, want: routing.ErrProviderMismatch, says: "and the worker type coder runs claude"},
-		"Astra by model ID":           {req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex", Model: "gpt-6.2-astra"}, want: routing.ErrOverrideRefused, says: "is not a binding coder allows"},
+		"Astra by model ID":           {req: workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "codex", Model: "gpt-6.3-astra"}, want: routing.ErrOverrideRefused, says: "is not a binding coder allows"},
 		"an effort the binding lacks": {req: workforce.SpawnRequest{Group: "coder", Count: 1, Effort: "low"}, want: routing.ErrOverrideRefused, says: "--effort"},
 		"a packet --provider disagrees with": {
 			req:  workforce.SpawnRequest{Group: "coder", Count: 1, Provider: "claude", Task: &routing.Task{LookupStatus: routing.LookupFound, ProviderPreference: "codex"}},

@@ -18,7 +18,7 @@ import (
 
 // rulesSHA256 is the sha256 of the user's approved rules v1. A
 // change to the rules changes it, deliberately: the rules are the spec.
-const rulesSHA256 = "f72a3c2bcac2c36c0daf240ed8b9c04dd62368692aa6902dccb5f3b18d267e33"
+const rulesSHA256 = "45532dde714d5edce12e097257eccbe781bc1f80bdb7a3b398a352dbf6d7589b"
 
 // rulesFile is the embedded rules, as committed.
 const rulesFile = "rules/jev-routing-v1.json"
@@ -61,7 +61,7 @@ func TestCodexBindingModels(t *testing.T) {
 		efforts            []any
 	}{
 		{"codex_strong", "gpt-6.2-sol", "Sol 6.2", []any{"medium", "high", "xhigh"}},
-		{"codex_premium", "gpt-6.2-astra", "Astra 6.2", []any{"high", "xhigh"}},
+		{"codex_premium", "gpt-6.3-astra", "Astra 6.3", []any{"high", "xhigh"}},
 		{"codex_terra", "gpt-6.1-terra", "Terra 6.1", []any{"low"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAstraRequiresOwnerDebuggerOverride(t *testing.T) {
 		if role != "alex_debugger" {
 			assert.ErrorIs(t, r.CheckOverrides(role, routing.RoleOverride{"codex_premium"}), routing.ErrOverrideRefused, role)
 		}
-		for _, model := range []string{"codex_premium", "gpt-6.2-astra"} {
+		for _, model := range []string{"codex_premium", "gpt-6.3-astra"} {
 			_, err := p.Resolve(routing.Request{Role: role, Provider: routing.Codex, Model: model}, now)
 			assert.ErrorIs(t, err, routing.ErrOverrideRefused, "%s with --model %s", role, model)
 		}
@@ -102,6 +102,9 @@ func TestNewPreservesDebuggerAstraOverrideWithRoutingOffAndOn(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, enabled, p.Enabled())
 			assert.Equal(t, "codex_premium", p.UserOverride("alex_debugger", routing.Codex))
+			d, err := p.Resolve(routing.Request{Role: "alex_debugger", Provider: routing.Codex}, now)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"gpt-6.3-astra", "high"}, []string{d.ModelID, d.Effort})
 		})
 	}
 }

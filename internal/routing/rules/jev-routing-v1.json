@@ -10,7 +10,7 @@
     "codex_strong": {"model_id": "gpt-6.2-sol", "alias": "Sol 6.2", "efforts": ["medium", "high", "xhigh"]},
     "codex_terra": {"model_id": "gpt-6.1-terra", "alias": "Terra 6.1", "efforts": ["low"]},
     "claude_premium": {"model_id": "claude-fable-5-2", "alias": "Fable 5.2", "efforts": ["high", "xhigh"]},
-    "codex_premium": {"model_id": "gpt-6.2-astra", "alias": "Astra 6.2", "efforts": ["high", "xhigh"]}
+    "codex_premium": {"model_id": "gpt-6.3-astra", "alias": "Astra 6.3", "efforts": ["high", "xhigh"]}
   },
   "roles": {
     "boss": {"allowed": ["claude_strong", "codex_strong"], "default": "claude_strong", "default_effort": "high", "selection": "explicit", "premium_allowed": false},
