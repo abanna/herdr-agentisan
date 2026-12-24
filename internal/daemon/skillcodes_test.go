@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"cmp"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -73,11 +72,10 @@ func TestSkillClassifiesEveryWorkforceCode(t *testing.T) {
 	}
 }
 
-// emittedCodes checks workforceOps before later registrations. Compare
-// mapper entry points (which cannot distinguish closure state) and results
-// for the table's sentinels. The source check reads direct refuse/refuseWith
-// calls, workforceCode/refusalOf returns and explicit code fields. It trusts
-// the forwarding expressions below and does not trace aliases or wire data.
+// emittedCodes checks mapper entry addresses and table sentinel results
+// in the workforceOps fixture. It also scans refuse/refuseWith arguments,
+// workforceCode/refusalOf returns and Code/code keys by spelling. It trusts
+// the forwards below and does not trace aliases, later wiring or wire data.
 func emittedCodes(t *testing.T) []string {
 	t.Helper()
 	emitters := map[string]int{"refuse": 0, "refuseWith": 1}
@@ -102,9 +100,21 @@ func emittedCodes(t *testing.T) []string {
 		}, 0)
 		require.NoError(t, err)
 		require.Contains(t, pkgs, name)
-		scope := ast.NewScope(nil)
+		// Count possible bindings across all files and scopes, even mutually
+		// exclusive builds. Conservatively count uses in binding positions too.
+		bindings := map[string][]*ast.Ident{}
 		for _, src := range pkgs[name].Files {
-			maps.Copy(scope.Objects, src.Scope.Objects)
+			ast.PreorderStack(src, nil, func(n ast.Node, stack []ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					switch stack[len(stack)-1].(type) {
+					case *ast.ImportSpec:
+						require.NotEqual(t, ".", id.Name, "dot import at %s", fs.Position(id.Pos()))
+					case *ast.ValueSpec, *ast.Field, *ast.AssignStmt, *ast.RangeStmt:
+						bindings[id.Name] = append(bindings[id.Name], id)
+					}
+				}
+				return true
+			})
 		}
 		for _, src := range pkgs[name].Files {
 			fn := ""
@@ -160,7 +170,7 @@ func emittedCodes(t *testing.T) []string {
 					require.IsType(t, &ast.AssignStmt{}, code.(*ast.Ident).Obj.Decl)
 					return true
 				}
-				codes = append(codes, literalCode(t, fs, scope, code))
+				codes = append(codes, literalCode(t, fs, bindings, code))
 				return true
 			})
 		}
@@ -168,14 +178,17 @@ func emittedCodes(t *testing.T) []string {
 	return codes
 }
 
-// Accept string literals and simple constants resolved in this package.
-func literalCode(t *testing.T, fs *token.FileSet, scope *ast.Scope, code ast.Expr) string {
+// Accept a string literal or one unambiguous, explicitly initialized constant.
+func literalCode(t *testing.T, fs *token.FileSet, bindings map[string][]*ast.Ident, code ast.Expr) string {
 	t.Helper()
 	if id, ok := code.(*ast.Ident); ok {
-		obj := cmp.Or(id.Obj, scope.Lookup(id.Name))
+		candidates := bindings[id.Name]
+		require.Len(t, candidates, 1, "%s: unreadable code %s", fs.Position(id.Pos()), id)
+		obj := candidates[0].Obj
 		require.True(t, obj != nil && obj.Kind == ast.Con, "%s: unreadable code %s", fs.Position(id.Pos()), id)
 		decl := obj.Decl.(*ast.ValueSpec)
-		require.Len(t, decl.Values, 1)
+		require.True(t, len(decl.Names) == 1 && decl.Names[0] == candidates[0] && len(decl.Values) == 1,
+			"%s: unreadable code %s", fs.Position(id.Pos()), id)
 		code = decl.Values[0]
 	}
 	value, err := strconv.Unquote(types.ExprString(code))
