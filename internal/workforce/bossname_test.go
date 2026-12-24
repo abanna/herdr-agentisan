@@ -305,3 +305,64 @@ func TestBossCommandsWarnOnceOrNotAtAll(t *testing.T) {
 		})
 	}
 }
+
+// TestTheBosssNameOnALiveWorkersPaneIsWarned (#264): mail for the boss waits
+// while a live worker's row binds the pane that bears its name, so status
+// and send name the pane, the worker and the count. Where the mail is posted
+// they say that the boss cannot read there, with no count. A boss that
+// has the name on a pane of its own warns of nothing.
+func TestTheBosssNameOnALiveWorkersPaneIsWarned(t *testing.T) {
+	t.Parallel()
+	const want = "ha-boss is on pane %s, which belongs to the live worker ha-coder-7, so nothing reaches the boss: %s. Remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name."
+	for name, tc := range map[string]struct {
+		delivery notice.Delivery
+		agent    string
+		lost     bool
+		own      bool // the boss has the name on a pane of its own too
+		warns    bool
+	}{
+		"typed":                    {delivery: notice.DeliverTyped, agent: "claude", warns: true},
+		"held, its agent detected": {delivery: notice.DeliverHeld, agent: "claude", warns: true},
+		"held, no agent detected":  {delivery: notice.DeliverHeld, warns: true},
+		"board: posted":            {delivery: notice.DeliverBoard, agent: "claude", warns: true},
+		"board: a boss of its own": {delivery: notice.DeliverBoard, agent: "claude", own: true},
+		"board: the row is lost":   {delivery: notice.DeliverBoard, agent: "claude", lost: true},
+		"typed, the row is lost":   {delivery: notice.DeliverTyped, agent: "claude", lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.svc.Delivery = func(string) notice.Delivery { return tc.delivery }
+			f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = "ha-boss", tc.agent })
+			f.bindRow(t, "ha-coder-7", "coder", f.boss)
+			if tc.lost {
+				f.markLost(t, "ha-coder-7")
+			}
+			if tc.own {
+				f.h.setPane(f.h.addPane(f.boss, "claude", "idle"), func(p *fakePane) { p.name = "ha-boss" })
+			}
+			worker := f.h.addPane(f.boss, "claude", "idle")
+			f.h.setPane(worker, func(p *fakePane) { p.name = "ha-coder-8" })
+			f.bindRow(t, "ha-coder-8", "coder", worker)
+			for i, count := range []string{"1 message waits", "2 messages wait"} {
+				sent, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "boss", Body: "one", CallerPane: worker})
+				require.NoError(t, err)
+				status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+				require.NoError(t, err)
+				got, has := warningsOf(t, status)
+				sentWarnings, sentHas := warningsOf(t, sent)
+				assert.Equal(t, has, sentHas)
+				assert.Equal(t, got, sentWarnings)
+				if !tc.warns {
+					assert.False(t, has, "warnings: %v", got)
+					continue
+				}
+				if tc.delivery == notice.DeliverBoard {
+					assert.Equal(t, []string{"ha-boss is on pane " + f.boss + ", which belongs to the live worker ha-coder-7, so board commands there are refused for the boss. The boss's messages are posted on the board. Remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name."}, got)
+					continue
+				}
+				assert.Equal(t, []string{fmt.Sprintf(want, f.boss, count)}, got, "message %d", i+1)
+			}
+		})
+	}
+}

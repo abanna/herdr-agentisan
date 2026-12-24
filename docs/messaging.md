@@ -25,14 +25,16 @@ BODY
 
 The command prints one JSON object, such as
 `{"ok":true,"data":{"id":"<ulid>","state":"queued","to":{"kind":"boss","id":"ha-boss"},"from":{"kind":"worker","id":"ha-coder-1"}}}`.
-`to` and `from` say whom the daemon took the message to be to and from. To
-a boss the daemon holds messages for (A74), it adds `warnings`: nothing
-reaches that boss and how many messages wait for it (#216). When an agent no
-worker is bound to runs in its boss place and none there bears its name, the warning gives `herdr agent rename <the boss's pane> <boss>`
-and names no pane, since nothing tells the boss's pane from a worker's; when a pane bears the name but herdr detects no agent there,
-it gives no command, since the messages wait until that agent is seen. A
-place with no such agent, only a shell or only bound workers, gets no
-warning. A refusal exits 1:
+`to` and `from` say whom the daemon took the message to be to and from.
+When the daemon warns that mail is waiting for the boss, `warnings` includes
+the count (#216). If only a worker's pane in the boss tab bears the
+boss's name, the warning names the pane and worker, even for posted mail
+(see [Which pane is the boss](#which-pane-is-the-boss)).
+If the boss tab has an unbound agent but no pane there bears the name,
+the warning gives `herdr agent rename <the boss's pane> <boss>` and leaves
+the choice to you. If herdr sees no agent on a held board boss's named pane, the
+warning gives no command. A shell alone or workers without the boss's name
+draw no warning. A refusal exits 1:
 
 | Code | Why |
 | --- | --- |
@@ -232,6 +234,47 @@ deduplicate by post ID on retry.
 Direct notices post in batches of 100, with long bodies split and one
 `undelivered` post per refusal. A typed claim or undrained queue sends
 the flush to a fresh inbox row for dispatch under A74.
+
+## Which pane is the boss
+
+The daemon looks for an agent named `<short>-boss` in the `<short>-boss`
+tab. A pane labelled as a dashboard never counts, even under that name.
+If the latest poll ties the pane to a worker, even one still starting, the
+daemon skips it for typed boss mail and for remembering the boss's agent (#264).
+Ordinary `board` commands there fail with `not_allowed`, `herdr_failed`
+if a lookup fails, or `not_ready` if the poll has no model.
+
+A real boss in a worker's pane faces the same limits. Mail waits unless
+the team uses the board and the daemon remembers Claude. Then mail still
+posts. In the boss tab, `team status` and `send` to the boss name the worker
+and pane, with a count for waiting mail or an access warning for posted mail.
+If the worker is in its own tab and the boss is unnamed, you get only the
+general rename advice for waiting mail and no warning for posted mail.
+
+**Remove the boss's name from the old pane first.** Start the boss in its
+own pane in the same boss tab and give that pane the name.
+
+The daemon checks the latest poll before each typed boss message. If herdr
+fails to list panes, workspaces or tabs, the rest wait for a good poll.
+
+### Known limits
+
+- After the name moves, mail can reach the wrong pane until the next poll,
+  normally about three seconds. A slow poll stretches that window. A claim
+  or prompt already in progress can still land. A brief socket error can
+  stop polling while mail keeps going to the last known name.
+- If a poll cannot read the worker list, even held mail can reach the named
+  worker. The same can happen after a live herdr handoff if herdr cannot
+  describe the pane or the daemon cannot record its new terminal.
+- Any session in the boss tab without a worker binding can get mail under
+  the boss's name, including a lost or retired worker's old session or a
+  worker resumed without its mark.
+- If another project takes over the short code, its boss gets waiting mail.
+- If the model includes a boss pane in the tab, any session there can read
+  through the foreground dashboard as the user. Any unbound pane the model
+  lists under the boss can read as the boss under any name.
+  With a shared Codex app-server another session can open the dashboard
+  and mark the boss's posts read.
 
 ## A recipient that is working
 

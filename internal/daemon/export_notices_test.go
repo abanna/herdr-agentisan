@@ -49,6 +49,14 @@ type NoticeCycle struct {
 func NewNoticeCycle(o Options, st *store.Store, bosses map[string]string) *NoticeCycle {
 	in := newInbox()
 	in.bosses = bosses
+	// Serve rechecks the poll's model before each boss claim (#264).
+	in.model = &team.Model{}
+	for project, boss := range bosses {
+		in.model.Projects = append(in.model.Projects, team.Project{
+			Name: project,
+			Boss: []team.Worker{{Pane: team.Pane{Name: boss}}},
+		})
+	}
 	n := o.newNotices(st, in, nil)
 	return &NoticeCycle{o: o, n: n, src: GitHubSource{o.newGitHubNotices(st, n)}, d: o.newDispatcher(st, in), bosses: bosses}
 }

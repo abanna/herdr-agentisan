@@ -398,7 +398,7 @@ func (o Options) newBoardOps(st *store.Store, view func() (*team.Model, map[stri
 }
 
 // placeBoardCaller places a caller (A60): in a team's boss place, for a tabs
-// team every pane of the boss's tab but the dashboard's split, it reads
+// team each pane of its tab but the dashboard's split or a live worker's, it reads
 // that team's board as the boss; in a pane of that place or of the boss's
 // tab whose foreground runs the plugin's dashboard, as the user. A dashboard
 // started in an unlabelled split can be among the boss's panes. Anything else is
@@ -440,7 +440,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 				switch got := probe(b.Pane.ID); {
 				case got.in && got.dashboard:
 					return boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: b.Pane.ID}, nil
-				case got.in:
+				case got.in && !b.Bound: // a live worker's pane is not the boss's (#264)
 					return boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}, nil
 				}
 			}

@@ -3,6 +3,7 @@ package workforce
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/abanna/herdr-agentisan/internal/notice"
@@ -20,16 +21,20 @@ const unnamedPane = "<the boss's pane>"
 // the board; on a held board team once a pane bearing the boss's name shows
 // an agent, as the daemon's remember needs; typed, once a pane bears the
 // name; and when the place runs no agent. A held boss that bears its name
-// waits for its agent: no rename is advised. It names no pane: nothing the
+// waits for its agent: no rename is advised. The rename names no pane: nothing the
 // daemon holds tells the boss's from a worker's left there, and the rename
 // would hand that worker the boss's mail. It never fails its command: a
-// count it cannot read is said as unknown.
+// count it cannot read is said as unknown. A live worker's pane that alone
+// bears the name is warned of on the board too, with no count (#264).
 func (s *Service) bossUnnamed(ctx context.Context, t settings.Team, pr team.Project) []string {
 	boss, delivery := tabsOf(t).BossTab(), notice.DeliverTyped
 	if s.Delivery != nil {
 		delivery = s.Delivery(t.Project)
 	}
 	seen := notice.BossAgent(&team.Model{Projects: []team.Project{pr}}, t.Project, boss) != ""
+	if i := slices.IndexFunc(pr.Boss, func(w team.Worker) bool { return w.Bound && w.Pane.Name == boss }); i >= 0 && delivery == notice.DeliverBoard && !seen {
+		return []string{fmt.Sprintf("%s is on pane %s, which belongs to the live worker %s, so board commands there are refused for the boss. The boss's messages are posted on the board. Remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name.", boss, pr.Boss[i].Pane.ID, pr.Boss[i].ID)}
+	}
 	if delivery == notice.DeliverBoard || delivery == notice.DeliverHeld && seen {
 		return nil
 	}
@@ -45,6 +50,9 @@ func (s *Service) bossUnnamed(ctx context.Context, t settings.Team, pr team.Proj
 	}
 	agents := false
 	for _, w := range pr.Boss {
+		if w.Bound && w.Pane.Name == boss { // held for a boss in a live worker's pane too (#264)
+			return []string{fmt.Sprintf("%s is on pane %s, which belongs to the live worker %s, so nothing reaches the boss: %s. Remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name.", boss, w.Pane.ID, w.ID, held())}
+		}
 		if w.Pane.Name == boss {
 			if delivery == notice.DeliverTyped {
 				return nil

@@ -564,12 +564,13 @@ cannot re-arm. Alerts depend on samples and do not enforce a token budget.
 ## The team board
 
 Each team has a board in `state.db`: its workers' posts and the daemon's
-notices. Only the team's boss and the user read it; workers only post. The
-daemon tells who asks from the kernel, by the process that connected, never
-from the request: a command run in the boss's tab reads as the
-boss, the plugin's dashboard there as the user, and anything else is refused
-with `not_allowed`. That is a policy, not a security boundary: workers run as
-your user (ADR-001 A60).
+notices. Workers only post. The daemon checks the connecting process to
+decide who reads. In the boss tab, an unbound pane reads as the boss.
+A worker's pane or one labelled as a dashboard never counts as the boss's,
+even under the boss's name (#264). The foreground dashboard reads as the
+user if the poll lists a boss pane in that tab. Refusals can be `not_allowed`,
+`herdr_failed` or `not_ready`. Workers run as your user, so this policy
+provides no security boundary (ADR-001 A60).
 
 ```bash
 herdr-agentisan board read            # your unread posts, oldest first; marks them read once printed
@@ -673,7 +674,7 @@ drives them.
 | Command | What it does |
 | --- | --- |
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
-| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records; `warnings` when nothing reaches the boss: an agent no worker is bound to runs in its boss place and none there bears its name, or a held board boss's named pane shows no agent (#216) |
+| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records; `warnings` for an unnamed boss or a held board boss with no detected agent (#216). If only a worker's pane in the boss tab bears the boss's name, you get a warning even for posted mail (#264). In the worker's own tab only the general rename advice applies to waiting mail. [Free the name first](docs/messaging.md#which-pane-is-the-boss) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `team digest --board` | Uses herdr to place the caller, then previews the reader's mark, newest seq, unread count and up to ten unread posts (oldest first) with the count left, followed by that team's cached digest. No mark moves. Use `board read` to consume posts. Workers are refused. Incompatible with `--project`, `--read-in` and `--json` |
