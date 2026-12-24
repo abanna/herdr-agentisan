@@ -303,11 +303,25 @@ func (m MergeState) Valid() bool {
 	}
 }
 
+// Week dates one provider's seven-day limit by its source report.
+type Week struct {
+	Limit
+	ReportedAt time.Time `json:"reported_at"`
+}
+
+// ValidAt rejects expired, future and implausibly long windows.
+func (w Week) ValidAt(now time.Time) bool {
+	return w.Used >= 0 && w.Used <= 100 && w.ReportedAt.UnixMilli() > 0 && !w.ReportedAt.After(now) &&
+		w.ResetsAt.After(now) && w.ResetsAt.Sub(w.ReportedAt) <= 7*24*time.Hour
+}
+
 // Snapshot is one team at one instant.
 type Snapshot struct {
 	V    int       `json:"v"`
 	At   time.Time `json:"at"`
 	Team string    `json:"team"`
+	// Weekly is nil on legacy snapshots, empty when neither provider has reported.
+	Weekly map[string]Week `json:"weekly,omitzero"`
 	// Project is nil when the project's state is not reported.
 	Project *Project `json:"project,omitempty"`
 	// Boss is nil when the team has no boss running.
@@ -323,6 +337,11 @@ type Snapshot struct {
 func (s Snapshot) Validate() error {
 	if s.V != Version {
 		return fmt.Errorf("%w: v %d, this build reads v%d", ErrUnsupportedVersion, s.V, Version)
+	}
+	for provider, w := range s.Weekly {
+		if weeklyShape.keys[provider] == nil || !w.ValidAt(s.At) {
+			return fmt.Errorf("%w: invalid weekly rate limit", ErrInvalid)
+		}
 	}
 	if s.Project != nil {
 		if err := s.Project.validate(); err != nil {
@@ -503,6 +522,7 @@ func Decode(r io.Reader) (Snapshot, error) {
 // keys an object must hold even though their zero value is valid. A time
 // shape accepts null or a string in RFC 3339 form.
 type shape struct {
+	nonnull  bool
 	keys     map[string]*shape
 	elem     *shape
 	required []string
@@ -532,8 +552,16 @@ var (
 		"color": nil, "prs": {elem: prShape}, "issues": nil, "slots": slotsShape, "board_unread": nil,
 		"github": nil, "issue_list": {elem: issueShape},
 	}}
+
+	weekShape = &shape{
+		nonnull: true, required: limitShape.required,
+		keys: union(limitShape.keys, map[string]*shape{usedKey: {nonnull: true}, "reported_at": timeShape}),
+	}
+	weeklyShape = &shape{nonnull: true, keys: map[string]*shape{"claude": weekShape, "codex": weekShape}}
+
 	snapshotShape = &shape{keys: map[string]*shape{
-		"v": nil, "at": timeShape, "team": nil, "project": projectShape, "boss": bossShape, "groups": {elem: groupShape},
+		"weekly": weeklyShape,
+		"v":      nil, "at": timeShape, "team": nil, "project": projectShape, "boss": bossShape, "groups": {elem: groupShape},
 	}}
 )
 
@@ -566,6 +594,9 @@ func walk(dec *json.Decoder, s *shape) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if s != nil && s.nonnull && tok == nil {
+		return fmt.Errorf("%w: unexpected null", ErrInvalid)
 	}
 	if s != nil && s.time {
 		if str, ok := tok.(string); (ok && !rfc3339.MatchString(str)) || (!ok && tok != nil) {

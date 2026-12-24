@@ -245,11 +245,11 @@ func ContextScale(agent string, limit, window int64) (int64, int64) {
 // N% used", from the latest token count in the tail of the rollout at path.
 // path must be absolute and name a regular file, or a link to one.
 func TranscriptContext(path string) (int, error) {
-	pct, _, err := transcriptContext(path)
+	pct, _, err := transcriptContext(path, nil)
 	return pct, err
 }
 
-func transcriptContext(path string) (int, int64, error) {
+func transcriptContext(path string, observe func([]byte)) (int, int64, error) {
 	if !filepath.IsAbs(path) {
 		return 0, 0, fmt.Errorf("%w: transcript path %q is not absolute", ErrMalformed, path)
 	}
@@ -268,6 +268,9 @@ func transcriptContext(path string) (int, int64, error) {
 	tail, err := readTail(f, fi.Size())
 	if err != nil {
 		return 0, 0, err
+	}
+	if observe != nil {
+		observe(tail)
 	}
 	return latestContext(tail)
 }
@@ -424,7 +427,7 @@ func (i codexTokenInfo) percent() (int, error) {
 // token count in the session's transcript, as the TUI's "Context N% used"
 // shows it, set on the pane the session's Codex runs in for CodexCtxTTL, with
 // the payload's model and its model_at in the same report (A56). With no
-// count, ErrNoContext, it pushes the model alone. It reads r to its end
+// count, ErrNoContext, it can still push the model and weekly limit. It reads r to its end
 // first, then reports nothing outside a pane, from a subagent, from a session
 // it cannot place (CheckCodexHost), with neither a count nor a model, or for
 // a transcript it cannot read.
@@ -445,7 +448,9 @@ func Codex(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (Result, e
 		return Result{}, err
 	}
 	rd := Reading{Model: hook.Model}
-	rd.Ctx, rd.Window, err = codexContext(hook.TranscriptPath)
+	rd.Ctx, rd.Window, err = codexContext(hook.TranscriptPath, func(tail []byte) {
+		rd.codexWeek = latestWeek(tail, pane.now())
+	})
 	switch {
 	case err == nil:
 		rd.HasCtx = true
@@ -457,9 +462,9 @@ func Codex(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (Result, e
 
 // codexContext is TranscriptContext's count for the rollout at path, and
 // ErrNoContext when the session keeps none.
-func codexContext(path string) (int, int64, error) {
+func codexContext(path string, observe func([]byte)) (int, int64, error) {
 	if path == "" {
 		return 0, 0, fmt.Errorf("%w: the codex session keeps no transcript", ErrNoContext)
 	}
-	return transcriptContext(path)
+	return transcriptContext(path, observe)
 }

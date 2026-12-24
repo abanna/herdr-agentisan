@@ -1,10 +1,12 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 )
@@ -97,4 +99,71 @@ func parseLimit(word string) *snapshot.Limit {
 		return nil
 	}
 	return &snapshot.Limit{Used: n, ResetsAt: at.UTC()}
+}
+
+// CodexWeekKey carries rounded use@reset seconds@event milliseconds.
+const CodexWeekKey = "codex_week"
+
+// latestWeek reads independently of info. Never fall back to an older
+// Codex window when the latest Codex count omits it or changes shape.
+func latestWeek(tail []byte, now time.Time) string {
+	var newest time.Time
+	var primary, secondary json.RawMessage
+	for line := range bytes.Lines(tail) {
+		if !bytes.Contains(line, []byte(`"token_count"`)) {
+			continue
+		}
+		var ev struct {
+			Timestamp time.Time
+			Type      string
+			Payload   struct {
+				Type   string
+				Limits struct {
+					ID                 string `json:"limit_id"`
+					Primary, Secondary json.RawMessage
+				} `json:"rate_limits"`
+			}
+		}
+		if json.Unmarshal(line, &ev) != nil || ev.Type != "event_msg" || ev.Payload.Type != "token_count" || ev.Payload.Limits.ID != codexAgent {
+			continue
+		}
+		// A replay can arrive last. Only equal timestamps use file order.
+		if ev.Timestamp.Before(newest) {
+			continue
+		}
+		newest = ev.Timestamp
+		primary, secondary = ev.Payload.Limits.Primary, ev.Payload.Limits.Secondary
+	}
+	if newest.IsZero() || newest.After(now) {
+		return ""
+	}
+	for _, raw := range []json.RawMessage{primary, secondary} {
+		var w struct {
+			Used    *float64 `json:"used_percent"`
+			Minutes int      `json:"window_minutes"`
+			Reset   int64    `json:"resets_at"`
+		}
+		if json.Unmarshal(raw, &w) != nil || w.Minutes != 10080 || w.Used == nil || *w.Used < 0 || *w.Used > 100 {
+			continue
+		}
+		token := strconv.Itoa(int(math.Round(*w.Used))) + "@" + strconv.FormatInt(w.Reset, 10) + "@" + FormatModelAt(newest)
+		if ParseCodexWeek(token).ValidAt(now) {
+			return token
+		}
+	}
+	return ""
+}
+
+// ParseCodexWeek reads a CodexWeekKey token, or the zero value on malformed input.
+func ParseCodexWeek(token string) snapshot.Week {
+	i := strings.LastIndexByte(token, '@')
+	if i < 0 {
+		return snapshot.Week{}
+	}
+	limit := parseLimit(token[:i])
+	at, ok := ParseModelAt(token[i+1:])
+	if !ok || limit == nil {
+		return snapshot.Week{}
+	}
+	return snapshot.Week{Limit: *limit, ReportedAt: at.UTC()}
 }

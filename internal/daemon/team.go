@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,6 +74,8 @@ func teamConfigOf(teams []settings.Team, title string) team.Resolvers {
 // teamPoll is what one team poll works with besides herdr and state.db. Only
 // the poll's goroutine touches it.
 type teamPoll struct {
+	weekly map[string]snapshot.Week
+
 	cfg team.Resolvers
 	// warned holds each tabs team's ignored workspaces as last logged.
 	warned map[string]string
@@ -160,7 +164,7 @@ func (o Options) pollTeam(ctx context.Context, st *store.Store, ident Identity, 
 		cfg: cfg, warned: map[string]string{}, stages: &team.StageClock{}, idle: idle, starts: starts, cache: cache, header: header,
 		models: newLaunchModels(), descriptions: newGroupDescriptions(o.Team.ConfigDir),
 		slots: o.newSlotCounter(), bind: &binder{ready: ready},
-		notices: n,
+		notices: n, weekly: make(map[string]snapshot.Week),
 	}
 	onServer := o.onServer(ident)
 	c := herdr.Client{SocketPath: o.HerdrSocket, Dialed: onServer}
@@ -280,13 +284,15 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	// The agents' starts come before anything reads ctx, a failed agent list
 	// or not: a ctx reported before its pane's agent started is one an agent
 	// before it left, and no reader sees it (A61).
-	models, err := tp.models.refresh(ctx, c, pp, agentPanes(m, panes), o.Hooks.StartTime, now, o.Logger)
+	seats := agentPanes(m, panes)
+	models, err := tp.models.refresh(ctx, c, pp, seats, o.Hooks.StartTime, now, o.Logger)
 	if err != nil {
 		return nil, "", err
 	}
 	// The boss's runtime is its agent process's (A47).
 	started := tp.models.started(o.Hooks.StartedAt)
 	team.GateCtx(&m, started)
+	weekly := tp.weeks(seats, started, now)
 	tp.starts.Observe(m, started)
 	// A pane's rest is pane.list's status, so a failed agent list does not
 	// stop the idle clock, nor the notices of a status change.
@@ -304,6 +310,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 		// counts its own project's lock files (A40).
 		slots := o.countSlots(tp.slots)
 		fill := func(project string, s *snapshot.Snapshot) {
+			s.Weekly = weekly
 			tp.header.fill(project, s, now)
 			setSlots(s, slots(project))
 			team.FillModels(s, models)
@@ -396,4 +403,35 @@ func (o Options) warnUnlessStopping(ctx context.Context, err error, msg string) 
 	if ctx.Err() == nil {
 		o.Logger.Warn().Err(err).Msg(msg)
 	}
+}
+
+// weeks keeps each winner across polls, even after reset so an older
+// reading with a later reset cannot return. Only live windows are published.
+func (tp teamPoll) weeks(seats []herdr.PaneInfo, started map[string]time.Time, now time.Time) map[string]snapshot.Week {
+	for _, p := range seats {
+		var w snapshot.Week
+		switch p.Agent {
+		case "claude":
+			u := report.ParseUsage(p.Tokens[report.UsageKey])
+			if u == nil || u.SevenDay == nil || report.ValidModel(p.Tokens[report.ModelKey]) == "" {
+				continue
+			}
+			w.Limit = *u.SevenDay
+			w.ReportedAt, _ = report.ParseModelAt(p.Tokens[report.ModelAtKey])
+		case "codex":
+			w = report.ParseCodexWeek(p.Tokens[report.CodexWeekKey])
+		default:
+			continue
+		}
+		if w.ReportedAt.Before(started[p.PaneID]) || !w.ValidAt(now) {
+			continue
+		}
+		old := tp.weekly[p.Agent]
+		if cmp.Or(w.ReportedAt.Compare(old.ReportedAt), w.ResetsAt.Compare(old.ResetsAt), cmp.Compare(w.Used, old.Used)) > 0 {
+			tp.weekly[p.Agent] = w
+		}
+	}
+	live := maps.Clone(tp.weekly)
+	maps.DeleteFunc(live, func(_ string, w snapshot.Week) bool { return !w.ValidAt(now) })
+	return live
 }
