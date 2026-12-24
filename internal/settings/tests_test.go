@@ -33,6 +33,8 @@ func TestTestLocksPrecedence(t *testing.T) {
 	const app = "[projects.app]\nrepo = \"REPO\"\nshort = \"ap\"\n"
 	const two = "[tests]\nlocks = [\"/run/user/1000/agentisan/gate.0.lock\", \"/run/user/1000/agentisan/gate.1.lock\"]\n"
 	const own = "[projects.app.tests]\nlocks = [\"/tmp//own.lock\"]\n"
+	parent := t.TempDir()
+	require.NoError(t, os.Mkdir(parent+"/x", 0o700))
 	gates := []string{"/run/user/1000/agentisan/gate.0.lock", "/run/user/1000/agentisan/gate.1.lock"}
 	tests := map[string]struct {
 		file    string // the shared file after schema_version; "-" for no file
@@ -48,7 +50,7 @@ func TestTestLocksPrecedence(t *testing.T) {
 		"set in the shared file":           {file: two + app, want: gates, layer: settings.LayerShared},
 		"set, a project selected":          {file: two + app, project: "app", want: gates, layer: settings.LayerShared},
 		"set as a dotted key":              {file: "tests.locks = [\"/tmp/a.lock\"]\n" + app, want: []string{"/tmp/a.lock"}, layer: settings.LayerShared},
-		"each entry cleaned":               {file: "[tests]\nlocks = [\"/run//agentisan/./gate.0.lock\", \"/run/agentisan/x/../gate.1.lock\"]\n" + app, want: []string{"/run/agentisan/gate.0.lock", "/run/agentisan/gate.1.lock"}, layer: settings.LayerShared},
+		"each entry cleaned":               {file: "[tests]\nlocks = [\"/run//agentisan/./gate.0.lock\", \"" + parent + "/x/../gate.1.lock\"]\n" + app, want: []string{"/run/agentisan/gate.0.lock", parent + "/gate.1.lock"}, layer: settings.LayerShared},
 		"a path with spaces and non-ASCII": {file: "[tests]\nlocks = [\"/tmp/my slots/gäte.lock\"]\n" + app, want: []string{"/tmp/my slots/gäte.lock"}, layer: settings.LayerShared},
 		"the most it allows":               {file: "[tests]\nlocks = " + locksList(settings.MaxTestLocks) + "\n" + app, want: settingsLocks(settings.MaxTestLocks), layer: settings.LayerShared},
 		"--set beats the shared file":      {file: two + app, set: []string{`tests.locks=["/tmp/x.lock"]`}, want: []string{"/tmp/x.lock"}, layer: settings.LayerFlag},
@@ -234,5 +236,44 @@ func TestReadTestLocks(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.wantOf, got.Of(tc.project))
 		})
+	}
+}
+
+func TestReadTestLocksRefusesChangedParent(t *testing.T) {
+	t.Parallel()
+	a, b, dir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	raw := a + "/link/../slot"
+	writeFile(t, dir, settings.FileName, "schema_version = 1\n[tests]\nlocks = ['"+raw+"']\n", "")
+	got, err := settings.ReadTestLocks(dir)
+	if assert.ErrorIs(t, err, settings.ErrInvalid, "returned %v", got.Shared) {
+		assert.ErrorContains(t, err, raw)
+		assert.ErrorContains(t, err, a+"/slot")
+	}
+	_, err = settings.Load(settings.LoadOptions{ConfigDir: dir, Set: []string{
+		"tests.locks=['" + raw + "','" + a + "/slot']",
+	}})
+	require.ErrorIs(t, err, settings.ErrInvalid)
+	assert.NotContains(t, err.Error(), "already listed")
+	assert.ErrorContains(t, err, raw)
+	assert.ErrorContains(t, err, a+"/slot")
+}
+
+func TestLockParentBeforeDuplicate(t *testing.T) {
+	t.Parallel()
+	a, b, dir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	require.NoError(t, os.Symlink(a, a+"/kept..name"))
+	for _, raw := range []string{a + "/link/..", a + "/link/../slot", a + "/kept..name/link/../slot"} {
+		clean := filepath.Clean(raw)
+		_, err := settings.Load(settings.LoadOptions{ConfigDir: dir, Set: []string{
+			"tests.locks=['" + clean + "','" + raw + "']",
+		}})
+		require.ErrorIs(t, err, settings.ErrInvalid)
+		assert.NotContains(t, err.Error(), "already listed")
+		assert.ErrorContains(t, err, raw)
+		assert.ErrorContains(t, err, `"`+clean+`"`)
 	}
 }

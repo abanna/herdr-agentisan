@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -39,8 +40,22 @@ func Locate(repo, clientVersion string) (Launch, error) {
 		}
 	}
 	uv, err := exec.LookPath("uv")
+	// LookPath cleans each directory before probing uv, even on a miss.
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !settings.CleanKeepsDir(dir, filepath.Clean(dir), os.Stat) {
+			err = errors.Join(err, fmt.Errorf("cannot verify PATH entry %q and %q are the same directory", dir, filepath.Clean(dir)))
+			break
+		}
+		if filepath.Join(dir, "uv") == uv {
+			break
+		}
+	}
 	if err == nil {
+		dir := filepath.Dir(uv)
 		uv, err = filepath.Abs(uv)
+		if err == nil && !settings.CleanKeepsDir(dir, filepath.Dir(uv), os.Stat) {
+			return Launch{}, fmt.Errorf("%w: cannot verify uv directories %q and %q", ErrUnavailable, dir, filepath.Dir(uv))
+		}
 	}
 	if err != nil {
 		return Launch{}, fmt.Errorf("%w: uv: %w", ErrUnavailable, err)

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/abanna/herdr-agentisan/internal/debugger"
+	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/trail"
 )
 
@@ -74,8 +75,12 @@ func newDebuggerArgsCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("debugger args: %w", err)
 			}
+			raw := repo
 			if repo, err = filepath.Abs(repo); err != nil {
 				return fmt.Errorf("debugger args: the repo: %w", err)
+			}
+			if !settings.CleanKeepsDir(raw, repo, os.Stat) {
+				return fmt.Errorf("debugger args: %w: cannot verify repo %q and %q are the same directory", debugger.ErrInvalid, raw, repo)
 			}
 			launch, err := debugger.Launch{Root: root, Bin: bin, Repo: repo, ServerDir: serverDir, ConfigDir: configDir, KeyFiles: keyFiles}.Command()
 			if err != nil {

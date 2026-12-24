@@ -134,3 +134,91 @@ printf '%s\n%s\n' "$directory" "$editable"
 	require.NoError(t, err)
 	assert.Equal(t, repo+"\n"+filepath.Join(repo, ".claude", "scripts")+"\n", string(out))
 }
+
+func TestLocateRefusesChangedUVDirectory(t *testing.T) {
+	repo, a, b := installedRepo(t), t.TempDir(), t.TempDir()
+	later := withUV(t)
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
+	raw := a + "/link/.."
+	for _, path := range []string{raw, raw + ":" + filepath.Dir(later)} {
+		t.Setenv("PATH", path)
+		got, err := bundle.Locate(repo, "v1")
+		if assert.ErrorIs(t, err, bundle.ErrUnavailable, "selected %v", got.Argv) {
+			assert.ErrorContains(t, err, raw)
+			assert.ErrorContains(t, err, `"`+a+`"`)
+		}
+	}
+	require.NoError(t, os.WriteFile(a+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
+	t.Setenv("PATH", raw)
+	got, err := bundle.Locate(repo, "v1")
+	if assert.ErrorIs(t, err, bundle.ErrUnavailable, "selected %v", got.Argv) {
+		assert.ErrorContains(t, err, raw)
+		assert.ErrorContains(t, err, `"`+a+`"`)
+	}
+	t.Setenv("PATH", filepath.Dir(later)+":"+raw)
+	got, err = bundle.Locate(repo, "v1")
+	require.NoError(t, err)
+	assert.Equal(t, later, got.Argv[0])
+
+	t.Chdir(b + "/child")
+	for _, missing := range []string{"../missing", "../missing/", "../missing/."} {
+		t.Setenv("PATH", missing+":"+filepath.Dir(later))
+		got, err = bundle.Locate(repo, "v1")
+		require.NoError(t, err, "a missing PATH entry with no cancelled parent step is skipped")
+		assert.Equal(t, later, got.Argv[0])
+	}
+
+	t.Chdir(a)
+	t.Setenv("PATH", "link/..")
+	_, err = bundle.Locate(repo, "v1")
+	require.ErrorIs(t, err, exec.ErrDot)
+	assert.ErrorContains(t, err, "link/..")
+
+	// With ErrDot disabled the subsequent Abs must also agree with the cwd.
+	t.Chdir(a + "/link")
+	t.Setenv("PWD", a+"/link")
+	t.Setenv("GODEBUG", "execerrdot=0")
+	t.Setenv("PATH", "..")
+	got, err = bundle.Locate(repo, "v1")
+	require.ErrorIs(t, err, bundle.ErrUnavailable, "selected %v", got.Argv)
+	assert.ErrorContains(t, err, `".."`)
+	assert.ErrorContains(t, err, `"`+a+`"`)
+}
+
+func TestUVParentStepsAndLogicalPWD(t *testing.T) {
+	repo, a, b := installedRepo(t), t.TempDir(), t.TempDir()
+	later := withUV(t)
+	require.NoError(t, os.MkdirAll(b+"/child/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	require.NoError(t, os.Symlink(a, a+"/kept..name"))
+	t.Chdir(a)
+	t.Setenv("PATH", "missing..dir/:"+filepath.Dir(later))
+	launch, err := bundle.Locate(repo, "v1")
+	require.NoError(t, err)
+	assert.Equal(t, later, launch.Argv[0])
+
+	up := "../" + filepath.Base(a)
+	for _, raw := range []string{up + "/link/..", up + "/kept..name/link/child/../.."} {
+		t.Setenv("PATH", raw+":"+filepath.Dir(later))
+		_, err = bundle.Locate(repo, "v1")
+		if assert.ErrorIs(t, err, bundle.ErrUnavailable, raw) {
+			assert.ErrorContains(t, err, raw)
+			assert.ErrorContains(t, err, `"`+filepath.Clean(raw)+`"`)
+		}
+	}
+
+	require.NoError(t, os.WriteFile(b+"/uv", nil, 0o700)) // #nosec G306 -- executable on purpose; never run
+	t.Chdir(a + "/link/..")
+	t.Setenv("PWD", a+"/link/..")
+	t.Setenv("GODEBUG", "execerrdot=0")
+	for _, path := range []string{".", ":" + filepath.Dir(later)} {
+		t.Setenv("PATH", path)
+		_, err = bundle.Locate(repo, "v1")
+		if assert.ErrorIs(t, err, bundle.ErrUnavailable, path) {
+			assert.ErrorContains(t, err, `"."`)
+			assert.ErrorContains(t, err, `"`+a+`"`)
+		}
+	}
+}

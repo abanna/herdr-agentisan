@@ -470,6 +470,10 @@ func ParseSet(arg string) (string, any, error) {
 // lookupEnv (os.LookupEnv when nil). Any other path, ~user included, is
 // returned unchanged. HOME must be set and absolute.
 func ExpandHome(path string, lookupEnv func(string) (string, bool)) (string, error) {
+	return expandHome(path, lookupEnv, true)
+}
+
+func expandHome(path string, lookupEnv func(string) (string, bool), clean bool) (string, error) {
 	if path != "~" && !strings.HasPrefix(path, "~/") {
 		return path, nil
 	}
@@ -483,5 +487,19 @@ func ExpandHome(path string, lookupEnv func(string) (string, bool)) (string, err
 	if !filepath.IsAbs(home) {
 		return "", fmt.Errorf("%w: HOME %q is not an absolute path", ErrInvalid, home)
 	}
+	if !clean {
+		return home + path[1:], nil
+	}
 	return filepath.Join(home, strings.TrimPrefix(path[1:], "/")), nil
+}
+
+// CleanKeepsDir checks relative paths made absolute and cancelled parent steps.
+// Cleaning can remove ".." but never adds it, even inside a longer name.
+func CleanKeepsDir(raw, clean string, stat func(string) (fs.FileInfo, error)) bool {
+	if filepath.IsAbs(raw) == filepath.IsAbs(clean) && strings.Count(raw, "..") == strings.Count(clean, "..") {
+		return true
+	}
+	named, err := stat(raw)
+	target, cleanErr := stat(clean)
+	return err == nil && cleanErr == nil && named.IsDir() && os.SameFile(named, target)
 }
