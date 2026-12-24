@@ -140,6 +140,52 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 	assert.True(t, r.alive())
 }
 
+// Herdr accepts nonempty IDs that the store rejects. Even if cleanup
+// fails, a tab already opened, so the caller cannot assume nothing ran.
+func TestInvalidBindAfterTabOpen(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		op, create, result string
+		args               any
+		pane, terminal     string
+	}{
+		{daemon.OpWorkerSpawn, "tab.create", "tab_created", workforce.SpawnRequest{Group: "coder", Count: 1}, "w14:p3", "term\n3"},
+		{daemon.OpTeamUp, "workspace.create", "workspace_created", workforce.UpRequest{}, "w14:\np3", "term3"},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			th := newTeamHerdr(t)
+			if tc.op == daemon.OpWorkerSpawn {
+				withTeam(th)
+			}
+			th.srv.Close()
+			tab := map[string]string{"workspace_id": "w14", "tab_id": "w14:t3"}
+			pane := map[string]string{"pane_id": tc.pane, "terminal_id": tc.terminal}
+			th.srv = herdrtest.StartAt(t, th.path, func(r herdrtest.Request) herdrtest.Reply {
+				switch r.Method {
+				case tc.create:
+					return herdrtest.Reply{Result: map[string]any{"type": tc.result, "tab": tab, "root_pane": pane}}
+				case "tab.rename":
+					return herdrtest.Reply{Result: map[string]any{"type": "tab_info", "tab": tab}}
+				case "pane.get":
+					return herdrtest.Reply{Result: map[string]any{"type": "pane_info", "pane": pane}}
+				case "pane.close":
+					return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "server_error", Message: "close refused"}}
+				}
+				return th.h(r)
+			})
+			dir := shortDir(t)
+			run(t, teamOpts(t, dir, th, workforceConfig(t)))
+			healthy(t, dir, th.fakeHerdr)
+			_, err := daemon.Workforce(t.Context(), socketPath(t, dir, th.path), tc.op, tc.args)
+			var re *daemon.RequestError
+			require.ErrorAs(t, err, &re)
+			require.Contains(t, re.Message, "record ha-coder-", "the bind failed")
+			require.Contains(t, re.Message, "close refused", "cleanup tried to close the opened pane")
+			assert.Equal(t, "spawn_failed", re.Code)
+		})
+	}
+}
+
 // TestRetireALostWorkerOverTheSocket (GitHub #217): a plain retire of a lost
 // worker by its logical id answers over the socket with its message, naming
 // the tab by its label; a repeat answers already retired with no message key.
@@ -895,6 +941,7 @@ func TestWorkforceCodes(t *testing.T) {
 		workforce.ErrHerdr:                                                       "herdr_failed",
 		store.ErrIDConflict:                                                      "message_id_conflict",
 		store.ErrNoMessage:                                                       "message_unavailable",
+		store.ErrInvalid:                                                         "bad_request",
 		store.ErrStore:                                                           "store_failed",
 		errors.New("anything else"):                                              "failed",
 	} {

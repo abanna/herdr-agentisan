@@ -395,7 +395,13 @@ func (s *Service) planAndOpen(ctx context.Context, sel Selector, planFn func(sta
 	for _, p := range plans {
 		o, left, err := s.open(ctx, &st, p)
 		if err != nil {
-			return out, st, errors.Join(err, s.abandon(ctx, out, left))
+			err = errors.Join(err, s.abandon(ctx, out, left))
+			// An invalid bind or cleanup write comes after a tab opened.
+			// The daemon must not report it as a bad request.
+			if errors.Is(err, store.ErrInvalid) {
+				err = fmt.Errorf("%w: %w", ErrSpawnFailed, err)
+			}
+			return out, st, err
 		}
 		out = append(out, o)
 	}

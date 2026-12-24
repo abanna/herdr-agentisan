@@ -284,6 +284,29 @@ func TestSpawnHoldsLostUntilRetiredAndCooled(t *testing.T) {
 	assert.NotEqual(t, lost.TerminalID, f.row(t, to.ID).TerminalID)
 }
 
+func TestSpawnInvalidSecondBindKeepsCleanupAndCauses(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	f.h.fail["pane.close"] = "server_error"
+	var invalidated atomic.Bool
+	f.svc.Now = func() time.Time {
+		if f.h.tabByLabel("ha-coder-2") != nil && !invalidated.Swap(true) {
+			return time.Time{} // invalidate only the second bind, leaving cleanup a valid clock
+		}
+		return time.Now()
+	}
+
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 2})
+	assert.ErrorIs(t, err, workforce.ErrSpawnFailed)
+	assert.ErrorIs(t, err, store.ErrInvalid)
+	assert.ErrorIs(t, err, workforce.ErrHerdr)
+	first := f.row(t, "ha-coder-1")
+	assert.Equal(t, store.StatusFailed, first.Status)
+	assert.Contains(t, f.h.params("pane.close"), map[string]any{"pane_id": first.PaneID})
+	_, err = f.st.WorkerRow(t.Context(), "ha-coder-2")
+	assert.ErrorIs(t, err, store.ErrNoWorker)
+}
+
 func TestSpawnRefusesInvalidReservationCutoffBeforeOpening(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, teamConfig)

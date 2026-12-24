@@ -69,7 +69,7 @@ var (
 	ErrSlotCap = errors.New("slot cap reached")
 	// ErrInvalidID means a worker's logical id is not a herdr agent name.
 	ErrInvalidID = errors.New("logical id is not a valid herdr agent name")
-	// ErrSpawnFailed means an agent did not come up; its pane is closed.
+	// ErrSpawnFailed means a worker did not come up. Cleanup can fail.
 	ErrSpawnFailed = errors.New("spawn failed")
 	// ErrPreflight means the repo fails a spawn precondition (D12, A34).
 	ErrPreflight = errors.New("the spawn preflight failed")
