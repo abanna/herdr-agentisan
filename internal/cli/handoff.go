@@ -93,5 +93,6 @@ func callerPane(cmd *cobra.Command) (string, error) {
 	ctx := cmd.Context()
 	pane := report.PaneFrom(lookupEnvFrom(ctx))
 	pane.Lineage = lineageFrom(ctx)()
+	pane.SandboxHint = cmd.Annotations["sandboxHint"]
 	return workforce.FindCallerPane(ctx, herdr.Client{SocketPath: pane.SocketPath}, pane) //nolint:wrapcheck // workforce wraps it
 }

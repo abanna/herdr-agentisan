@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -106,15 +105,25 @@ func TestACallerInTheSandboxNamespace(t *testing.T) {
 	outside := map[string]string{"HERDR_PANE_ID": "w14:p1", "HERDR_AGENTISAN_WORKER": "ha-coder-1", "CODEX_THREAD_ID": "019a"}
 	inside := maps.Clone(outside)
 	inside["CODEX_SANDBOX_NETWORK_DISABLED"] = "1"
+	const (
+		caller  = "the caller runs under Codex but not in its pane's own codex: "
+		missing = ": cannot verify which process hosts the codex session: no lineage with a cmdline reader"
+		hidden  = "no codex process among the reporting process's ancestors: lineage [4999]"
+	)
+	empty := func() *report.Lineage { return &report.Lineage{} }
 	tests := map[string]struct {
 		args    []string
 		env     map[string]string
 		lineage func() *report.Lineage
 		code    string // "" when the daemon is asked
 		sent    string
+		want    string
 	}{
 		"send":                        {args: []string{"send", "boss", "hi"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
-		"worker ctx":                  {args: []string{"worker", "ctx"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
+		"worker ctx":                  {args: []string{"worker", "ctx"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable", want: sandboxedPrefix + ctxHint + ": " + caller + hidden},
+		"worker ctx, empty":           {args: []string{"worker", "ctx"}, env: inside, lineage: empty, code: "caller_unverified", want: caller + ctxHint + missing},
+		"worker ctx, outside":         {args: []string{"worker", "ctx"}, env: outside, lineage: empty, code: "caller_unverified", want: caller + "start Codex with --no-daemon, and run the command outside its sandbox" + missing},
+		"worker ctx, approved":        {args: []string{"worker", "ctx"}, env: inside, lineage: codexLineage(false), sent: `{"v":1,"op":"worker.ctx","args":{"caller_pane":"w14:p1"}}`},
 		"handoff ack":                 {args: []string{"handoff", "ack"}, env: inside, lineage: sandboxNamespace, code: "daemon_unavailable"},
 		"handoff ack, shared server":  {args: []string{"handoff", "ack"}, env: inside, lineage: codexLineage(true), code: "caller_unverified"},
 		"handoff ack, outside":        {args: []string{"handoff", "ack"}, env: outside, lineage: sandboxNamespace, code: "caller_unverified"},
@@ -159,13 +168,16 @@ func TestACallerInTheSandboxNamespace(t *testing.T) {
 			assert.Equal(t, tc.code, refusal.Error.Code)
 			assert.Empty(t, sent, "the daemon is never asked")
 			msg := refusal.Error.Message
+			assert.Equal(t, 1, cli.ExitCode(err))
+			if tc.want != "" {
+				assert.Equal(t, tc.want, msg)
+				return
+			}
 			if tc.code == "caller_unverified" {
 				assert.Contains(t, msg, "--no-daemon")
 				return
 			}
-			assert.True(t, strings.HasPrefix(msg, sandboxedPrefix), msg)
-			assert.Contains(t, msg, "ask your boss")
-			assert.Contains(t, msg, report.ErrNoCodexHost.Error(), "the gate's cause ends it")
+			assert.Equal(t, sandboxedPrefix+delegateHint+": "+caller+hidden, msg)
 			assert.NotContains(t, msg, "--no-daemon")
 			assert.NotContains(t, msg, "dial unix", "nothing was dialed")
 		})

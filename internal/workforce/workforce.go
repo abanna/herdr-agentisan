@@ -232,6 +232,9 @@ func FindCallerPane(ctx context.Context, h report.PaneFinder, pane report.Pane) 
 		if sandboxed := CheckReach(pane); sandboxed != nil && errors.Is(err, report.ErrNoCodexHost) {
 			return "", fmt.Errorf("%w: %w: %w", sandboxed, ErrCallerUnverified, err)
 		}
+		if pane.CodexNetworkSandboxed && pane.SandboxHint != "" {
+			return "", fmt.Errorf("%w: %s: %w", ErrCallerUnverified, pane.SandboxHint, err)
+		}
 		return "", fmt.Errorf("%w: start Codex with --no-daemon, and run the command outside its sandbox: %w", ErrCallerUnverified, err)
 	}
 	if pane.PaneID == "" || pane.Lineage == nil {

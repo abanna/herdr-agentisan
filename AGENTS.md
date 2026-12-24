@@ -99,8 +99,8 @@ turn that states neither changes neither, so your stage ages. Claude and Codex
 follow the same rule.
 
 Workers, run `herdr-agentisan worker ctx` in your pane for measured context,
-report age in seconds and rotation thresholds. If the reading is unknown or
-the command is unavailable, tell the boss instead of estimating.
+report age in seconds and rotation thresholds. If unavailable, report the
+reading as unknown. Your boss can see your ctx in `team status`. Never estimate.
 
 - **Stage:** end the final message of every turn with a line that opens with
   `BOSS:` (you report to a boss) or `STATUS:` (no boss above you), in

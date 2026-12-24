@@ -127,6 +127,7 @@ type Pane struct {
 	// the command in a sandbox whose seccomp filter denies every connect,
 	// herdr's socket included.
 	CodexNetworkSandboxed bool
+	SandboxHint           string // Optional command-specific advice on a sandbox refusal.
 	// Now is the clock a stage report's stage_at reads; nil is time.Now.
 	Now func() time.Time
 }

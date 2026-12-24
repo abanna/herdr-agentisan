@@ -89,7 +89,7 @@ func (s *Service) HandoffReady(ctx context.Context, req HandoffReadyRequest) (Ha
 	if err != nil {
 		return HandoffReadyResult{}, err
 	}
-	res, _, err := member(pane, teamsIn(teams, l, rows))
+	res, _, err := member(pane, teamsIn(teams, l, rows), "a boss hands off by its own protocol")
 	if err != nil {
 		return HandoffReadyResult{}, err
 	}
@@ -156,10 +156,10 @@ func rowPane(id string, l layout, rows []store.Worker) (herdr.PaneInfo, error) {
 
 // member is pane as a team's model holds it: a worker in a group, with an
 // agent, else ErrNotAWorker.
-func member(pane herdr.PaneInfo, teams []placed) (HandoffReadyResult, team.Worker, error) {
+func member(pane herdr.PaneInfo, teams []placed, bossHint string) (HandoffReadyResult, team.Worker, error) {
 	for _, t := range teams {
 		if slices.ContainsFunc(t.pr.Boss, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID }) {
-			return HandoffReadyResult{}, team.Worker{}, fmt.Errorf("%w: %s is in the boss's place; a boss hands off by its own protocol", ErrNotAWorker, pane.PaneID)
+			return HandoffReadyResult{}, team.Worker{}, fmt.Errorf("%w: %s is in the boss's place; %s", ErrNotAWorker, pane.PaneID, bossHint)
 		}
 		for _, g := range t.pr.Groups {
 			i := slices.IndexFunc(g.Workers, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID })

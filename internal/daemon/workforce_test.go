@@ -137,6 +137,16 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 			assert.NotEmpty(t, re.Message)
 		})
 	}
+	for op, hint := range map[string]string{
+		daemon.OpWorkerCtx:    "read your own ctx in team status under data.boss[].ctx",
+		daemon.OpHandoffReady: "a boss hands off by its own protocol",
+	} {
+		_, err := daemon.Workforce(t.Context(), sock, op, map[string]string{"caller_pane": "w14:p1"})
+		var re *daemon.RequestError
+		require.ErrorAs(t, err, &re)
+		assert.Equal(t, "not_a_worker", re.Code)
+		assert.Equal(t, "not a worker: w14:p1 is in the boss's place; "+hint, re.Message)
+	}
 	assert.True(t, r.alive())
 }
 
