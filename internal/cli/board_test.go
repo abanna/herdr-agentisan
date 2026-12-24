@@ -31,7 +31,6 @@ func TestBoardAsksTheDaemon(t *testing.T) {
 	}{
 		"peek":                {args: []string{"board", "peek", "--after", "7", "--limit", "3"}, reply: `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[]}}`, sent: `{"v":1,"op":"board.peek","args":{"after":7,"limit":3}}`},
 		"read":                {args: []string{"board", "read"}, reply: read, sent: `{"v":1,"op":"board.peek","args":{"limit":50}}`},
-		"read all":            {args: []string{"board", "read", "--all", "--limit", "5"}, reply: read, sent: `{"v":1,"op":"board.read","args":{"limit":5,"all":true}}`},
 		"read, refused":       {args: []string{"board", "read"}, reply: refused, sent: `{"v":1,"op":"board.peek","args":{"limit":50}}`, exit: 1},
 		"wait":                {args: []string{"board", "wait"}, reply: woke, sent: `{"v":1,"op":"board.wait","args":{"timeout":1800000000000}}`},
 		"wait after a seq":    {args: []string{"board", "wait", "--after", "3", "--timeout", "10s"}, reply: woke, sent: `{"v":1,"op":"board.wait","args":{"after":3,"timeout":10000000000}}`},
@@ -80,6 +79,7 @@ func TestBoardRefusesBeforeAsking(t *testing.T) {
 		"read with an argument": {args: []string{"board", "read", "ha"}, daemon: true, code: "bad_request"},
 		"read with no limit":    {args: []string{"board", "read", "--limit", "many"}, daemon: true, code: "bad_request"},
 		"read takes no reader":  {args: []string{"board", "read", "--reader", "boss"}, daemon: true, code: "bad_request"},
+		"read rejects --all":    {args: []string{"board", "read", "--all"}, daemon: true, code: "bad_request"},
 		"wait with an argument": {args: []string{"board", "wait", "now"}, daemon: true, code: "bad_request"},
 		"wait after no seq":     {args: []string{"board", "wait", "--after", "last"}, daemon: true, code: "bad_request"},
 		"wait for no duration":  {args: []string{"board", "wait", "--timeout", "a while"}, daemon: true, code: "bad_request"},
@@ -111,12 +111,15 @@ func TestBoardHelp(t *testing.T) {
 	t.Parallel()
 	e := newDaemonEnv(t)
 	for cmd, want := range map[string][]string{
-		"board read": {"herdr-agentisan board read", "--limit int", "(default 50)", "1 to 200", "--all", "moving no mark", "--state-dir"},
+		"board read": {"herdr-agentisan board read", "--limit int", "(default 50)", "1 to 200", "--state-dir"},
 		"board peek": {"herdr-agentisan board peek", "--after int", "your read mark", "kept 30 days", "2,000", "200 is the most one page holds"},
 		"board wait": {"herdr-agentisan board wait", "--after int", "--timeout duration", "(default 30m0s)", "at most 6h0m0s", "exits 3", "superseded", "--state-dir"},
 	} {
 		out, _, err := runOut(t, e.lookup(nil), append(strings.Fields(cmd), "--help")...)
 		require.NoError(t, err)
+		if cmd == "board read" {
+			assert.NotContains(t, out, "--all")
+		}
 		for _, w := range want {
 			assert.Contains(t, out, w, cmd)
 		}
@@ -344,27 +347,17 @@ func TestBoardReadNeverMarksFirstOnAnOlderDaemon(t *testing.T) {
 }
 
 // TestBoardReadMarksNothingOnAnEmptyPage (A81): with no unread post there is
-// nothing to mark, and --all, which prints read posts too, marks none.
+// nothing to mark.
 func TestBoardReadMarksNothingOnAnEmptyPage(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		args        []string
-		reply, sent string
-	}{
-		"no unread post": {[]string{"board", "read"}, `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[],"more":0,"mark":4,"newest":4,"after":4}}`, `{"v":1,"op":"board.peek","args":{"limit":50}}`},
-		"--all":          {[]string{"board", "read", "--all"}, readPage, `{"v":1,"op":"board.read","args":{"limit":50,"all":true}}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newDaemonEnvWith(t, failingHerdr)
-			sent := fakeDaemon(t, e, tc.reply)
-			out, _, err := runOut(t, e.lookup(nil), tc.args...)
-			require.NoError(t, err)
-			assert.JSONEq(t, tc.reply, out)
-			require.Len(t, sent, 1, "no board.seen")
-			assert.JSONEq(t, tc.sent, <-sent)
-		})
-	}
+	const reply = `{"ok":true,"data":{"project":"ha","reader":"boss","posts":[],"more":0,"mark":4,"newest":4,"after":4}}`
+	e := newDaemonEnvWith(t, failingHerdr)
+	sent := fakeDaemon(t, e, reply)
+	out, _, err := runOut(t, e.lookup(nil), "board", "read")
+	require.NoError(t, err)
+	assert.JSONEq(t, reply, out)
+	require.Len(t, sent, 1, "no board.seen")
+	assert.JSONEq(t, `{"v":1,"op":"board.peek","args":{"limit":50}}`, <-sent)
 }
 
 // TestBoardReadNeverMarksAnInvalidPage: a page that is not unread posts in
