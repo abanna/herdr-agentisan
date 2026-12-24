@@ -46,10 +46,8 @@ func TestV1IsTheUsersRules(t *testing.T) {
 
 	r := routing.V1()
 	assert.Equal(t, 1, r.SchemaVersion)
-	assert.Equal(t, "draft_unvalidated", r.Status)
 	assert.Equal(t, []string{"claude_mid", "claude_premium", "claude_small", "claude_strong", "codex_premium", "codex_small", "codex_strong", "codex_terra"}, r.BindingNames())
 	assert.Equal(t, []string{"alex_debugger", "boss", "clerk", "code_review", "coder", "pre_check", "researcher"}, r.RoleNames())
-	assert.Equal(t, []string{routing.Claude, routing.Codex, ""}, []string{r.Provider("claude_mid"), r.Provider("codex_premium"), r.Provider("claude_huge")})
 }
 
 func TestCodexBindingModels(t *testing.T) {

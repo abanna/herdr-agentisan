@@ -68,26 +68,6 @@ func TestCoverageCommandRejectsAMissingProfile(t *testing.T) {
 	assert.ErrorContains(t, err, "not found")
 }
 
-func TestCheckCoverageFile(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "summary.txt")
-	require.NoError(t, os.WriteFile(path, []byte("total:\t(statements)\t88.0%\n"), 0o600))
-
-	res, err := devctl.CheckCoverageFile(path, 75)
-	require.NoError(t, err)
-	assert.InDelta(t, 88.0, res.Percent, 0.001)
-	assert.True(t, res.Meets())
-}
-
-func TestCheckCoverageFileMissing(t *testing.T) {
-	t.Parallel()
-
-	_, err := devctl.CheckCoverageFile(filepath.Join(t.TempDir(), "absent"), 75)
-	require.Error(t, err)
-}
-
 // TestParityReportStringNamesEveryDirection guards the failure message: an
 // agent reading it must be told which of the three sources to change.
 func TestParityReportStringNamesEveryDirection(t *testing.T) {

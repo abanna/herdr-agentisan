@@ -35,8 +35,6 @@ type Event struct {
 	// for a kind that carries none.
 	PaneID      string
 	WorkspaceID string
-	// Data is the raw data object, for fields this client does not model.
-	Data json.RawMessage
 }
 
 // Subscription is an open events.subscribe stream. herdr writes each event
@@ -249,7 +247,7 @@ func (s *Subscription) decode(raw []byte) (Event, error) {
 	if l.Event == EventPaneFocused && data.PaneID == "" {
 		return Event{}, fmt.Errorf("%w: %s: %s event has no pane_id", ErrProtocol, methodSubscribe, l.Event)
 	}
-	return Event{Kind: l.Event, PaneID: data.PaneID, WorkspaceID: data.WorkspaceID, Data: l.Data}, nil
+	return Event{Kind: l.Event, PaneID: data.PaneID, WorkspaceID: data.WorkspaceID}, nil
 }
 
 // fail ends the subscription with err.

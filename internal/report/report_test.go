@@ -94,13 +94,13 @@ func TestParseContextClasses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := report.ParseContext(strings.NewReader(tc.in))
+			got, err := report.ParseStatusline(strings.NewReader(tc.in))
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, report.Reading{Ctx: tc.want, HasCtx: true}, got)
 		})
 	}
 }
@@ -110,11 +110,11 @@ func TestParseContextClasses(t *testing.T) {
 func TestParseContextSizeCap(t *testing.T) {
 	t.Parallel()
 
-	got, err := report.ParseContext(strings.NewReader(padded(t, "5", report.MaxStatuslineBytes)))
+	got, err := report.ParseStatusline(strings.NewReader(padded(t, "5", report.MaxStatuslineBytes)))
 	require.NoError(t, err)
-	assert.Equal(t, 5, got)
+	assert.Equal(t, report.Reading{Ctx: 5, HasCtx: true}, got)
 
-	_, err = report.ParseContext(strings.NewReader(padded(t, "5", report.MaxStatuslineBytes+1)))
+	_, err = report.ParseStatusline(strings.NewReader(padded(t, "5", report.MaxStatuslineBytes+1)))
 	require.ErrorIs(t, err, report.ErrMalformed)
 }
 
@@ -172,13 +172,13 @@ func TestParseContextStdinConfigurations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := report.ParseContext(tc.open(t))
+			got, err := report.ParseStatusline(tc.open(t))
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, report.Reading{Ctx: tc.want, HasCtx: true}, got)
 		})
 	}
 }
@@ -186,7 +186,7 @@ func TestParseContextStdinConfigurations(t *testing.T) {
 func TestParseContextReadFailure(t *testing.T) {
 	t.Parallel()
 
-	_, err := report.ParseContext(iotest.ErrReader(errors.New("EIO")))
+	_, err := report.ParseStatusline(iotest.ErrReader(errors.New("EIO")))
 	require.ErrorIs(t, err, report.ErrMalformed)
 }
 

@@ -249,24 +249,8 @@ func parseMillis(v string) (time.Time, bool) {
 	return time.UnixMilli(n), true
 }
 
-// ParseContext reads Claude's statusline JSON from r and returns
-// .context_window.used_percentage rounded to the nearest integer, halves
-// away from zero. The range is checked before rounding, so 100.4 is
-// malformed rather than 100. A statusline with a model but no percentage is
-// ErrNoContext here; ParseStatusline reads both.
-func ParseContext(r io.Reader) (int, error) {
-	rd, err := ParseStatusline(r)
-	if err != nil {
-		return 0, err
-	}
-	if !rd.HasCtx {
-		return 0, ErrNoContext
-	}
-	return rd.Ctx, nil
-}
-
 // ParseStatusline reads Claude's statusline JSON from r: the context use as
-// ParseContext rounds it, and .model.id, when it is a string ValidModel
+// a percentage rounded half up after validation, and .model.id if it is a string ValidModel
 // keeps (A56). It returns ErrNoContext when there is neither, and
 // ErrMalformed for unusable input, a percentage that is not a JSON number
 // from 0 to 100 included, whatever model it names.

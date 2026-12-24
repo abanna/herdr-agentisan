@@ -19,8 +19,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/abanna/herdr-agentisan/internal/snapshot"
 )
 
 const (
@@ -109,17 +107,7 @@ func Find(path string) string {
 	return ""
 }
 
-// PRs lists repo's open pull requests, release-please's skipped, by number.
-func (r Runner) PRs(ctx context.Context, repo string) ([]snapshot.PR, error) {
-	o, err := r.OpenPRs(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	return o.Headers(), nil
-}
-
-// OpenPRs lists repo's open pull requests as PRs does, each with its head
-// and check counts.
+// OpenPRs lists open pull requests by number, skipping release-please branches.
 func (r Runner) OpenPRs(ctx context.Context, repo string) (Open, error) {
 	if err := checkRepo(repo); err != nil {
 		return Open{}, err

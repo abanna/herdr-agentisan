@@ -36,8 +36,9 @@ func rollup(checks ...string) string {
 
 func onePR(t *testing.T, raw string) snapshot.PR {
 	t.Helper()
-	prs, err := github.ParsePRs([]byte("[" + raw + "]"))
+	open, err := github.ParseOpenPRs([]byte("[" + raw + "]"))
 	require.NoError(t, err)
+	prs := open.Headers()
 	require.Len(t, prs, 1)
 	return prs[0]
 }
@@ -49,7 +50,7 @@ func TestParsePRsRecorded(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/pr-list.json")
 	require.NoError(t, err)
-	got, err := github.ParsePRs(raw)
+	got, err := github.ParseOpenPRs(raw)
 	require.NoError(t, err)
 	want := []snapshot.PR{
 		{Number: 21, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean},
@@ -58,7 +59,7 @@ func TestParsePRsRecorded(t *testing.T) {
 		{Number: 24, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean},
 		{Number: 26, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: snapshot.MergeDirty},
 	}
-	assert.Equal(t, want, got)
+	assert.Equal(t, want, got.Headers())
 }
 
 // TestParsePRsCI is the CI rollup, herdr-status.sh's rule with ADR-001
@@ -190,10 +191,10 @@ func TestParsePRsList(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := github.ParsePRs([]byte(tc.raw))
+			got, err := github.ParseOpenPRs([]byte(tc.raw))
 			require.NoError(t, err)
-			require.NotNil(t, got, "parsed PRs are reported, even when none are open")
-			assert.Equal(t, tc.want, numbers(got))
+			require.NotNil(t, got.PRs, "parsed PRs are reported, even when none are open")
+			assert.Equal(t, tc.want, numbers(got.Headers()))
 		})
 	}
 }
@@ -261,9 +262,6 @@ func TestParseOpenPRs(t *testing.T) {
 		{PR: pending(9, snapshot.MergeClean)},
 		{PR: pending(10, snapshot.MergeClean)},
 	}, got.PRs)
-	headers, err := github.ParsePRs([]byte(raw))
-	require.NoError(t, err)
-	assert.Equal(t, got.Headers(), headers, "the header reads the same PRs")
 }
 
 // TestParseOpenPRsFull: a list of PRLimit entries may be cut off, counted
@@ -340,9 +338,9 @@ func TestParsePRsBadOutput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := github.ParsePRs([]byte(raw))
+			got, err := github.ParseOpenPRs([]byte(raw))
 			require.ErrorIs(t, err, github.ErrOutput)
-			assert.Nil(t, got)
+			assert.Nil(t, got.PRs)
 		})
 	}
 }

@@ -122,17 +122,6 @@ func TestParseStatuslineClasses(t *testing.T) {
 	}
 }
 
-// TestParseContextIgnoresTheModel: ParseContext keeps its contract, the
-// percentage alone, so a statusline with only a model is still no context.
-func TestParseContextIgnoresTheModel(t *testing.T) {
-	t.Parallel()
-	_, err := report.ParseContext(strings.NewReader(`{"model":{"id":"claude-opus-5-5"}}`))
-	require.ErrorIs(t, err, report.ErrNoContext)
-	got, err := report.ParseContext(strings.NewReader(`{"model":{"id":"claude-opus-5-5"},"context_window":{"used_percentage":7}}`))
-	require.NoError(t, err)
-	assert.Equal(t, 7, got)
-}
-
 // TestStatuslinePushesTheModel is the model's token contract (A56): model
 // and model_at, in Unix milliseconds from the pane's clock, and model_session,
 // the statusline's session_id (empty clears it), in the same report as ctx

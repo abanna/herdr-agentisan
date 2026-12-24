@@ -32,12 +32,6 @@ func (c Check) Moved() bool { return c.Pane != "" && c.Pane != c.Row.PaneID }
 // poll to read from Pane.
 func (c Check) NeedsShell() bool { return c.Pane != "" && c.Row.ShellPID == 0 }
 
-// Lost reports whether the row cannot be proven on any pane: herdr lists
-// its terminal nowhere, it has no shell to look for, and no handoff of it is
-// pending. A row with a shell is lost only once every candidate is shown not
-// to hold it.
-func (c Check) Lost() bool { return c.Pane == "" && c.Row.ShellPID == 0 && !c.Row.HandoffPending }
-
 // Reconcile is the work the poll has on rows in l: one check per live row
 // that moved, has no shell yet, or whose terminal herdr lists nowhere. A row
 // already lost is the boss's and has none; so has a row with nothing to
