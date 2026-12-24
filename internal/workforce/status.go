@@ -285,7 +285,7 @@ func (s *Service) WorkerCtx(ctx context.Context, caller string) (WorkerCtxResult
 	if err != nil {
 		return res, fmt.Errorf("read workers: %w", err)
 	}
-	place, worker, err := member(pane, teamsIn(teams, l, rows))
+	place, worker, err := member(pane, teamsIn(teams, l, rows), "read your own ctx in team status under data.boss[].ctx")
 	if err != nil {
 		return res, err
 	}

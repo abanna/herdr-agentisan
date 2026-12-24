@@ -105,6 +105,7 @@ func newWorkerCmd() *cobra.Command {
 func newWorkerCtxCmd() *cobra.Command {
 	var f opFlags
 	c := &cobra.Command{Use: "ctx", Short: "Read your measured context, report age and rotation thresholds", Args: cobra.ArbitraryArgs}
+	c.Annotations = map[string]string{"sandboxHint": "your ctx is unknown from here. Your boss can see your ctx in team status"}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		return f.runOp(cmd, args, daemon.OpWorkerCtx, func() (any, error) {
 			pane, err := callerPane(cmd)
@@ -161,6 +162,7 @@ func (f *opFlags) runOpThen(cmd *cobra.Command, args []string, op string, req fu
 	ctx := cmd.Context()
 	lookup := lookupEnvFrom(ctx)
 	pane := report.PaneFrom(lookup)
+	pane.SandboxHint = cmd.Annotations["sandboxHint"]
 	env := plugin.EnvFrom(lookup)
 	dir, derived := plugin.StateDir(f.stateDir, lookup)
 	paths, err := daemon.PathsFor(dir, env.SocketPath)

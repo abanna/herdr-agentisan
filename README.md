@@ -244,8 +244,9 @@ sandbox.
 
 A command a Codex worker runs inside its network sandbox reaches neither
 herdr's socket nor the daemon's. Then `send`, `handoff ready` and the
-`team`, `worker` and `notices` commands answer `daemon_unavailable`, saying
-the sandbox is why and to ask the boss, who runs the command for the worker,
+`team`, `worker` and `notices` commands report `daemon_unavailable`. For `worker ctx`,
+this or `caller_unverified` means ctx is unknown here. The boss sees it in `team status`.
+For other commands, ask the boss to run them for you,
 as it marks `handoff ready <id>` (ADR-001 A25). An escalation Codex approved
 reaches both, and runs as any other; only if herdr or the daemon is really down
 does it get the same hint, where the boss's own run gets `herdr_failed` or the

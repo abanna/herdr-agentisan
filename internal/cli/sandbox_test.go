@@ -24,12 +24,19 @@ var sandboxed = map[string]string{"CODEX_SANDBOX_NETWORK_DISABLED": "1", "CODEX_
 // sandbox whose dial reached nothing (workforce.CheckReach).
 const sandboxedPrefix = "codex ran the command in its network sandbox: "
 
+const (
+	ctxHint      = "your ctx is unknown from here. Your boss can see your ctx in team status"
+	delegateHint = "its seccomp filter denies every connect, the daemon's socket and herdr's included, " +
+		"so it cannot run here; ask your boss to run it for you on your turn's last line (BOSS: …), as the boss marks handoff ready <your id> (ADR-001 A33)"
+)
+
 // sandboxCommands are every command that asks the daemon, and whether it
 // first confirms the caller's pane through herdr when HERDR_PANE_ID is set.
 var sandboxCommands = map[string]struct {
 	args   []string
 	caller bool
 }{
+	"worker ctx":                   {args: []string{"worker", "ctx"}, caller: true},
 	"team status":                  {args: []string{"team", "status"}, caller: true},
 	"team up":                      {args: []string{"team", "up"}, caller: true},
 	"worker spawn":                 {args: []string{"worker", "spawn", "--group", "coder"}, caller: true},
@@ -90,8 +97,11 @@ func TestCommandsFromACodexSandbox(t *testing.T) {
 			e := newDaemonEnv(t)
 			code, msg := refusal(t, e.lookup(sandboxed), tc.args...)
 			assert.Equal(t, "daemon_unavailable", code, "no daemon")
-			assert.True(t, strings.HasPrefix(msg, sandboxedPrefix), msg)
-			assert.Contains(t, msg, "ask your boss")
+			hint := delegateHint
+			if name == "worker ctx" {
+				hint = ctxHint
+			}
+			assert.True(t, strings.HasPrefix(msg, sandboxedPrefix+hint+": "), msg)
 			assert.NotContains(t, msg, "daemon-restart")
 			assert.True(t, strings.HasSuffix(msg, ": "+dialError(t, e.daemonSocket(t))), "the daemon's dial error ends it: %s", msg)
 
@@ -118,7 +128,7 @@ func TestCommandsFromACodexSandbox(t *testing.T) {
 			asked = fakeDaemon(t, e, `{"ok":true,"data":{}}`)
 			code, msg = refusal(t, e.lookup(withPane(sandboxed)), tc.args...)
 			assert.Equal(t, "daemon_unavailable", code, "herdr unreached")
-			assert.True(t, strings.HasPrefix(msg, sandboxedPrefix), msg)
+			assert.True(t, strings.HasPrefix(msg, sandboxedPrefix+hint+": "), msg)
 			assert.True(t, strings.HasSuffix(msg, ": "+dialError(t, e.herdrSock)), "herdr's dial error ends it: %s", msg)
 			assert.Empty(t, asked, "the daemon is never asked")
 
