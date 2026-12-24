@@ -196,9 +196,9 @@ func TestSpawnIDs(t *testing.T) {
 	}
 	f.h.addTab(f.ws, "ha-coder-1", "", "unknown") // a shell tab still holds the label
 	other := f.h.addWorkspace("elsewhere")
-	f.h.addTab(other, "ha-coder-2", "claude", "idle") // an agent named so on the server
-	f.h.addTab(other, "ha-coder-4", "", "unknown")    // a label in another workspace
-	f.bindRow(t, "ha-coder-3", "coder", f.boss)       // a live row, whose pane herdr lists
+	f.h.addTab(other, "ha-coder-2", "claude", "idle")                       // an agent named so on the server
+	f.h.addTab(other, "ha-coder-4", "", "unknown")                          // a label in another workspace
+	f.bindRow(t, "ha-coder-3", "coder", f.h.addPane(f.boss, "", "unknown")) // a live row, whose pane herdr lists
 
 	res, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Selector: workforce.Selector{Project: "herdr-agentisan"}, Group: "coder", Count: 2})
 	require.NoError(t, err)

@@ -17,7 +17,7 @@ const (
 const ClaudeAgent = "claude"
 
 // BossAgent is the agent herdr detects on the pane in project's boss place
-// that bears boss's name in m, or "": m nil, no such pane, or it shows none.
+// that bears boss's name in m and is no live worker's, or "" for none.
 func BossAgent(m *team.Model, project, boss string) string {
 	if m == nil {
 		return ""
@@ -27,7 +27,7 @@ func BossAgent(m *team.Model, project, boss string) string {
 			continue
 		}
 		for _, b := range p.Boss {
-			if b.Pane.Name == boss && b.Pane.Agent != "" {
+			if b.Pane.Name == boss && !b.Bound && b.Pane.Agent != "" { // nor a live worker's pane (#264)
 				return b.Pane.Agent
 			}
 		}

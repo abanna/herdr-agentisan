@@ -303,7 +303,7 @@ func (d *dispatcher) pass(ctx context.Context) {
 // targetOf is the name to prompt to by, from the poll's model m (B2): a
 // worker's logical id, when an agent of that name is on the pane its workers
 // row binds; a boss's name, when an agent of that name is on a pane in its
-// team's boss place. Otherwise it says why to's messages wait.
+// team's boss place that no live worker's row binds. Otherwise it says why.
 func targetOf(m team.Model, bosses map[string]string, to store.Address) (target, held string) {
 	switch to.Kind {
 	case store.KindWorker:
@@ -329,7 +329,7 @@ func targetOf(m team.Model, bosses map[string]string, to store.Address) (target,
 					continue
 				}
 				for _, b := range p.Boss {
-					if b.Pane.Name == to.ID {
+					if b.Pane.Name == to.ID && !b.Bound { // a live worker's pane is not the boss's (#264)
 						return to.ID, ""
 					}
 				}
@@ -370,6 +370,14 @@ func (d *dispatcher) terminals(ctx context.Context) (map[string]string, error) {
 // board path (claimTyped, A74).
 func (d *dispatcher) serve(ctx context.Context, bosses map[string]string, to store.Address, target string) bool {
 	for ctx.Err() == nil {
+		if last, _ := d.in.view(); to.Kind == store.KindBoss { // a drain can outlive the pass's model (#264)
+			if last == nil {
+				return true
+			}
+			if _, held := targetOf(*last, bosses, to); held != "" {
+				return true
+			}
+		}
 		m, ok, err := d.claimTyped(ctx, bosses, to)
 		if err != nil {
 			d.warnUnlessStopping(ctx, err, "messages: claim "+to.ID+"'s next message")
