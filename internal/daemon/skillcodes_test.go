@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,9 +23,8 @@ import (
 )
 
 // TestSkillClassifiesEveryWorkforceCode: the shipped skill's "Read the
-// result" names every code of the workforce ops' table, and every op-level
-// and CLI code, as a refusal (the team unchanged) or an unknown outcome (#219), so
-// a code the daemon gains fails it; each command's refusal list, with what
+// result" classifies the workforce table and the codes found by emittedCodes
+// as refusals or unknown outcomes (#219). Each command's refusal list, with what
 // it inherits, is exactly the permitted set below, the hand-kept derivation
 // of the codes the binary answers before anything in the team changes
 // (Addendum 3; Addendum 7 for the Jev call before some of spawn's).
@@ -73,14 +73,26 @@ func TestSkillClassifiesEveryWorkforceCode(t *testing.T) {
 	}
 }
 
-// emittedCodes checks the workforce envelope at both ends of the socket.
-// Follow the known forwarding expressions only. Back and snapshot have
-// their own protocols. A new way of computing a code needs review here.
+// emittedCodes checks workforceOps before later registrations. Compare
+// mapper entry points (which cannot distinguish closure state) and results
+// for the table's sentinels. The source check reads direct refuse/refuseWith
+// calls, workforceCode/refusalOf returns and explicit code fields. It trusts
+// the forwarding expressions below and does not trace aliases or wire data.
 func emittedCodes(t *testing.T) []string {
 	t.Helper()
 	emitters := map[string]int{"refuse": 0, "refuseWith": 1}
 	var codes []string
-	for _, row := range daemon.WorkforceCodeRows() {
+	rows := daemon.WorkforceCodeRows()
+	mappers := daemon.WorkforceCodeMappers()
+	require.NotEmpty(t, mappers)
+	for name, mapper := range mappers {
+		require.NotNil(t, mapper, name)
+		assert.Equal(t, reflect.ValueOf(daemon.WorkforceCode).Pointer(), reflect.ValueOf(mapper).Pointer(), "%s mapper entry", name)
+		for _, row := range rows {
+			assert.Equal(t, row.Code, mapper(row.Err), "%s sentinel %v", name, row.Err)
+		}
+	}
+	for _, row := range rows {
 		codes = append(codes, row.Code)
 	}
 	fs := token.NewFileSet()

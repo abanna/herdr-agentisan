@@ -220,6 +220,15 @@ func ServedBudget(op string, args json.RawMessage) time.Duration {
 	return workforceOps(&workforce.Service{}, new(atomic.Bool), nil, nil)[op].budget(args)
 }
 
+// WorkforceCodeMappers returns the mappers installed by workforceOps.
+func WorkforceCodeMappers() map[string]func(error) string {
+	mappers := make(map[string]func(error) string)
+	for name, o := range workforceOps(&workforce.Service{}, new(atomic.Bool), nil, nil) {
+		mappers[name] = o.code
+	}
+	return mappers
+}
+
 // WorkforceOpNames is every op the daemon's workforce op map serves.
 func WorkforceOpNames() []string {
 	return slices.Sorted(maps.Keys(workforceOps(&workforce.Service{}, new(atomic.Bool), nil, nil)))
