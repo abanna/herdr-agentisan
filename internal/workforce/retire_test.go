@@ -2,6 +2,7 @@ package workforce_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -211,13 +212,32 @@ func TestRetireRefusesAPendingHandoff(t *testing.T) {
 	f := newFixture(t, teamConfig)
 	f.bindRow(t, "ha-coder-1", "coder", "w10:p99")
 	f.exec(t, "UPDATE workers SET terminal_id = 'term_away' WHERE logical_id = 'ha-coder-1'")
-	_, err := f.st.BeginHandoff(t.Context(), "ha-coder-1", "w10:p98", "term_next", time.Now())
+	id, err := f.st.BeginHandoff(t.Context(), "ha-coder-1", "w10:p98", "term_next", time.Now())
 	require.NoError(t, err)
 
+	version, before := dataVersion(t, f)
 	_, err = f.svc.Retire(t.Context(), workforce.RetireRequest{Target: "ha-coder-1"})
 	require.ErrorIs(t, err, workforce.ErrHandoffPending)
+	assert.Equal(t, before, version())
+	assert.Empty(t, f.h.params("pane.close"))
 	assert.Equal(t, store.StatusActive, f.row(t, "ha-coder-1").Status)
 	assert.True(t, f.row(t, "ha-coder-1").RetiredAt.IsZero(), "still live")
+
+	// Force the store guard by starting a new handoff outside the lock just before EndWorker.
+	require.NoError(t, f.st.FailHandoff(t.Context(), id, time.Now()))
+	before = version()
+	f.svc.Now = func() time.Time {
+		assert.Equal(t, before, version())
+		_, err := f.st.BeginHandoff(t.Context(), "ha-coder-1", "w10:p98", "term_next", time.Now())
+		require.NoError(t, err)
+		before = version()
+		return time.Now()
+	}
+	_, err = f.svc.Retire(t.Context(), workforce.RetireRequest{Target: "ha-coder-1"})
+	require.ErrorIs(t, err, store.ErrHandoffPending)
+	require.ErrorIs(t, err, workforce.ErrHandoffPending)
+	assert.Equal(t, before, version())
+	assert.Empty(t, f.h.params("pane.close"))
 }
 
 // TestRetireClosesOnlyTheRowsTerminal: retire closes the pane herdr lists
@@ -546,6 +566,22 @@ func handoffState(t *testing.T, f *fixture, h int64) string {
 	return "ended"
 }
 
+// One SQLite observer sees any commit made by the service's connection.
+func dataVersion(t *testing.T, f *fixture) (func() int, int) {
+	db, err := sql.Open("sqlite", f.db)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	conn, err := db.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	version := func() int {
+		var v int
+		assert.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&v))
+		return v
+	}
+	return version, version()
+}
+
 // TestRetireRefusesWhileAHandoffIsPending: a worker whose handoff is
 // pending is retired by no path, by logical id, by pane id or after its
 // handoff, which is refused at once rather than after a wait: each answers
@@ -557,6 +593,7 @@ func TestRetireRefusesWhileAHandoffIsPending(t *testing.T) {
 	w := f.worker(t, "ha-coder-1", "coder")
 	next, h := replacing(t, f, w)
 
+	version, before := dataVersion(t, f)
 	for name, req := range map[string]workforce.RetireRequest{
 		"by logical id": {Target: w.ID},
 		"by pane id":    {Target: w.PaneID},
@@ -567,11 +604,24 @@ func TestRetireRefusesWhileAHandoffIsPending(t *testing.T) {
 		_, err := f.svc.Retire(ctx, req)
 		cancel()
 		require.ErrorIs(t, err, workforce.ErrHandoffPending, name)
+		assert.Equal(t, before, version())
 		assert.Contains(t, err.Error(), next, "%s: it names the replacement", name)
 	}
 	assert.Empty(t, f.h.params("pane.close"))
 	assert.Equal(t, store.StatusActive, f.row(t, w.ID).Status)
 	assert.Equal(t, "pending", handoffState(t, f, h))
+
+	// An outside writer wins just before FailHandoff. Retire itself changes nothing.
+	f.svc.Now = func() time.Time {
+		assert.Equal(t, before, version())
+		require.NoError(t, f.st.FailHandoff(t.Context(), h, time.Now()))
+		before = version()
+		return time.Now()
+	}
+	_, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: next})
+	require.ErrorIs(t, err, store.ErrNoHandoff)
+	assert.Equal(t, before, version())
+	assert.Empty(t, f.h.params("pane.close"))
 }
 
 // TestRetireChecksTheHandoffUnderTheLock: a handoff begun once retire has
@@ -585,14 +635,17 @@ func TestRetireChecksTheHandoffUnderTheLock(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, teamConfig)
 			w := f.worker(t, "ha-coder-1", "coder")
+			version, before := dataVersion(t, f)
 			lists := 0
 			f.h.onCall = func(method string) { // under the fake's lock
 				if method != "pane.list" {
 					return
 				}
 				if lists++; lists == 2 { // the wait's first poll
+					assert.Equal(t, before, version())
 					_, err := f.st.BeginHandoff(context.Background(), w.ID, "w10:p50", "term_next", time.Now())
 					assert.NoError(t, err)
+					before = version()
 					if paneGoes {
 						f.h.dropPane(w.PaneID)
 					} else {
@@ -603,6 +656,9 @@ func TestRetireChecksTheHandoffUnderTheLock(t *testing.T) {
 
 			_, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID, AfterHandoff: true})
 			require.ErrorIs(t, err, workforce.ErrHandoffPending)
+			f.h.mu.Lock()
+			defer f.h.mu.Unlock()
+			assert.Equal(t, before, version())
 			assert.Empty(t, f.h.params("pane.close"))
 			row := f.row(t, w.ID)
 			assert.Equal(t, store.StatusActive, row.Status, "never retired, never gone: the ack completes it onto the replacement")
@@ -628,6 +684,8 @@ func TestRetireMeetsTheStoresBackstop(t *testing.T) {
 
 	_, err := f.svc.Retire(t.Context(), workforce.RetireRequest{Target: w.ID})
 	require.ErrorIs(t, err, workforce.ErrHandoffPending)
+	require.ErrorIs(t, err, store.ErrHandoffPending)
+	assert.NotContains(t, f.h.paneIDs(), w.PaneID, "the store refused after pane.close succeeded")
 	assert.Equal(t, store.StatusActive, f.row(t, w.ID).Status)
 }
 
