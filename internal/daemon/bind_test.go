@@ -386,10 +386,8 @@ func TestWorkforceOpsWaitForTheFirstReconcile(t *testing.T) {
 
 // TestWorkforceRetriesNotReady: daemon.Workforce asks a daemon that answers
 // not_ready again until it answers, within its window (A52), which the
-// caller's context can shorten: a deadline that ends an exchange, or the
-// wait between two asks, ends the asks at once with the last refusal. No
-// ask starts after the deadline; the wait's case may still see the one ask
-// a stalled server lets start before it.
+// caller's context can shorten. A deadline between asks keeps the last
+// refusal. During an exchange it leaves the outcome unknown (A52).
 func TestWorkforceRetriesNotReady(t *testing.T) {
 	t.Parallel()
 	// serve answers op not_ready n times, running then before each, and
@@ -455,9 +453,9 @@ func TestWorkforceRetriesNotReady(t *testing.T) {
 		_, err := daemon.Workforce(ctx, sock, daemon.OpTeamStatus, struct{}{})
 		prompt(t, &passedAt)
 		release.Do(func() { close(returned) })
-		// The deadline cut the second exchange short, after a not_ready:
-		// that refusal is the answer (A35).
-		require.ErrorIs(t, err, daemon.ErrNotReady)
+		require.ErrorIs(t, err, daemon.ErrUnavailable)
+		assert.NotErrorIs(t, err, daemon.ErrNotSent)
+		assert.NotErrorIs(t, err, daemon.ErrNotReady)
 		assert.Equal(t, int32(deadlineAt), calls.Load(), "asked again until the deadline")
 		time.Sleep(300 * time.Millisecond)
 		assert.Equal(t, int32(deadlineAt), calls.Load(), "no ask after the wait ended")
@@ -472,7 +470,7 @@ func TestWorkforceRetriesNotReady(t *testing.T) {
 	// deadline that cuts the first ask short is no answer (#77's review).
 	// A machine that stalls the server past the wait lets the next ask in
 	// before the cue; the server never answers it, so the cue cuts it
-	// short after the refusal, which ends the same way.
+	// short and leaves its outcome unknown.
 	t.Run("the deadline ends the wait between two asks", func(t *testing.T) {
 		t.Parallel()
 		ctx := newCueDeadline(t.Context())
@@ -512,8 +510,14 @@ func TestWorkforceRetriesNotReady(t *testing.T) {
 		}()
 		_, err = daemon.Workforce(ctx, sock, daemon.OpTeamStatus, struct{}{})
 		prompt(t, &passedAt)
-		require.ErrorIs(t, err, daemon.ErrNotReady, "the last refusal, not the deadline")
 		time.Sleep(300 * time.Millisecond)
+		if asks.Load() == 1 {
+			require.ErrorIs(t, err, daemon.ErrNotReady, "stopped between asks")
+			return
+		}
+		require.ErrorIs(t, err, daemon.ErrUnavailable, "a stall let the next ask in")
+		assert.NotErrorIs(t, err, daemon.ErrNotSent)
+		assert.NotErrorIs(t, err, daemon.ErrNotReady)
 		assert.LessOrEqual(t, asks.Load(), int32(2), "no ask after the one a stall lets in")
 	})
 }
@@ -546,30 +550,53 @@ func (c *cueDeadline) Err() error {
 
 func (c *cueDeadline) pass() { c.once.Do(func() { close(c.done) }) }
 
-// TestWorkforceKeepsNotReadyPastTheDeadline: a deadline of the caller's own
-// that cuts short an ask after a not_ready refusal is that refusal, not a
-// daemon gone. The daemon answered, so `team status` must not tell the boss
-// to restart it (QA #48, N2b; NERD-5344's review). So is a cancel. A daemon
-// that goes after a refusal is gone, with nothing sent, and a deadline with
-// no refusal yet is no answer, to a request the daemon took (A52). An ask's
-// own wait that runs out after a refusal is TestNotReadyWindow's.
-func TestWorkforceKeepsNotReadyPastTheDeadline(t *testing.T) {
+// stopOnRetry stops the caller when the client takes the next ask's timeout,
+// after the server has closed the listener and sent its refusal. This
+// puts the stop after the retry wait but before the dial can succeed.
+type stopOnRetry struct {
+	context.Context
+	stop  func()
+	armed atomic.Bool
+}
+
+func (c *stopOnRetry) Deadline() (time.Time, bool) {
+	if c.armed.Load() {
+		c.stop()
+	}
+	return c.Context.Deadline()
+}
+
+// TestWorkforceInterruptedAsk distinguishes a stopped caller whose retry
+// never connected from one whose request the daemon may have run (A52).
+// A failed dial by itself still reports that the daemon is gone.
+func TestWorkforceInterruptedAsk(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]string{
 		"the deadline cuts the next ask short":  "deadline",
 		"a cancel cuts the next ask short":      "cancel",
+		"a cancel stops the next dial":          "stopped",
+		"the next dial sees the deadline first": "late",
 		"the daemon goes after it":              "gone",
 		"the deadline cuts the first ask short": "first",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gone := end == "gone"
+			stopped := end == "stopped" || end == "late"
+			gone := end == "gone" || stopped
 			wait := 2 * time.Second
 			if end == "first" {
 				wait = 300 * time.Millisecond
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			parent, cancel := context.WithTimeout(t.Context(), wait)
 			defer cancel()
+			ctx := &stopOnRetry{Context: parent, stop: cancel}
+			if end == "late" {
+				// Hold the retry until the deadline while Err still says nil.
+				// The first refusal need not land just before the deadline.
+				d, _ := parent.Deadline()
+				ctx.Context = newLateCtx(t, d, daemon.NotReadyWindow)
+				ctx.stop = func() { time.Sleep(time.Until(d)) }
+			}
 			sock := shortDir(t) + "/d.sock"
 			ln, err := net.Listen("unix", sock)
 			require.NoError(t, err)
@@ -606,6 +633,7 @@ func TestWorkforceKeepsNotReadyPastTheDeadline(t *testing.T) {
 						// let that dial into the backlog, and the close then
 						// reset a request that was written (QA #90, R3).
 						_ = ln.Close()
+						ctx.armed.Store(stopped)
 					}
 					_, _ = conn.Write([]byte(`{"ok":false,"error":{"code":"not_ready","message":"not yet"}}` + "\n"))
 					_ = conn.Close()
@@ -613,10 +641,16 @@ func TestWorkforceKeepsNotReadyPastTheDeadline(t *testing.T) {
 			}()
 			start := time.Now()
 			_, err = daemon.Workforce(ctx, sock, daemon.OpTeamStatus, struct{}{})
-			if end == "first" {
-				require.ErrorIs(t, err, daemon.ErrUnavailable, "no answer, not a success")
-				assert.ErrorIs(t, err, context.DeadlineExceeded)
-				assert.NotErrorIs(t, err, daemon.ErrNotSent, "the daemon took the ask")
+			if stopped {
+				if end == "late" {
+					d, _ := parent.Deadline()
+					require.False(t, time.Now().Before(d))
+					require.NoError(t, ctx.Err(), "the deadline passed before the context timer fired")
+				} else {
+					require.ErrorIs(t, ctx.Err(), context.Canceled, "reached the next dial")
+				}
+				require.ErrorIs(t, err, daemon.ErrNotReady)
+				assert.NotErrorIs(t, err, daemon.ErrUnavailable)
 				assert.Equal(t, int32(1), asks.Load())
 				return
 			}
@@ -628,10 +662,17 @@ func TestWorkforceKeepsNotReadyPastTheDeadline(t *testing.T) {
 				assert.Equal(t, int32(1), asks.Load())
 				return
 			}
-			require.ErrorIs(t, err, daemon.ErrNotReady)
-			assert.NotErrorIs(t, err, daemon.ErrUnavailable, "not a daemon gone")
+			require.ErrorIs(t, err, daemon.ErrUnavailable)
+			assert.NotErrorIs(t, err, daemon.ErrNotReady)
+			assert.NotErrorIs(t, err, daemon.ErrNotSent, "the daemon took the ask")
+			if end == "first" {
+				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, int32(1), asks.Load())
+				return
+			}
 			assert.Equal(t, int32(2), asks.Load(), "the second ask was the one cut short")
 			if end == "cancel" {
+				assert.ErrorIs(t, err, context.Canceled)
 				assert.Less(t, time.Since(start), time.Second, "ended by the cancel, not the deadline")
 			}
 		})

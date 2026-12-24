@@ -250,13 +250,9 @@ func (c *lateCtx) Err() error {
 	}
 }
 
-// TestWorkforceKeepsNotReadyWhenTheSocketSeesTheDeadlineFirst: the caller's
-// own deadline cuts the ask after a not_ready short, and the read's socket
-// timeout, set to that deadline, fires before the context says so. That is
-// still the caller's deadline, so the refusal is the answer (A35), not no
-// answer (QA #90, F1: the subtest "the deadline cuts the next ask short" of
-// TestWorkforceKeepsNotReadyPastTheDeadline failed so 2 times in 140).
-func TestWorkforceKeepsNotReadyWhenTheSocketSeesTheDeadlineFirst(t *testing.T) {
+// A retry the daemon took may have run even when the socket notices the
+// caller's deadline before the context's timer fires (A52).
+func TestWorkforceNoAnswerWhenTheSocketSeesTheDeadlineFirst(t *testing.T) {
 	t.Parallel()
 	sock := shortDir(t) + "/d.sock"
 	conns := serveConns(t, sock, func(n int32, conn net.Conn, ended <-chan struct{}) {
@@ -269,7 +265,10 @@ func TestWorkforceKeepsNotReadyWhenTheSocketSeesTheDeadlineFirst(t *testing.T) {
 	})
 	ctx := newLateCtx(t, time.Now().Add(500*time.Millisecond), time.Second)
 	_, err := daemon.Workforce(ctx, sock, daemon.OpTeamStatus, struct{}{})
-	require.ErrorIs(t, err, daemon.ErrNotReady, "the caller's own deadline after a refusal is that refusal")
-	assert.NotErrorIs(t, err, daemon.ErrUnavailable, "not no answer")
+	require.ErrorIs(t, err, daemon.ErrUnavailable)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.NoError(t, ctx.Err(), "the socket timed out first")
+	assert.NotErrorIs(t, err, daemon.ErrNotSent)
+	assert.NotErrorIs(t, err, daemon.ErrNotReady)
 	assert.Equal(t, int32(2), conns.Load(), "the second ask was the one cut short")
 }
