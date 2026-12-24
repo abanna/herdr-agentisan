@@ -1100,3 +1100,69 @@ func TestLoadNestingDepth(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRefusesChangedRepo(t *testing.T) {
+	t.Parallel()
+	a, b, dir := newRepo(t), newRepo(t), t.TempDir()
+	require.NoError(t, os.Mkdir(b+"/child", 0o700))
+	require.NoError(t, os.Symlink(b+"/child", a+"/link"))
+	writeFile(t, dir, settings.FileName, "schema_version = 1\n[projects.app]\nshort = 'ap'\nrepo = 'REPO/link/..'\n", a)
+	writeFile(t, a, settings.RepoFileName, "schema_version = 1\ncolor = '#aaaaaa'\n", "")
+	opts := settings.LoadOptions{ConfigDir: dir, Project: "app", LookupEnv: envOf(map[string]string{"HOME": a})}
+	for _, set := range [][]string{nil, {"repo='~/link/..'"}} {
+		opts.Set = set
+		got, err := settings.Load(opts)
+		if assert.ErrorIs(t, err, settings.ErrInvalid, "read %+v", got.Profile) {
+			assert.ErrorContains(t, err, a+"/link/..")
+			assert.ErrorContains(t, err, `"`+a+`"`)
+		}
+	}
+	opts.Set = []string{"repo='~/./.claude/..'"}
+	got, err := settings.Load(opts)
+	require.NoError(t, err)
+	assert.Equal(t, a, got.Profile.Repo)
+
+	// Both lookups have to use the same filesystem as the marker check.
+	opts.Stat = func(name string) (os.FileInfo, error) {
+		if name == a+"/./.claude/.." {
+			return nil, os.ErrPermission
+		}
+		return os.Stat(name)
+	}
+	_, err = settings.Load(opts)
+	require.ErrorIs(t, err, settings.ErrInvalid)
+	assert.ErrorContains(t, err, a+"/./.claude/..")
+	assert.ErrorContains(t, err, `"`+a+`"`)
+}
+
+func TestRepoChecksBothDirectoryStats(t *testing.T) {
+	t.Parallel()
+	a, dir := newRepo(t), t.TempDir()
+	writeFile(t, dir, settings.FileName, "schema_version = 1\n[projects.app]\nshort = 'ap'\nrepo = 'REPO'\n", a)
+	writeFile(t, a, "file", "", "")
+	for _, tc := range []struct {
+		suffix    string
+		denyClean bool
+	}{
+		{"/gone/..", false},
+		{"/file/..", false},
+		{"/.claude/../file", false},
+		{"/.claude/..", true},
+	} {
+		raw := a + tc.suffix
+		clean := filepath.Clean(raw)
+		_, err := settings.Load(settings.LoadOptions{
+			ConfigDir: dir, Project: "app", Set: []string{"repo='" + raw + "'"},
+			Stat: func(p string) (os.FileInfo, error) {
+				if tc.denyClean && p == clean {
+					return nil, os.ErrPermission
+				}
+				return os.Stat(p)
+			},
+		})
+		if assert.ErrorIs(t, err, settings.ErrInvalid, raw) {
+			assert.ErrorContains(t, err, raw)
+			assert.ErrorContains(t, err, `"`+clean+`"`)
+		}
+	}
+}

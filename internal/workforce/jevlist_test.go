@@ -3,6 +3,7 @@ package workforce_test
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -77,7 +78,12 @@ func TestSkillJevListMatchesTheCode(t *testing.T) {
 		during func(t *testing.T, f *fixture)
 		want   error
 	}{
-		"slot_cap":      {req: workforce.SpawnRequest{Count: 4}, want: workforce.ErrSlotCap},
+		"slot_cap": {
+			req: workforce.SpawnRequest{Count: 3},
+			during: func(_ *testing.T, f *fixture) {
+				f.h.addTab(f.ws, "ha-coder-7", "claude", "working")
+			}, want: workforce.ErrSlotCap,
+		},
 		"unknown_group": {during: func(t *testing.T, f *fixture) { rewrite(t, f, coder, "[projects.herdr-agentisan.groups.other]\n") }, want: workforce.ErrUnknownGroup},
 		"unknown_project": {
 			req:    workforce.SpawnRequest{Selector: workforce.Selector{Project: "herdr-agentisan"}},
@@ -140,8 +146,121 @@ func TestSkillJevListMatchesTheCode(t *testing.T) {
 			want := 0
 			if slices.Contains(listed, code) {
 				want = 1
+				assert.True(t, strings.HasPrefix(err.Error(), "Jev request sent: "), "%v", err)
+			} else {
+				assert.True(t, strings.HasPrefix(err.Error(), "no Jev request: "), "%v", err)
 			}
 			assert.Equal(t, want, len(j.all()), "Jev's asks before %s", code)
 		})
 	}
+}
+
+func TestSpawnPlansBeforeJev(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*testing.T, *fixture){
+		"full group": func(_ *testing.T, f *fixture) {
+			for i := 1; i <= 3; i++ {
+				f.h.addTab(f.ws, workforce.LogicalID("ha", "coder", i), "claude", "working")
+			}
+		},
+		"cap changed during preflight": func(t *testing.T, f *fixture) {
+			rewrite(t, f, "slots = 3", "slots = 2")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, j := jevFixture(t, jevOn, jev.Answer{}, nil)
+			f.svc.Preflight = func(context.Context, string) error {
+				change(t, f)
+				return nil
+			}
+			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 3, Task: jevTask()})
+			require.ErrorIs(t, err, workforce.ErrSlotCap)
+			assert.Empty(t, j.all())
+			assert.True(t, strings.HasPrefix(err.Error(), "no Jev request: "), "%v", err)
+			assert.Empty(t, f.h.params("tab.create"))
+		})
+	}
+}
+
+func TestSpawnRefusalReportsJevFailure(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no key": {jev.ErrNoKey, "no Jev request"},
+		"call wrapping a no-key cancellation cause": {fmt.Errorf("%w: %w", jev.ErrCall, jev.ErrNoKey), "Jev request attempted, delivery unknown"},
+		"no reply":        {jev.ErrCall, "Jev request attempted, delivery unknown"},
+		"HTTP refusal":    {jev.ErrStatus, "Jev request sent"},
+		"malformed reply": {jev.ErrAnswer, "Jev request sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, j := jevFixture(t, jevOn, jev.Answer{}, tc.err)
+			f.svc.Jev = duringJev{fakeJev: j, during: func() {
+				rewrite(t, f, "slots = 3", "slots = 2")
+			}}
+			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 3, Task: jevTask()})
+			require.ErrorIs(t, err, workforce.ErrSlotCap)
+			assert.Len(t, j.all(), 1)
+			assert.True(t, strings.HasPrefix(err.Error(), tc.want+": "), "%v", err)
+			assert.NotContains(t, err.Error(), jevTask().WorkerAssignment)
+			assert.Empty(t, f.h.params("tab.create"))
+		})
+	}
+}
+
+func TestSpawnFailedLoadBeforeJev(t *testing.T) {
+	t.Parallel()
+	f, _, j := jevFixture(t, jevOn, jev.Answer{}, nil)
+	f.svc.Preflight = func(context.Context, string) error {
+		rewrite(t, f, "schema_version = 1", "schema_version = [")
+		return nil
+	}
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1, Task: jevTask()})
+	require.ErrorIs(t, err, workforce.ErrConfig)
+	assert.Empty(t, j.all())
+	assert.True(t, strings.HasPrefix(err.Error(), "no Jev request: "), "%v", err)
+	assert.Empty(t, f.h.params("tab.create"))
+}
+
+func TestSkillJevRefusalWithoutTeamChange(t *testing.T) {
+	t.Parallel()
+	config := jevOn + `
+[routing.bindings.claude_strong]
+model_id = "gpt-6"
+`
+	f, _, j := jevFixture(t, config, jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), nil)
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1, Task: jevTask()})
+	require.ErrorIs(t, err, workforce.ErrConfig)
+	require.Len(t, j.all(), 1)
+	assert.True(t, strings.HasPrefix(err.Error(), "Jev request sent: "), "%v", err)
+	assert.Empty(t, f.h.params("tab.create"))
+
+	page, err := skills.FS.ReadFile("herdr-workforce/SKILL.md")
+	require.NoError(t, err)
+	_, item, ok := strings.Cut(string(page), "- **Jev (A57).**")
+	require.True(t, ok)
+	item, _, _ = strings.Cut(item, "\n- ")
+	assert.NotContains(t, item, "if the team changes")
+	assert.Contains(t, item, "Sending does not prove billing")
+	assert.Contains(t, item, "no answer")
+}
+
+// Jev can fail, so the default must launch even if a demanding answer
+// would have selected a valid stronger binding.
+func TestSpawnRequiresLaunchableDefaultBeforeJev(t *testing.T) {
+	t.Parallel()
+	config := jevOn + `
+[routing.bindings.claude_mid]
+model_id = "gpt-6"
+`
+	f, _, j := jevFixture(t, config, jevAnswer(routing.ComplexityDemanding, 0.9, 0.95), nil)
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: 1, Task: jevTask()})
+	assert.Empty(t, j.all())
+	assert.Empty(t, f.h.params("tab.create"))
+	require.ErrorIs(t, err, workforce.ErrConfig)
+	assert.True(t, strings.HasPrefix(err.Error(), "no Jev request: "), "%v", err)
+	assert.ErrorContains(t, err, "agent model is a codex model")
 }

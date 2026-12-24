@@ -444,3 +444,24 @@ func TestDaemonRunKnowsThePluginCheckout(t *testing.T) {
 		assert.Equal(t, exe, o.Team.Binary, name)
 	}
 }
+
+func TestDebuggerArgsRefusesChangedRepo(t *testing.T) {
+	root, a, _, config := launchDirs(t)
+	child := filepath.Join(t.TempDir(), "child")
+	require.NoError(t, os.Mkdir(child, 0o700))
+	require.NoError(t, os.Symlink(child, a+"/link"))
+	t.Chdir(a + "/link")
+	t.Setenv("PWD", a+"/link")
+	for _, raw := range []string{a + "/link/..", "..", "."} {
+		if raw == "." {
+			t.Chdir(a + "/link/..")
+			t.Setenv("PWD", a+"/link/..")
+		}
+		out, err := runIn(envCtx(t, nil), "debugger", "args", "--root", root,
+			"--config-dir", config, "--repo", raw, "--json")
+		if assert.ErrorIs(t, err, debugger.ErrInvalid, "printed a launch in %s: %s", a, out) {
+			assert.ErrorContains(t, err, raw)
+			assert.ErrorContains(t, err, `"`+a+`"`)
+		}
+	}
+}

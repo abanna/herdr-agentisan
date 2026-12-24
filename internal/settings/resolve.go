@@ -344,12 +344,15 @@ func (m merged) repo(lookupEnv func(string) (string, bool), stat func(string) (f
 		return "", m.invalidf("repo", "the project has no repo")
 	}
 	raw, _ := v.(string)
-	path, err := ExpandHome(raw, lookupEnv)
+	path, err := expandHome(raw, lookupEnv, false)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", m.at("repo"), err)
 	}
 	if !filepath.IsAbs(path) {
 		return "", m.invalidf("repo", "%q is not an absolute path", raw)
+	}
+	if !CleanKeepsDir(path, filepath.Clean(path), stat) {
+		return "", m.invalidf("repo", "cannot verify %q and %q are the same directory", path, filepath.Clean(path))
 	}
 	path = filepath.Clean(path)
 	info, err := stat(path)
