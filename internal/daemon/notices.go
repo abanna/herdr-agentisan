@@ -199,7 +199,7 @@ func (o Options) alert(ctx context.Context, c herdr.Client, toast herdr.Notifica
 // way round, that pass could read the inbox first and leave the notice for
 // the next poll's.
 func (o Options) endPoll(ctx context.Context, n *notices, in *inbox, built *team.Model) {
-	in.remember(built)
+	in.remember(built, o.Now())
 	o.flushNotices(ctx, n, in)
 	in.polled(built)
 }

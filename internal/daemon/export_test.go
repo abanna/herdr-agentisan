@@ -57,13 +57,13 @@ func HeldKeepingACopy(path string) (isHeld bool, letGo func() error, err error) 
 // HealthOver is the health answer Run serves, base plus what it reads from
 // st under ctx.
 func HealthOver(ctx context.Context, st *store.Store, base HealthInfo) HealthInfo {
-	return Options{Logger: zerolog.Nop()}.health(ctx, st, base)()
+	return Options{Logger: zerolog.Nop()}.health(ctx, st, newInbox(), base)()
 }
 
 // ServeHealth serves the daemon socket at path with the health answer Run
 // serves for base and st. It returns the function that closes the socket.
 func ServeHealth(ctx context.Context, path string, st *store.Store, base HealthInfo) (func(), error) {
-	srv, err := listen(ctx, path, Options{Logger: zerolog.Nop()}.health(ctx, st, base), nil, nil, nil, zerolog.Nop())
+	srv, err := listen(ctx, path, Options{Logger: zerolog.Nop()}.health(ctx, st, newInbox(), base), nil, nil, nil, zerolog.Nop())
 	if err != nil {
 		return nil, err
 	}

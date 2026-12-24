@@ -100,6 +100,7 @@ type inbox struct {
 	// last is, by project, the agent last seen on its boss's pane: in
 	// memory only, so a restart starts with none (A74).
 	last map[string]string
+	at   map[string]*time.Time // poll that changed last, nil before the first sighting
 	wake chan struct{}
 }
 
@@ -123,6 +124,7 @@ func (in *inbox) configure(teams team.Resolvers) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.bosses = bosses
+	in.at = make(map[string]*time.Time, len(bosses))
 }
 
 // setConfigs records every team's notices settings, read once at start.
@@ -138,16 +140,32 @@ func (in *inbox) setConfigs(cfgs notice.Configs) {
 // nothing remembered. It takes route first, so a pass deciding for a
 // board-mode boss finishes its claim or its post before the remembered
 // agent changes (claimTyped, untyped).
-func (in *inbox) remember(m *team.Model) {
+func (in *inbox) remember(m *team.Model, now time.Time) {
 	in.route.Lock()
 	defer in.route.Unlock()
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for project, boss := range in.bosses {
-		if a := notice.BossAgent(m, project, boss); a != "" {
+		if a := notice.BossAgent(m, project, boss); a != "" && a != in.last[project] {
+			in.at[project] = new(now)
 			in.last[project] = a
 		}
 	}
+}
+
+// deliveries follows boardBoss for shared names and remember for providers.
+func (in *inbox) deliveries() map[string]BossDelivery {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	modes := [...]string{notice.DeliverTyped: "typed", notice.DeliverBoard: "board", notice.DeliverHeld: "held"}
+	out := make(map[string]BossDelivery, len(in.bosses))
+	for project, boss := range in.bosses {
+		_, one := bossProject(in.bosses, boss)
+		provider := in.last[project]
+		mode := notice.DeliveryOf(one && in.cfgs.For(project).Board, provider)
+		out[project] = BossDelivery{Mode: modes[mode], Provider: provider, ChangedAt: in.at[project]}
+	}
+	return out
 }
 
 // delivery follows the team's delivery setting and the agent last seen

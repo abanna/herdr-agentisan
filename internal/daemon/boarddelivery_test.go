@@ -837,6 +837,9 @@ func TestSharedBossNameIsTyped(t *testing.T) {
 	r.poll(m)
 	assert.Equal(t, []string{"ha-boss"}, promptTargets(t, r.th), "agent.prompt to the boss")
 	assert.Zero(t, boardCount(t, r.db), "no post on either board")
+	for _, project := range []string{"ha", "hb"} {
+		assert.Equal(t, "typed", r.p.Deliveries()[project].Mode)
+	}
 }
 
 // TestSendIsPerTeam: each team's key is its own: on two tabs teams whose
@@ -1105,4 +1108,107 @@ func TestSendToAnUnnamedBoardBossSeenBeforeIsNotWarned(t *testing.T) {
 	var res workforce.SendResult
 	require.NoError(t, json.Unmarshal(data, &res))
 	eventuallyState(t, st, res.ID, store.MessageDelivered)
+}
+
+// A settings edit cannot reroute the running daemon. Only a new provider
+// changes the poll timestamp, and an absent boss keeps the last reading.
+func TestDaemonHealthReportsRunningDelivery(t *testing.T) {
+	t.Parallel()
+	th, _, dir := haTeam(t)
+	th.setAgents()
+	cfg := boardConfig(t)
+	run(t, teamOpts(t, dir, th, cfg))
+	healthy(t, dir, th.fakeHerdr)
+	read := func() map[string]any {
+		t.Helper()
+		polled(t, th.srv, 2)
+		raw, err := json.Marshal(healthy(t, dir, th.fakeHerdr))
+		require.NoError(t, err)
+		var h struct {
+			Delivery map[string]map[string]any `json:"delivery"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &h))
+		require.Contains(t, h.Delivery, "ha", "health must show the running team's delivery")
+		return h.Delivery["ha"]
+	}
+	require.Equal(t, map[string]any{"mode": "held", "provider": "", "changed_at": nil}, read())
+	th.setAgents(named("w14:p1", "ha-boss"))
+	first := read()
+	require.Equal(t, "board", first["mode"])
+	require.Equal(t, "claude", first["provider"])
+	stamp, ok := first["changed_at"].(string)
+	require.True(t, ok)
+	_, err := time.Parse(time.RFC3339Nano, stamp)
+	require.NoError(t, err)
+
+	path := filepath.Join(cfg, settings.FileName)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	after := strings.Replace(string(before), `delivery = "board"`, `delivery = "typed"`, 1)
+	require.NotEqual(t, string(before), after)
+	require.NoError(t, os.WriteFile(path, []byte(after), 0o600))
+	assert.Equal(t, first, read(), "same provider after a file edit")
+	th.setAgents()
+	assert.Equal(t, first, read(), "boss no longer named")
+}
+
+func TestHealthDatesOnlyBossProviderChanges(t *testing.T) {
+	t.Parallel()
+	sk := settings.Team{Project: "sk", Short: "sk", Layout: settings.LayoutTabs}
+	r := newBoardRig(t, []settings.Team{haTabs, sk}, boardOn("ha"), nil)
+	now := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	r.o.Now = func() time.Time { return now }
+	r.restart()
+	for _, step := range []struct {
+		agent, mode, provider string
+	}{
+		{"claude", "board", "claude"},
+		{"codex", "typed", "codex"},
+		{"", "typed", "codex"},
+		{"claude", "board", "claude"},
+	} {
+		now = now.Add(time.Minute)
+		r.p.EndPoll(haModel(bossPane("ha-boss", step.agent)))
+		got := r.p.Deliveries()
+		assert.Equal(t, daemon.BossDelivery{Mode: "typed"}, got["sk"])
+		at := now
+		if step.agent == "" {
+			at = now.Add(-time.Minute)
+		}
+		assert.Equal(t, daemon.BossDelivery{Mode: step.mode, Provider: step.provider, ChangedAt: &at}, got["ha"])
+	}
+	r.restart()
+	assert.Equal(t, daemon.BossDelivery{Mode: "held"}, r.p.Deliveries()["ha"])
+}
+
+func TestHealthRemembersTypedBossProvider(t *testing.T) {
+	t.Parallel()
+	r := newBoardRig(t, []settings.Team{haTabs}, boardOn(), nil)
+	first := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	now := first
+	r.o.Now = func() time.Time { return now }
+	r.restart()
+
+	r.p.EndPoll(haModel(bossPane("ha-boss", "claude")))
+	want := daemon.BossDelivery{Mode: "typed", Provider: "claude", ChangedAt: &first}
+	require.Equal(t, want, r.p.Deliveries()["ha"])
+	now = first.Add(time.Minute)
+	r.p.EndPoll(haModel())
+	assert.Equal(t, want, r.p.Deliveries()["ha"])
+}
+
+func TestHealthPreservesPriorDeliveryAcrossSwitch(t *testing.T) {
+	t.Parallel()
+	r := newBoardRig(t, []settings.Team{haTabs}, boardOn("ha"), nil)
+	first := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	now := first
+	r.o.Now = func() time.Time { return now }
+	r.restart()
+
+	r.p.EndPoll(haModel(bossPane("ha-boss", "claude")))
+	prior := r.p.Deliveries()
+	now = first.Add(time.Minute)
+	r.p.EndPoll(haModel(bossPane("ha-boss", "codex")))
+	assert.Equal(t, daemon.BossDelivery{Mode: "typed", Provider: "codex", ChangedAt: &now}, r.p.Deliveries()["ha"])
+	assert.Equal(t, daemon.BossDelivery{Mode: "board", Provider: "claude", ChangedAt: &first}, prior["ha"])
 }
