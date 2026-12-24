@@ -202,15 +202,14 @@ func TestSkillChecksTheCommandPrintsBeforeItMarks(t *testing.T) {
 	assert.Contains(t, check, "posts after the last `seq` you acted on may be marked read unseen")
 }
 
-// TestSkillBoardLoopIgnoresTheConfiguration: no answer shows the running
-// daemon's delivery (config resolve reads the file, daemon health has no
-// such field) and the board ops do not check it, so the board loop runs
-// whatever the configuration says; the board drops posts, so nothing
-// promises that no post is missed.
+// Read the running mode, but keep watching even if the file says typed.
 func TestSkillBoardLoopIgnoresTheConfiguration(t *testing.T) {
 	t.Parallel()
 	loop := skillSection(t, "## Board loop")
 	assert.Contains(t, loop, "whatever the configuration says")
+	assert.Contains(t, loop, "herdr-agentisan daemon health --json")
+	assert.Contains(t, loop, "changed_at")
+	assert.Contains(t, loop, "delivery is unknown")
 	for _, gone := range []string{"applies only when", "config resolve --config-dir", "so no post is missed", "notices.delivery` is `board`"} {
 		assert.NotContains(t, loop, gone)
 	}

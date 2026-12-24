@@ -191,6 +191,9 @@ func (p *Poller) Delivery(project string) notice.Delivery {
 	return p.in.delivery(project)
 }
 
+// Deliveries reads the poller’s health snapshot.
+func (p *Poller) Deliveries() map[string]BossDelivery { return p.in.deliveries() }
+
 type wakeSpy struct {
 	s     notice.Sink
 	in    *inbox
