@@ -114,6 +114,7 @@ func (o Options) startTeam(ctx context.Context, st *store.Store, ident Identity,
 	ctx, cancel := context.WithCancel(ctx)
 	header := newHeaderCache(o.Team.GitHub)
 	n := o.newNotices(st, in, mutes)
+	n.warnedUsage = make(map[usageWindow]bool)
 	svc.Rotations = n.rotations // Published to workforce ops by the first reconcile's ready.Store(true).
 	var wg sync.WaitGroup
 	wg.Go(func() { o.collectGitHub(ctx, header, o.newGitHubNotices(st, n)) })
@@ -165,6 +166,7 @@ func (o Options) pollTeam(ctx context.Context, st *store.Store, ident Identity, 
 	c := herdr.Client{SocketPath: o.HerdrSocket, Dialed: onServer}
 	tick := time.NewTicker(o.Poll)
 	defer tick.Stop()
+	defer n.usageCalls.Wait()
 	// last is the last model a poll built: the baseline status events are
 	// diffed against. Nil until a poll lists both panes and workspaces, so
 	// the first poll after a start emits nothing, and a poll that fails a
@@ -198,6 +200,9 @@ func (o Options) pollTeam(ctx context.Context, st *store.Store, ident Identity, 
 			views.polled(*built, focused, seen)
 		}
 		o.endPoll(ctx, tp.notices, in, built)
+		if built != nil && n.usageReady {
+			o.observeUsage(ctx, c, n, *built, tp.bind.unverified)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -288,6 +293,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	tp.idle.Observe(m, now)
 	tp.notices.observe(m, agents, agentsErr == nil, now)
 	o.observeCtx(ctx, c, tp.notices, m, now)
+	tp.notices.usageReady = agentsErr == nil && rowsErr == nil
 	if agentsErr == nil {
 		tp.stages.Observe(m, now)
 		// A model the pane's agent reported wins over its launch model

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -12,13 +13,13 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/settings"
+	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
 	"github.com/abanna/herdr-agentisan/internal/telemetry"
 )
 
-// ToastBudget bounds the toast that alerts the user to a ceiling (A33): the
-// one herdr call the context levels add to a poll.
+// ToastBudget bounds each context ceiling or usage toast (A33, #223).
 const ToastBudget = time.Second
 
 // noticeMsg is the log message a notice is written under, which a boss
@@ -41,6 +42,10 @@ type notices struct {
 	board   boardWriter
 	// github carries the GitHub collector's notices to the poll (A45).
 	github noticeQueue
+
+	usageReady  bool
+	usageCalls  sync.WaitGroup
+	warnedUsage map[usageWindow]bool
 }
 
 // newNotices reads every team's notices settings from the configuration,
@@ -110,7 +115,7 @@ func (o Options) observeCtx(ctx context.Context, c herdr.Client, n *notices, m t
 	ns := make([]notice.Notice, 0, len(crossed))
 	for _, cr := range crossed {
 		alerted := cr.Level == team.LevelCeiling
-		shown := alerted && o.alert(ctx, c, cr)
+		shown := alerted && o.alert(ctx, c, cr.Alert(), "the context ceiling's toast", cr.Worker.Pane.ID)
 		ns = append(ns, cr.Notice(shown))
 		role := telemetry.RoleWorker
 		if cr.Boss {
@@ -125,17 +130,63 @@ func (o Options) observeCtx(ctx context.Context, c herdr.Client, n *notices, m t
 	n.batch.Add(now, ns)
 }
 
-// alert shows the user cr's toast and reports whether herdr showed it.
-func (o Options) alert(ctx context.Context, c herdr.Client, cr notice.Crossing) bool {
+// The usage token has no login ID. Bosses on this server share a warning
+// when both the duration and the reset second match.
+type usageWindow struct {
+	kind  string
+	reset time.Time
+}
+
+// observeUsage runs after publication. Only the poll owns the claims.
+// Claim before dispatch so a slow or failed call cannot trigger a retry.
+func (o Options) observeUsage(ctx context.Context, c herdr.Client, n *notices, m team.Model, unverified map[string]bool) {
+	now := o.Now()
+	maps.DeleteFunc(n.warnedUsage, func(w usageWindow, _ bool) bool {
+		return !w.reset.After(now)
+	})
+	for _, p := range m.Projects {
+		for _, b := range p.Boss {
+			pane := b.Pane
+			u := pane.Usage
+			if u == nil || pane.Agent != notice.ClaudeAgent || pane.Name != p.Short+"-boss" ||
+				b.Bound || pane.TerminalID == "" || unverified[pane.ID] {
+				continue
+			}
+			for kind, limit := range map[string]*snapshot.Limit{"5h": u.FiveHour, "7d": u.SevenDay} {
+				if limit == nil || limit.Used < 95 || !limit.ResetsAt.After(o.Now()) {
+					continue
+				}
+				// Cap even far-future reports at the number of possible reset seconds.
+				const maxWindows = (5 + 7*24) * 60 * 60
+				w := usageWindow{kind, limit.ResetsAt}
+				if n.warnedUsage[w] || len(n.warnedUsage) >= maxWindows {
+					continue
+				}
+				n.warnedUsage[w] = true
+				toast := herdr.Notification{
+					Title: fmt.Sprintf("agentisan: %s reports %d%% of the %s Claude limit used", pane.Name, limit.Used, kind),
+					Body:  "The account limit resets " + w.reset.Local().Format("Mon 15:04 MST"),
+					Sound: "request",
+				}
+				n.usageCalls.Go(func() {
+					o.alert(ctx, c, toast, "the usage toast", pane.ID)
+				})
+			}
+		}
+	}
+}
+
+// alert asks herdr to show a toast and reports whether it did.
+func (o Options) alert(ctx context.Context, c herdr.Client, toast herdr.Notification, what, pane string) bool {
 	tctx, cancel := context.WithTimeout(ctx, ToastBudget)
 	defer cancel()
-	res, err := c.ShowNotification(tctx, cr.Alert())
+	res, err := c.ShowNotification(tctx, toast)
 	switch {
 	case err != nil:
-		o.warnUnlessStopping(ctx, err, "the context ceiling's toast")
+		o.warnUnlessStopping(ctx, err, what)
 		return false
 	case !res.Shown:
-		o.Logger.Warn().Str("reason", res.Reason).Str("pane", cr.Worker.Pane.ID).Msg("the context ceiling's toast was not shown")
+		o.Logger.Warn().Str("reason", res.Reason).Str("pane", pane).Msg(what + " was not shown")
 	}
 	return res.Shown
 }
