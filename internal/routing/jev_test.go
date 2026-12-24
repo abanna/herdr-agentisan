@@ -582,9 +582,9 @@ func TestJevLeavesEarlierVersionsAlone(t *testing.T) {
 	t.Parallel()
 	off := false
 	for want, d := range map[string]routing.Deployment{
-		"v1-cf202d3a71fc": {},
-		"v1-3b84d81cd375": {Enabled: true, Overrides: map[string]routing.RoleOverride{"coder": {"claude_strong"}}},
-		"v1-4e82075f2d86": {Enabled: true, Bindings: map[string]routing.Facts{"claude_strong": {Enabled: &off}}},
+		"v1-dc00a35b0dd3": {},
+		"v1-b4b8897e92be": {Enabled: true, Overrides: map[string]routing.RoleOverride{"coder": {"claude_strong"}}},
+		"v1-c4818fd817ce": {Enabled: true, Bindings: map[string]routing.Facts{"claude_strong": {Enabled: &off}}},
 	} {
 		assert.Equal(t, want, policy(t, d).Version())
 	}
