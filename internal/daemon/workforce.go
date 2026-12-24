@@ -376,8 +376,8 @@ func (o Options) routed(ctx context.Context, r workforce.Routed) {
 // op, which a refusal would hide (A52). So a command never waits longer than
 // the window, the budget and an exchange, and no ask starts after the
 // window. A deadline or a cancel of the caller's own that cuts short an ask
-// after a not_ready refusal returns that refusal (A35): the caller chose to
-// stop, and the daemon was not ready when last it answered.
+// after a not_ready keeps that refusal only if the dial failed (ErrNotSent).
+// Once connected, the ask may have run, so it returns ErrUnavailable (A52).
 func Workforce(ctx context.Context, socket, op string, args any) (json.RawMessage, error) {
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -389,7 +389,7 @@ func Workforce(ctx context.Context, socket, op string, args any) (json.RawMessag
 	var refused error
 	for {
 		data, err := callWith(ctx, socket, op, raw, wait)
-		if refused != nil && errors.Is(err, ErrUnavailable) && (ctx.Err() != nil || deadlinePassed(ctx)) {
+		if refused != nil && errors.Is(err, ErrNotSent) && (ctx.Err() != nil || deadlinePassed(ctx)) {
 			return nil, refused
 		}
 		if !errors.Is(err, ErrNotReady) {
