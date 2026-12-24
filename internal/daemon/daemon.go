@@ -315,7 +315,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		maps.Copy(ops, o.newBoardOps(st, in.view))
 	}
 	opsCtx, stopOps := context.WithCancel(ctx)
-	srv, err := listen(opsCtx, paths.Socket, o.health(ctx, st, HealthInfo{
+	srv, err := listen(opsCtx, paths.Socket, o.health(ctx, st, in, HealthInfo{
 		PID: os.Getpid(), Version: o.Version, Commit: o.Commit, StartedAt: startedAt,
 		HerdrProtocol: pong.Protocol, HerdrSocket: o.HerdrSocket, Herdr: ident,
 	}), func() (BackResult, error) { return o.back(ctx, st, w) }, snapshots.load, ops, o.Logger)
@@ -363,7 +363,7 @@ func Run(ctx context.Context, o Options) (err error) {
 
 // health returns the health op's answer: base, plus the state database's
 // schema version and focus rows read when asked.
-func (o Options) health(ctx context.Context, st *store.Store, base HealthInfo) func() HealthInfo {
+func (o Options) health(ctx context.Context, st *store.Store, in *inbox, base HealthInfo) func() HealthInfo {
 	return func() HealthInfo {
 		h := base
 		h.StoreVersion = st.UserVersion()
@@ -376,6 +376,9 @@ func (o Options) health(ctx context.Context, st *store.Store, base HealthInfo) f
 			n = -1
 		}
 		h.FocusRows = n
+		if o.Team != nil {
+			h.Delivery = in.deliveries()
+		}
 		return h
 	}
 }

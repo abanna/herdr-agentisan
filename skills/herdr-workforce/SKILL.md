@@ -213,11 +213,18 @@ team's board instead of typing them into your input box (ADR-001 A74). You
 learn of a post only through a `board wait` you keep running in the
 background. Workers never use this section.
 
-Keep one `board wait` running whatever the configuration says. No answer
-shows which delivery the running daemon uses: `config resolve` reads the
-configuration file, which the daemon reads only at its start, and
-`daemon health` does not say. In typed delivery a wait only waits; in board
-delivery it is how you hear of posts.
+Read `herdr-agentisan daemon health --json` and find your project under
+`delivery`. Its `mode` is `board`, `typed` or `held`. The daemon remembers the
+last boss `provider` it saw. `changed_at` gives the time of the poll that
+last saw the provider change.
+An empty provider and null time mean none seen since startup. In held mode
+messages wait for that first sighting. If the entry is missing or health
+fails, delivery is unknown. `config resolve` reads the file, which may have
+changed since startup.
+
+After the availability checks below, keep one `board wait` running
+whatever the configuration says. Delivery can change after the health
+check, and a typed boss may still have unread posts.
 
 The board keeps a post 30 days and at most 2,000 posts a board, read or not:
 a post left unread past that is gone, and no command shows that it was.

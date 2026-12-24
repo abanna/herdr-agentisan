@@ -104,6 +104,15 @@ type HealthInfo struct {
 	// FocusRows is how many rows the focus history holds, or -1 when the
 	// state database could not be read.
 	FocusRows int `json:"focus_rows"`
+
+	Delivery map[string]BossDelivery `json:"delivery,omitempty"`
+}
+
+// BossDelivery reports the running A74 decision for one project.
+type BossDelivery struct {
+	Mode      string     `json:"mode"`
+	Provider  string     `json:"provider"`
+	ChangedAt *time.Time `json:"changed_at"`
 }
 
 type request struct {
