@@ -107,7 +107,7 @@ func TestTeamDigestPrintsTextAndRefusesInJSON(t *testing.T) {
 		"refused":                {args: []string{"team", "digest"}, reply: noTeam, asks: `{"workspace_id":"w1"}`, code: "no_team"},
 		"no daemon":              {args: []string{"team", "digest"}, code: "daemon_unavailable"},
 		"outside herdr":          {args: []string{"team", "digest"}, env: map[string]string{"HERDR_SOCKET_PATH": ""}, code: "daemon_unavailable"},
-		"a broken environment":   {args: []string{"team", "digest"}, env: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{"}, code: "daemon_unavailable"},
+		"malformed context":      {args: []string{"team", "digest"}, env: map[string]string{"HERDR_PLUGIN_CONTEXT_JSON": "{"}, reply: statusSnapshot, asks: `{"workspace_id":"w1"}`, out: digestText},
 		"an unreadable snapshot": {args: []string{"team", "digest"}, reply: `{"ok":true,"data":{"v":2}}`, asks: `{"workspace_id":"w1"}`, code: "failed", msg: "daemon protocol violation: snapshot: "},
 		"a seat at rest":         {args: []string{"team", "digest"}, reply: restSnapshot, asks: `{"workspace_id":"w1"}`, out: restText},
 		"an argument":            {args: []string{"team", "digest", "w1"}, code: "bad_request"},

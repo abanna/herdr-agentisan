@@ -24,10 +24,7 @@ func newBackCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			lookup := lookupEnvFrom(ctx)
-			env, err := plugin.EnvFrom(lookup)
-			if err != nil {
-				return fmt.Errorf("read plugin environment: %w", err)
-			}
+			env := plugin.EnvFrom(lookup)
 			dir, _ := plugin.StateDir(stateDir, lookup)
 			paths, err := daemon.PathsFor(dir, env.SocketPath)
 			if err != nil {

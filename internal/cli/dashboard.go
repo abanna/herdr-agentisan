@@ -38,11 +38,9 @@ func newDashboardCmd() *cobra.Command {
 				return fmt.Errorf("%w: --board-fixture requires --fixture", dashboard.ErrBoard)
 			}
 			ctx := cmd.Context()
-			env, err := plugin.EnvFrom(lookupEnvFrom(ctx))
-			if err != nil {
-				return fmt.Errorf("read plugin environment: %w", err)
-			}
+			env := plugin.EnvFrom(lookupEnvFrom(ctx))
 			var cfg dashboard.Config
+			var err error
 			if fixture != "" {
 				cfg, err = dashboard.FixtureConfig(ctx, fixture, boardFixture, env.SocketPath)
 			} else {

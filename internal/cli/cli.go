@@ -146,10 +146,7 @@ func newActionPingCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			env, err := plugin.EnvFrom(lookupEnvFrom(ctx))
-			if err != nil {
-				return fmt.Errorf("read plugin environment: %w", err)
-			}
+			env := plugin.EnvFrom(lookupEnvFrom(ctx))
 			res, err := plugin.Ping(ctx, herdr.Client{SocketPath: env.SocketPath}, config.Version)
 			if errors.Is(err, herdr.ErrNoSocket) {
 				return fmt.Errorf("HERDR_SOCKET_PATH is not set; run this from inside herdr: %w", err)

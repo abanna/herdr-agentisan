@@ -161,10 +161,7 @@ func (f *opFlags) runOpThen(cmd *cobra.Command, args []string, op string, req fu
 	ctx := cmd.Context()
 	lookup := lookupEnvFrom(ctx)
 	pane := report.PaneFrom(lookup)
-	env, err := plugin.EnvFrom(lookup)
-	if err != nil {
-		return refuseWith(cmd, codeDaemonUnavailable, fmt.Sprintf("read plugin environment: %v", err))
-	}
+	env := plugin.EnvFrom(lookup)
 	dir, derived := plugin.StateDir(f.stateDir, lookup)
 	paths, err := daemon.PathsFor(dir, env.SocketPath)
 	if err != nil {
