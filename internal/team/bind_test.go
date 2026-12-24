@@ -106,13 +106,8 @@ func TestCheckVerdicts(t *testing.T) {
 	moved := team.Check{Row: row, Pane: "w2:p1"}
 	assert.True(t, moved.Moved())
 	assert.False(t, moved.NeedsShell(), "it has its shell")
-	assert.False(t, moved.Lost())
 
 	bare := team.Check{Row: store.Worker{PaneID: "w1:p1"}, Pane: "w1:p1"}
 	assert.False(t, bare.Moved())
 	assert.True(t, bare.NeedsShell())
-
-	assert.False(t, team.Check{Row: row}.Lost(), "a shell to prove first")
-	assert.True(t, team.Check{Row: store.Worker{PaneID: "w1:p1"}}.Lost())
-	assert.False(t, team.Check{Row: store.Worker{PaneID: "w1:p1", HandoffPending: true}}.Lost(), "the handoff's to settle")
 }

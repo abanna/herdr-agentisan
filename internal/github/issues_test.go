@@ -71,8 +71,9 @@ func TestOpenPRsKeepTitleAndDraft(t *testing.T) {
 	f := ghtest.New(t)
 	f.Answer(t, `[{"number":263,"title":"fix(workforce): Warn","isDraft":true,"mergeStateStatus":"CLEAN"},
 		{"number":200,"title":"feat(board)","isDraft":false,"mergeStateStatus":"DIRTY"}]`, "{}")
-	prs, err := runner(f).PRs(t.Context(), repo)
+	open, err := runner(f).OpenPRs(t.Context(), repo)
 	require.NoError(t, err)
+	prs := open.Headers()
 	require.Len(t, prs, 2)
 	assert.Equal(t, snapshot.PR{Number: 200, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeDirty, Title: "feat(board)"}, prs[0])
 	assert.Equal(t, snapshot.PR{

@@ -97,8 +97,7 @@ type Role struct {
 // Rules are the user's routing rules, decoded and checked.
 type Rules struct {
 	SchemaVersion int
-	// Status is the rules' own status, such as draft_unvalidated.
-	Status   string
+	// Both maps are keyed by name.
 	bindings map[string]Binding
 	roles    map[string]Role
 	// jev is what the rules say of asking Jev (A57).
@@ -183,7 +182,7 @@ func ParseRules(raw []byte) (*Rules, error) {
 		return nil, fmt.Errorf("%w: the rules' routing_owner is %q, not %s", ErrInvalid, doc.RoutingOwner, routingOwner)
 	}
 	sum := sha256.Sum256(raw)
-	r := &Rules{SchemaVersion: doc.SchemaVersion, Status: doc.Status, bindings: map[string]Binding{}, roles: map[string]Role{}, digest: hex.EncodeToString(sum[:])}
+	r := &Rules{SchemaVersion: doc.SchemaVersion, bindings: map[string]Binding{}, roles: map[string]Role{}, digest: hex.EncodeToString(sum[:])}
 	if len(doc.Bindings) == 0 || len(doc.Roles) == 0 {
 		return nil, fmt.Errorf("%w: the rules need bindings and roles", ErrInvalid)
 	}
@@ -297,10 +296,6 @@ func (r *Rules) roleOf(name string, raw roleJSON) (Role, error) {
 
 // BindingNames are the rules' bindings, sorted.
 func (r *Rules) BindingNames() []string { return slices.Sorted(maps.Keys(r.bindings)) }
-
-// Provider is the provider a binding of the rules runs under; "" for a name
-// the rules do not have.
-func (r *Rules) Provider(binding string) string { return r.bindings[binding].Provider }
 
 // RoleNames are the rules' roles, sorted.
 func (r *Rules) RoleNames() []string { return slices.Sorted(maps.Keys(r.roles)) }

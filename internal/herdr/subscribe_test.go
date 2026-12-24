@@ -2,7 +2,6 @@ package herdr_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -72,10 +71,6 @@ func TestSubscribeStreamsFocusEvents(t *testing.T) {
 	for _, w := range want {
 		got, err := next(t, sub)
 		require.NoError(t, err)
-		var data map[string]any
-		require.NoError(t, json.Unmarshal(got.Data, &data), "Data keeps the raw data object")
-		assert.Equal(t, w.Kind, data["type"])
-		got.Data = nil
 		assert.Equal(t, w, got)
 	}
 

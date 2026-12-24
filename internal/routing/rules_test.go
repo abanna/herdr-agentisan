@@ -43,6 +43,7 @@ func TestParseRulesRefuses(t *testing.T) {
 		"a top-level key it does not know": {func(d map[string]any) { d["fallback"] = "x" }, "unknown field"},
 		"a role key it does not know":      {func(d map[string]any) { at(d, "roles", "coder")["escalate"] = true }, "unknown field"},
 		"a binding key it does not know":   {func(d map[string]any) { at(d, "bindings", "claude_mid")["tools"] = []any{} }, "unknown field"},
+		"a non-string status":              {func(d map[string]any) { d["status"] = 1 }, "status"},
 		"another schema version":           {func(d map[string]any) { d["schema_version"] = 2 }, "schema_version is 2"},
 		"no schema version":                {func(d map[string]any) { delete(d, "schema_version") }, "schema_version is 0"},
 		"another routing owner":            {func(d map[string]any) { d["routing_owner"] = "boss" }, "routing_owner"},

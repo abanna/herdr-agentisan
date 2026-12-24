@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -59,23 +58,4 @@ func ParseCoverageTotal(r io.Reader) (float64, error) {
 		return 0, fmt.Errorf("read coverage output: %w", err)
 	}
 	return 0, fmt.Errorf("no %q line in coverage output: did `go tool cover -func` run?", totalPrefix)
-}
-
-// CheckCoverageFile parses the `go tool cover -func` output saved at path and
-// compares it to threshold.
-func CheckCoverageFile(path string, threshold float64) (CoverageResult, error) {
-	// #nosec G304 -- path comes from the operator's --profile flag; reading an
-	// arbitrary coverage summary is this function's entire purpose, and devctl
-	// is a development tool that already runs with the developer's privileges.
-	f, err := os.Open(path)
-	if err != nil {
-		return CoverageResult{}, fmt.Errorf("open coverage summary: %w", err)
-	}
-	defer f.Close() //nolint:errcheck // read-only file; close error is not actionable
-
-	pct, err := ParseCoverageTotal(f)
-	if err != nil {
-		return CoverageResult{}, err
-	}
-	return CoverageResult{Percent: pct, Threshold: threshold}, nil
 }

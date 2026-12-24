@@ -102,20 +102,10 @@ func (o Open) Headers() []snapshot.PR {
 	return out
 }
 
-// ParsePRs reads `gh pr list --json` output as the header's PRs: by number,
+// ParseOpenPRs reads `gh pr list --json` with heads, checks and reviews by PR number,
 // each once, release-please's skipped. Every state is one the snapshot
 // contract allows, so a PR can never make a snapshot fail to decode.
 // Output that is not a list of PRs is ErrOutput; an empty list is not nil.
-func ParsePRs(raw []byte) ([]snapshot.PR, error) {
-	o, err := ParseOpenPRs(raw)
-	if err != nil {
-		return nil, err
-	}
-	return o.Headers(), nil
-}
-
-// ParseOpenPRs reads `gh pr list --json` output as ParsePRs does, keeping
-// each PR's head, check counts and reviews.
 func ParseOpenPRs(raw []byte) (Open, error) {
 	var list *[]ghPR
 	if err := decodeOne(raw, &list); err != nil {

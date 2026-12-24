@@ -291,8 +291,6 @@ type Notification struct {
 	Body  string `json:"body,omitempty"`
 	// Sound is "none", "done" or "request".
 	Sound string `json:"sound,omitempty"`
-	// Position is "top-left", "top-right", "bottom-left" or "bottom-right".
-	Position string `json:"position,omitempty"`
 }
 
 // NotificationResult reports whether herdr displayed the toast. Shown=false

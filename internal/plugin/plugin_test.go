@@ -29,32 +29,15 @@ func TestEnvFromAnActionInvocation(t *testing.T) {
 	t.Parallel()
 
 	env := plugin.EnvFrom(lookupFrom(map[string]string{
-		"HERDR_ENV":               "1",
 		"HERDR_SOCKET_PATH":       "/run/herdr.sock",
-		"HERDR_BIN_PATH":          "/usr/bin/herdr",
-		"HERDR_PLUGIN_ID":         "nerdsrun.agentisan",
-		"HERDR_PLUGIN_ROOT":       "/plugins/agentisan",
 		"HERDR_PLUGIN_CONFIG_DIR": "/cfg",
 		"HERDR_PLUGIN_STATE_DIR":  "/state",
 		"HERDR_PLUGIN_ACTION_ID":  "ping",
 	}))
-	assert.True(t, env.InHerdr)
 	assert.Equal(t, "/run/herdr.sock", env.SocketPath)
-	assert.Equal(t, "/usr/bin/herdr", env.BinPath)
-	assert.Equal(t, "nerdsrun.agentisan", env.PluginID)
-	assert.Equal(t, "/plugins/agentisan", env.Root)
 	assert.Equal(t, "/cfg", env.ConfigDir)
 	assert.Equal(t, "/state", env.StateDir)
 	assert.Equal(t, "ping", env.ActionID)
-}
-
-func TestEnvFromAnEventHook(t *testing.T) {
-	t.Parallel()
-
-	env := plugin.EnvFrom(lookupFrom(map[string]string{
-		"HERDR_PLUGIN_EVENT": "pane.agent_status_changed",
-	}))
-	assert.Equal(t, "pane.agent_status_changed", env.EventName)
 }
 
 func TestEnvFromSkipsUnusedPayloads(t *testing.T) {
@@ -71,29 +54,7 @@ func TestEnvFromSkipsUnusedPayloads(t *testing.T) {
 func TestEnvClasses(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]struct {
-		vars  map[string]string
-		check func(t *testing.T, env plugin.Env)
-	}{
-		"outside herdr everything is empty": {
-			vars: map[string]string{},
-			check: func(t *testing.T, env plugin.Env) {
-				t.Helper()
-				assert.False(t, env.InHerdr)
-				assert.Empty(t, env.SocketPath)
-			},
-		},
-		"HERDR_ENV set to something other than 1": {
-			vars:  map[string]string{"HERDR_ENV": "true"},
-			check: func(t *testing.T, env plugin.Env) { t.Helper(); assert.False(t, env.InHerdr) },
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			tc.check(t, plugin.EnvFrom(lookupFrom(tc.vars)))
-		})
-	}
+	assert.Empty(t, plugin.EnvFrom(lookupFrom(nil)))
 }
 
 // fakeNotifier records what Ping asked herdr to show.

@@ -48,9 +48,9 @@ func TestRunnerPRs(t *testing.T) {
 	t.Parallel()
 	f := ghtest.New(t)
 	f.Answer(t, recorded(t, "pr-list.json"), recorded(t, "issues.json"))
-	prs, err := runner(f).PRs(t.Context(), repo)
+	open, err := runner(f).OpenPRs(t.Context(), repo)
 	require.NoError(t, err)
-	assert.Len(t, prs, 5)
+	assert.Len(t, open.Headers(), 5)
 	assert.Equal(t, []string{
 		"pr", "list", "--repo=abanna/herdr-agentisan", "--state=open", "--limit=100",
 		"--json=number,author,headRefName,headRefOid,latestReviews,mergeStateStatus,reactionGroups,statusCheckRollup,title,isDraft",
@@ -125,7 +125,7 @@ func TestRunnerEnvironment(t *testing.T) {
 	t.Parallel()
 	f := ghtest.New(t)
 	r := github.Runner{Bin: f.Bin, Env: f.Env("PROBE=given", "NO_COLOR=")}
-	_, err := r.PRs(t.Context(), repo)
+	_, err := r.OpenPRs(t.Context(), repo)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
 		"GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1", "PROBE": "given", "TTY": "none",
@@ -147,7 +147,7 @@ func TestRunnerInheritsTheEnvironment(t *testing.T) {
 	f := ghtest.New(t)
 	t.Setenv("FAKE_GH_DIR", f.Dir)
 	t.Setenv("PROBE", "inherited")
-	_, err := github.Runner{Bin: f.Bin}.PRs(t.Context(), repo)
+	_, err := github.Runner{Bin: f.Bin}.OpenPRs(t.Context(), repo)
 	require.NoError(t, err)
 	assert.Equal(t, "inherited", f.Seen(t)["PROBE"])
 	assert.Equal(t, "1", f.Seen(t)["GH_PROMPT_DISABLED"])
@@ -212,9 +212,9 @@ func TestRunnerFailures(t *testing.T) {
 			if tc.bin != nil {
 				r.Bin = tc.bin(f)
 			}
-			prs, err := r.PRs(t.Context(), repo)
+			open, err := r.OpenPRs(t.Context(), repo)
 			require.ErrorIs(t, err, tc.want)
-			assert.Nil(t, prs)
+			assert.Nil(t, open.PRs)
 			_, err = r.OpenIssues(t.Context(), repo)
 			require.ErrorIs(t, err, tc.want)
 			if tc.reason != "" {
@@ -289,7 +289,7 @@ func TestRunnerRefusesABadRepo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := ghtest.New(t)
-			_, prsErr := runner(f).PRs(t.Context(), tc.repo)
+			_, prsErr := runner(f).OpenPRs(t.Context(), tc.repo)
 			_, issuesErr := runner(f).OpenIssues(t.Context(), tc.repo)
 			if tc.ok {
 				require.NoError(t, prsErr)
@@ -312,7 +312,7 @@ func TestRunnerCutsALongReason(t *testing.T) {
 	t.Parallel()
 	f := ghtest.New(t)
 	f.Fail(t, strings.Repeat("x", 199)+"é and more\n")
-	_, err := runner(f).PRs(t.Context(), repo)
+	_, err := runner(f).OpenPRs(t.Context(), repo)
 	require.ErrorIs(t, err, github.ErrGh)
 	assert.Contains(t, err.Error(), ": "+strings.Repeat("x", 199))
 	assert.NotContains(t, err.Error(), "and more")
@@ -325,9 +325,9 @@ func TestRunnerStderrOnSuccess(t *testing.T) {
 	t.Parallel()
 	f := ghtest.New(t)
 	f.Mode(t, ghtest.ModeWarn)
-	prs, err := runner(f).PRs(t.Context(), repo)
+	open, err := runner(f).OpenPRs(t.Context(), repo)
 	require.NoError(t, err)
-	assert.Equal(t, []snapshot.PR{}, prs)
+	assert.Equal(t, []snapshot.PR{}, open.Headers())
 	got, err := runner(f).OpenIssues(t.Context(), repo)
 	require.NoError(t, err)
 	assert.Zero(t, got.Count)
@@ -342,7 +342,7 @@ func TestRunnerTimeoutKillsTheGroup(t *testing.T) {
 	r := runner(f)
 	r.Timeout = 300 * time.Millisecond
 	start := time.Now()
-	_, err := r.PRs(t.Context(), repo)
+	_, err := r.OpenPRs(t.Context(), repo)
 	require.ErrorIs(t, err, github.ErrTimeout)
 	assert.Less(t, time.Since(start), slow)
 
@@ -365,7 +365,7 @@ func TestRunnerOutputCap(t *testing.T) {
 	r.MaxOutput = 1024
 	r.Timeout = time.Minute
 	start := time.Now()
-	_, err := r.PRs(t.Context(), repo)
+	_, err := r.OpenPRs(t.Context(), repo)
 	require.ErrorIs(t, err, github.ErrOutput)
 	assert.Contains(t, err.Error(), "1024 bytes")
 	assert.Less(t, time.Since(start), slow)
@@ -389,10 +389,10 @@ func TestRunnerOutputCapBoundary(t *testing.T) {
 			f.Answer(t, body, "{}")
 			r := runner(f)
 			r.MaxOutput = tc.max
-			prs, err := r.PRs(t.Context(), repo)
+			open, err := r.OpenPRs(t.Context(), repo)
 			require.ErrorIs(t, err, tc.want)
 			if tc.want == nil {
-				assert.Len(t, prs, 5)
+				assert.Len(t, open.PRs, 5)
 			}
 		})
 	}

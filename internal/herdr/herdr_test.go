@@ -345,9 +345,9 @@ func TestAPIErrorMessageNamesTheMethodAndCode(t *testing.T) {
 	assert.Contains(t, err.Error(), "busy")
 	assert.Contains(t, err.Error(), "try later")
 
-	raw, mErr := json.Marshal(herdr.Notification{Title: "t"})
+	raw, mErr := json.Marshal(herdr.Notification{Title: "t", Sound: "request"})
 	require.NoError(t, mErr)
-	assert.JSONEq(t, `{"title":"t"}`, string(raw))
+	assert.JSONEq(t, `{"title":"t","sound":"request"}`, string(raw))
 }
 
 // TestResponseFramingClasses walks the byte-level shapes a response line can
