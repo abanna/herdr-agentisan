@@ -284,7 +284,7 @@ crossed. The body reads `<worker id> at <n>% crossed <level> (<threshold>%)`.
 | `agentisan.ctx.level` | string | `soft`, `hard` or `ceiling` |
 | `agentisan.ctx.percent` | int | The context used, 0 to 100 |
 | `agentisan.ctx.threshold` | int | The level's threshold |
-| `agentisan.ctx.alerted` | bool | Whether the daemon asked herdr to alert the user with a toast, which it does only at the ceiling |
+| `agentisan.ctx.alerted` | bool | Whether the daemon requested a context alert toast, which it does only at the ceiling |
 | `agentisan.ctx.shown` | bool | Whether herdr showed that toast; false when it was not asked for |
 
 ### `agentisan.worker.handoff`

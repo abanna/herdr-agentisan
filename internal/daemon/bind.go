@@ -29,6 +29,8 @@ type binder struct {
 	// if it comes back; a poll that skips the reconcile keeps them all.
 	// raised collects this reconcile's.
 	warned, raised map[warning]bool
+	// A possible worker must not claim the boss's usage warning.
+	unverified map[string]bool
 }
 
 // warning is a repeating warning's kind and subject.
@@ -74,6 +76,7 @@ func (o Options) reconcile(ctx context.Context, c herdr.Client, pp paneProcesses
 		}
 	}
 	wrote := false
+	b.unverified = make(map[string]bool)
 	for _, ck := range team.Reconcile(l, rows) {
 		w, err := o.reconcileRow(ctx, c, pp, st, b, ck)
 		if err != nil {
@@ -123,8 +126,10 @@ func (o Options) reconcileRow(ctx context.Context, c herdr.Client, pp paneProces
 		}
 		switch {
 		case !sh.known:
+			b.unverified[p.PaneID] = true
 			unverified = true
 		case sh.pid == r.ShellPID && sh.start == r.ShellStart:
+			b.unverified[p.PaneID] = true
 			if o.wrote(ctx, log, st.RekeyWorker(ctx, r, p.PaneID, p.TerminalID), "re-key") {
 				log.Info().Str("from", r.PaneID).Str("pane", p.PaneID).Str("terminal", p.TerminalID).
 					Msg("team poll: worker re-keyed; herdr renewed its terminal, and this pane holds its shell")

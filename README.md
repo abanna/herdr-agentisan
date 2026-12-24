@@ -417,7 +417,8 @@ This takes prefix+b from herdr's default `toggle_sidebar`; see
 
 ## `$team`, the ctx display and the focused team in the sidebar
 
-The daemon pushes each team's workspace its `$team` token every 3 s.
+The daemon aims to push each team's `$team` token every 3 s. A slow poll
+can leave the display stale even while the daemon is running.
 A count like `4 agents · 0 working · 1 ready` reports one agent waiting for
 a handoff. If two agents are blocked, the token adds ` · 2 blocked`.
 The daemon pushes every agent pane its context use as well, seven
@@ -1089,6 +1090,21 @@ rows or fewer, there is no third line. `report statusline` sends them as the
 pane's `usage` token, except the permission mode, which `report turn` sends as
 `mode`: one changed between two turns shows at the next. Restart the daemon and
 reopen all dashboards together after upgrading.
+
+The daemon requests a pop-up on the first eligible poll that sees a rounded
+95% or more on a 5h or 7d limit whose reset is still ahead (#223). The poll
+must read both agents and workers. The pane named `<short>-boss` in the
+boss tab must read as a Claude, with a terminal and with no worker binding
+or unresolved claim that the poll can detect. A report from before a known
+agent start is ignored. When the start is unknown, an older number can
+still count. In two rare handover cases the pop-up can show another pane's
+old number, and that uses up the one warning of that limit.
+
+All bosses on a server share one attempt per duration and reset second,
+even across shifts and logins. The daemon remembers attempts until it sees
+the reset pass or restarts. A changed reset can warn again. If the record
+of attempts is full, new warnings wait for space. A failed or hidden pop-up
+gets no retry. A stop between reports can come without warning.
 
 ## The team's line in herdr's tab bar
 
