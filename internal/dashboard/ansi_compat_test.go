@@ -103,6 +103,26 @@ func captureCompatibilityFrames(t *testing.T, opts dashboard.Options) string {
 	return capture.String()
 }
 
+func TestBtopButtonColours(t *testing.T) {
+	t.Parallel()
+
+	frame := dashboard.Frame{Now: at, Btop: true}
+	for _, tc := range []struct {
+		profile colorprofile.Profile
+		light   bool
+		sgr     string
+	}{
+		{colorprofile.ANSI, false, "1;34;104"},
+		{colorprofile.ANSI256, false, "1;38;5;17;48;5;141"},
+		{colorprofile.TrueColor, false, "1;38;2;40;42;54;48;2;200;181;255"},
+		{colorprofile.TrueColor, true, "1;38;2;255;255;255;48;2;81;59;129"},
+	} {
+		opts := dashboard.Options{Profile: tc.profile, LightBackground: tc.light}
+		out := dashboard.Render(frame, 80, 24, opts)
+		require.Contains(t, out, "\x1b["+tc.sgr+"m[ btop ]\x1b[m", "%v light=%t", tc.profile, tc.light)
+	}
+}
+
 func TestSolarizedDarkANSISelection(t *testing.T) {
 	t.Parallel()
 

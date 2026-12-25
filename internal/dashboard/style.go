@@ -93,7 +93,9 @@ const (
 
 var (
 	selectionBackground = themeColor("#36476b", "#b6c7ec", "")
-	buttonForeground    = themeColor("#282a36", "#ffffff", "#282a36")
+	// Pin legacy ink to index 17 (ANSI 4). Since charmbracelet/x 565bf79,
+	// go-colorful 1.5.0 weights hue by saturation and maps #282a36 to gray.
+	buttonForeground = themeColor("#282a36", "#ffffff", "17")
 )
 
 func lightStyle(st lipgloss.Style) lipgloss.Style {
