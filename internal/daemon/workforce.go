@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -387,22 +388,31 @@ func Workforce(ctx context.Context, socket, op string, args any) (json.RawMessag
 	asking, stop := context.WithTimeout(ctx, NotReadyWindow)
 	defer stop()
 	var refused error
+	// Only send's first dial can get one extra try while the socket comes up.
+	// Once connected, only an explicit not_ready permits another ask (A52).
+	firstDial := op == OpSend
 	for {
 		data, err := callWith(ctx, socket, op, raw, wait)
 		if refused != nil && errors.Is(err, ErrNotSent) && (ctx.Err() != nil || deadlinePassed(ctx)) {
 			return nil, refused
 		}
-		if !errors.Is(err, ErrNotReady) {
+		if errors.Is(err, ErrNotReady) {
+			refused = err
+		} else if !firstDial || !errors.Is(err, ErrNotSent) ||
+			(!errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED)) {
 			return data, err
 		}
-		refused = err
+		firstDial = false
 		select {
 		case <-asking.Done():
 		case <-time.After(notReadyRetry):
 		}
 		// After the select, not in it: a wait that ends as the window does
 		// may pick either case.
-		if asking.Err() != nil {
+		if refused == nil && ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", ErrNotSent, exchangeFailed(ctx, op, ctx.Err()))
+		}
+		if asking.Err() != nil || (refused == nil && deadlinePassed(asking)) {
 			return nil, err
 		}
 	}

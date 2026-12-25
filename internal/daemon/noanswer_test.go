@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"context"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -271,4 +274,56 @@ func TestWorkforceNoAnswerWhenTheSocketSeesTheDeadlineFirst(t *testing.T) {
 	assert.NotErrorIs(t, err, daemon.ErrNotSent)
 	assert.NotErrorIs(t, err, daemon.ErrNotReady)
 	assert.Equal(t, int32(2), conns.Load(), "the second ask was the one cut short")
+}
+
+func TestSendDialRetryLimits(t *testing.T) {
+	t.Parallel()
+	sock := shortDir(t) + "/stale"
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	require.NoError(t, err)
+	ln.SetUnlinkOnClose(false)
+	require.NoError(t, ln.Close())
+	for _, tc := range []struct {
+		name, op, path string
+		cancel         bool
+		wait           time.Duration
+		want           error
+	}{
+		{"refused twice", daemon.OpSend, sock, false, 100 * time.Millisecond, syscall.ECONNREFUSED},
+		{"other op", daemon.OpTeamStatus, sock, false, 0, syscall.ECONNREFUSED},
+		{"not a directory", daemon.OpSend, sock + "/child", false, 0, syscall.ENOTDIR},
+		{"cancel during wait", daemon.OpSend, sock, true, 40 * time.Millisecond, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancel {
+					time.AfterFunc(tc.wait, cancel)
+				}
+				start := time.Now()
+				_, err := daemon.Workforce(ctx, tc.path, tc.op, nil)
+				assert.ErrorIs(t, err, tc.want)
+				assert.ErrorIs(t, err, daemon.ErrNotSent)
+				assert.Equal(t, tc.wait, time.Since(start))
+			})
+		})
+	}
+}
+
+func TestSendNoExtraRetryAfterNotReady(t *testing.T) {
+	t.Parallel()
+	sock := shortDir(t) + "/d.sock"
+	serveConns(t, sock, func(_ int32, conn net.Conn, _ <-chan struct{}) {
+		_, _ = bufio.NewReader(conn).ReadString('\n')
+		assert.NoError(t, os.Remove(sock))
+		_, _ = conn.Write([]byte(notReadyLine))
+	})
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		_, err := daemon.Workforce(t.Context(), sock, daemon.OpSend, nil)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Equal(t, 100*time.Millisecond, time.Since(start))
+	})
 }

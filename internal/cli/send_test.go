@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -327,4 +329,60 @@ func TestSendHelp(t *testing.T) {
 	assert.Contains(t, out, "herdr-agentisan send <to> --file <path>")
 	assert.Contains(t, out, "--message-id")
 	assert.Contains(t, out, "--state-dir")
+}
+
+func TestSendRetriesOneUnsentDial(t *testing.T) {
+	t.Parallel()
+	const id = "01J00000000000000000000001"
+	for _, form := range []string{"plain", "stdin", "file", "id"} {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnv(t)
+			p, err := daemon.PathsFor(e.stateDir, e.herdrSock)
+			require.NoError(t, err)
+			asked := fakeDaemon(t, e, `{"ok":true,"data":{"state":"failed"}}`)
+			// Hide the listener until halfway through the retry wait.
+			hidden := p.Socket + ".later"
+			require.NoError(t, os.Rename(p.Socket, hidden))
+			args := []string{"send", "boss", "hello"}
+			want := map[string]string{"to": "boss", "body": "hello"}
+			switch form {
+			case "stdin":
+				args[2] = "-"
+			case "id":
+				args = append(args, "--message-id", id)
+				want["message_id"] = id
+			case "file":
+				file := filepath.Join(t.TempDir(), "brief")
+				require.NoError(t, os.WriteFile(file, []byte("hello"), 0o600))
+				args = []string{"send", "boss", "--file", file}
+				want["body"] = fmt.Sprintf(`File {"path":%q,"bytes":5,"sha256":"%x"}`, file, sha256.Sum256([]byte("hello")))
+			}
+			synctest.Test(t, func(t *testing.T) {
+				time.AfterFunc(50*time.Millisecond, func() { assert.NoError(t, os.Rename(hidden, p.Socket)) })
+				start := time.Now()
+				out, err := runStdin(t, e.lookup(nil), "hello", args...)
+				require.NoError(t, err, out)
+				assert.Equal(t, 100*time.Millisecond, time.Since(start))
+				assert.Contains(t, out, "failed")
+			})
+			require.Len(t, asked, 1, "never replay a failed row")
+			var req struct{ Args map[string]string }
+			require.NoError(t, json.Unmarshal([]byte(<-asked), &req))
+			assert.Equal(t, want, req.Args)
+		})
+	}
+}
+
+func TestSendSecondMissKeepsAdvice(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		out, err := runStdin(t, e.lookup(nil), "", "send", "boss", "hello")
+		require.Error(t, err)
+		assert.Equal(t, 100*time.Millisecond, time.Since(start))
+		assert.Contains(t, out, "daemon_unavailable")
+		assert.Contains(t, out, "run the daemon-restart action")
+	})
 }
