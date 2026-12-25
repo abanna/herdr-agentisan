@@ -274,8 +274,6 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 	var in struct {
 		Model         json.RawMessage `json:"model"`
 		SessionID     json.RawMessage `json:"session_id"`
-		Effort        json.RawMessage `json:"effort"`
-		Fast          json.RawMessage `json:"fast_mode"`
 		Limits        json.RawMessage `json:"rate_limits"`
 		ContextWindow *struct {
 			UsedPercentage *float64        `json:"used_percentage"`
@@ -293,7 +291,7 @@ func ParseStatusline(r io.Reader) (Reading, error) {
 		rd.Model = modelOf(model.ID)
 	}
 	rd.Session = modelOf(in.SessionID)
-	rd.Usage = usageOf(in.Effort, in.Fast, in.Limits)
+	rd.Usage = usageOf(in.Limits)
 	if in.ContextWindow != nil && in.ContextWindow.UsedPercentage != nil {
 		pct := *in.ContextWindow.UsedPercentage
 		if pct < 0 || pct > 100 {

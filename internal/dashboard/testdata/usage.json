@@ -3,8 +3,11 @@
   "at": "2026-10-09T17:19:00Z",
   "team": "agentisan",
   "boss": {"name": "boss", "pane_id": "w1:p1", "status": "working", "model": "claude-opus-5-6", "ctx": 31, "item": "#280 usage", "stage": "review",
-           "started_at": "2026-10-09T15:05:00Z",
-           "usage": {"effort": "high", "fast": false, "five_hour": {"used": 23, "resets_at": "2026-10-09T18:00:00Z"}, "seven_day": {"used": 41, "resets_at": "2026-10-16T09:00:00Z"}}},
+           "started_at": "2026-10-09T15:05:00Z"},
+  "weekly": {
+    "claude": {"used": 41, "reported_at": "2026-10-09T17:19:00Z", "resets_at": "2026-10-16T09:00:00Z"},
+    "codex": {"used": 59, "reported_at": "2026-10-09T17:19:00Z", "resets_at": "2026-10-14T10:00:00Z"}
+  },
   "groups": [
     {"name": "coders", "agents": [
       {"name": "pee01", "pane_id": "w2:p1", "status": "working", "model": "opus", "ctx": 44, "item": "#280", "stage": "build"}

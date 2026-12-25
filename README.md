@@ -257,8 +257,7 @@ daemon-restart advice.
 Any agent, a boss, QA or research pane included, pushes its own `item` and
 `stage` at the edges of its turns, with no command typed by hand.
 `report turn` runs as an async `UserPromptSubmit` and `Stop` hook, reads
-what the turn's text states, and sets the tokens `report stage` sets and, for
-a Claude, `mode`:
+what the turn's text states, and sets the same tokens as `report stage`:
 
 - **The stage** is the final message's closing `BOSS: <status>` or
   `STATUS: <status>` line, less its prefix: `BOSS: blocked: 1Password agent`
@@ -270,23 +269,12 @@ a Claude, `mode`:
   the status line. A new item stated with no stage clears the old stage. An
   item alone never sets `stage_at`, so it never makes an old stage look
   reported again.
-- **The permission mode** goes with every prompt and stop of a Claude, also
-  when the turn states nothing (#280). A Codex's is not sent, and off Linux
-  and macOS, where the two cannot be told apart, none is. It goes in a report
-  of its own, with the hook process's start time as herdr's `seq`: herdr
-  drops one that is not higher than the last, so a late hook does not put an
-  old mode back. Two cases stay open: of two hooks that start within one clock
-  tick (10 ms on Linux), the one that lands second is dropped, even if it is
-  the newer; and a hook held up while its shell is still starting can put an
-  old mode back. The order is not tested on a Mac, where a clock set back
-  keeps newer modes out until it has caught up. A mode herdr refuses costs the
-  item and stage nothing.
 
 Markdown bold and code ticks around a line are fine; a value over 80
 characters is cut to 79 and `…`. A turn that states neither changes neither,
 so a pipeline step's stage stays. A subagent's turns report nothing. A Claude
 turn you interrupt runs no `Stop` hook, so its end reports nothing; its prompt
-hook has already sent the mode and any item. Agents
+hook has already sent any item. Agents
 write these lines only when told to, so say it in their instructions
 (`CLAUDE.md`, `AGENTS.md`), for example: "End every turn with a last line
 `BOSS: <what you are doing>`." This repository's own rule, the text to copy
@@ -1078,24 +1066,19 @@ id as reported, each cut to 16 cells; before one is reported, the agent herdr
 detects, dim (#280). On a narrow line it gives way after the stage, before the
 item.
 
-Under the boss line a third one shows what the boss's Claude says of its
-session, as in `effort high · mode auto · fast off · 5h 23% →18:00` (#280).
-The limits are the login's, with when each resets, yellow from
-80% and red from 95%. They are as of the boss's last API response, so an idle
-boss can show an old percentage. A value not reported is a dash, so the groups
-never shift. A Codex boss has only dashes, but for up to 180 s after a Claude
-ran in its pane where the Codex's start is not known. With no boss, or on 10
-rows or fewer, there is no third line. `report statusline` sends them as the
-pane's `usage` token, except the permission mode, which `report turn` sends as
-`mode`: one changed between two turns shows at the next. Restart the daemon and
-reopen all dashboards together after upgrading.
+From 13 rows, even without a boss, two lines under the boss line show the
+weekly balances (#342, #347). For example, `Claude  88% left this week ·
+resets Dec 30, 10:00 am` and `Codex   41% left this week · resets Dec 28,
+4:30 am · reported 2h ago`. Resets are local. Colour reflects the percentage
+used, yellow from 80% and red from 95%. Shorter terminals and snapshots
+without weekly balances from older daemons show no limit. Read effort,
+permission mode and fast mode in the boss's own pane.
 
-From 13 rows, even without a boss, two lines show the weekly balances (#342).
-For example, `Claude  88% left this week · resets Dec 30, 10:00 am` and
-`Codex   41% left this week · resets Dec 28, 4:30 am · reported 2h ago`.
-Resets are local. Colour reflects the percentage used. At 11 or 12 rows the
-boss line for limits keeps its `7d 41% →Fri 09:00` instead. Older snapshots
-keep that layout too.
+After upgrading, restart the daemon and reopen all dashboards. A new
+dashboard refuses older snapshots that still have `usage` or `mode` on the
+boss. Claude's `report statusline` now sends two words in the `usage` pane
+token, the 5 hour and 7 day limits. The daemon ignores old four-word
+tokens until they are replaced or expire after 180 seconds.
 
 All teams on one server share the newest report from any team seat for each
 provider. This assumes one login per provider. A second login can replace the

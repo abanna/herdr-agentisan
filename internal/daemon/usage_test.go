@@ -19,45 +19,42 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/workforce"
 )
 
-// TestTeamPollServesTheBossUsage (#280): the usage token on the boss's pane
-// comes out of the snapshot op, read back with the dashboard's own strict
-// decode, which refuses a key its list does not hold.
-func TestTeamPollServesTheBossUsage(t *testing.T) {
+func TestRetiredTokensLeaveCurrentReportsAlone(t *testing.T) {
 	t.Parallel()
-	servesBossUsage(t, "high on 23@1738425600 -", `{"effort":"high","fast":true,"five_hour":{"used":23,"resets_at":"2025-02-01T16:00:00Z"}}`)
+	th, dir := newTeamHerdr(t), shortDir(t)
+	th.setAgents(named("wJ:p1", "ag-boss"))
+	reportLimits(th, "wJ:p1", "high on 99@4000005000 99@4000005000")
+	th.setToken("wJ:p1", "mode", "auto@4000000000000")
+	th.setToken("wJ:p1", "ctx", "43")
+	th.setToken("wJ:p1", "item", "#347")
+	th.setToken("wJ:p1", "stage", "working")
+	reportLimits(th, "wN:p1", "- 12@4000005000")
+	o := teamOpts(t, dir, th, liveConfig(t, ""))
+	o.Now = (&clock{now: time.Unix(4000000000, 0)}).Now
+	ctxRun(t, o, &lockedLog{})
+	polled(t, th.srv, 3)
+	s := served(t, socketPath(t, dir, th.path), func(s snapshot.Snapshot) bool { return s.Boss != nil })
+	require.Equal(t, "claude-opus-5-5", s.Boss.Model)
+	require.Equal(t, new(43), s.Boss.Ctx)
+	require.Equal(t, "#347", s.Boss.Item)
+	require.Equal(t, "working", s.Boss.Stage)
+	require.Equal(t, 12, s.Weekly["claude"].Used)
+	require.Empty(t, toasts(t, th))
 }
 
-// TestTeamPollServesPastABadReset (#280): a reset time in milliseconds
-// already on the boss's pane costs its own window, not the team's snapshot.
+// A bad 5h reset must not cost the team its snapshot or the valid week.
 func TestTeamPollServesPastABadReset(t *testing.T) {
 	t.Parallel()
-	servesBossUsage(t, "high on 23@1798000000000 41@1738857600", `{"effort":"high","fast":true,"seven_day":{"used":41,"resets_at":"2025-02-06T16:00:00Z"}}`)
-}
-
-// servesBossUsage polls a team whose boss's pane has the usage token and
-// waits for a snapshot whose boss has the usage want.
-func servesBossUsage(t *testing.T, token, want string) {
-	t.Helper()
-	th := newTeamHerdr(t)
-	th.setAgents(named("wJ:p1", liveShort+"-boss"))
-	th.setPane("wJ:p1", "agent", "claude")
-	th.setToken("wJ:p1", "model", "claude-opus-5-5")
-	th.setToken("wJ:p1", "model_at", "4000000000000")
-	th.setToken("wJ:p1", "usage", token)
-	var logs lockedLog
-	dir := shortDir(t)
-	o := teamOpts(t, dir, th, noticesConfig(t, "gap = 0\n"))
-	ctxRun(t, o, &logs)
-	waitLine(t, &logs, "the daemon started")
-	served(t, socketPath(t, dir, th.path), func(s snapshot.Snapshot) bool {
-		raw, err := json.Marshal(s.Boss)
-		require.NoError(t, err)
-		var boss struct {
-			Usage json.RawMessage `json:"usage"`
-		}
-		require.NoError(t, json.Unmarshal(raw, &boss))
-		return string(boss.Usage) == want
-	})
+	th, dir := newTeamHerdr(t), shortDir(t)
+	th.setAgents(named("wJ:p1", "ag-boss"))
+	reportLimits(th, "wJ:p1", "99@4000005000000 41@4000005000")
+	o := teamOpts(t, dir, th, liveConfig(t, ""))
+	o.Now = (&clock{now: time.Unix(4000000000, 0)}).Now
+	ctxRun(t, o, &lockedLog{})
+	polled(t, th.srv, 3)
+	s := served(t, socketPath(t, dir, th.path), func(s snapshot.Snapshot) bool { return s.Boss != nil })
+	require.Equal(t, 41, s.Weekly["claude"].Used)
+	require.Empty(t, toasts(t, th))
 }
 
 // reportLimits gives a pane the model and usage from one statusline report.
@@ -74,11 +71,11 @@ func TestBossUsageWindows(t *testing.T) {
 		first, second string
 		before, after int
 	}{
-		{"threshold", "- - 94@4000005000 94@4000005000", "- - 95@4000005000 -", 0, 1},
-		{"second reading", "- - - 95@4000005000", "- - - 100@4000005000", 1, 1},
-		{"next window", "- - 99@4000005000 -", "- - 95@4000023000 -", 1, 2},
-		{"both at once", "", "- - 95@4000005000 98@4000005000", 0, 2},
-		{"already reset", "- - 100@4000000000 99@3999999999", "- - - 95@4000005000", 0, 1},
+		{"threshold", "94@4000005000 94@4000005000", "95@4000005000 -", 0, 1},
+		{"second reading", "- 95@4000005000", "- 100@4000005000", 1, 1},
+		{"next window", "99@4000005000 -", "95@4000023000 -", 1, 2},
+		{"both at once", "", "95@4000005000 98@4000005000", 0, 2},
+		{"already reset", "100@4000000000 99@3999999999", "- 95@4000005000", 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -119,7 +116,7 @@ func TestBossUsageSharedWindow(t *testing.T) {
 	th := newTeamHerdr(t)
 	withTeam(th)
 	th.setAgents(named("wJ:p1", "ag-boss"), named("w14:p1", "ha-boss"))
-	const original = "- - 98@4000005000 -"
+	const original = "98@4000005000 -"
 	reportLimits(th, "wJ:p1", original)
 	reportLimits(th, "w14:p1", original)
 	cfg := liveConfig(t, "[projects.ha]\nrepo = \"/y\"\nshort = \"ha\"\nlayout = \"tabs\"\n")
@@ -127,13 +124,13 @@ func TestBossUsageSharedWindow(t *testing.T) {
 	polled(t, th.srv, 3)
 	require.Len(t, toasts(t, th), 1)
 	// One boss's reset moves while the other keeps reporting the old one.
-	th.setToken("w14:p1", "usage", "- - 96@4000005100 -")
+	th.setToken("w14:p1", "usage", "96@4000005100 -")
 	polled(t, th.srv, 3)
 	got := toasts(t, th)
 	require.Len(t, got, 2)
 	require.Contains(t, got[1].Title, "ha-boss")
 	th.setToken("wJ:p1", "usage", "")
-	th.setToken("w14:p1", "usage", "- - 90@4000005000 -")
+	th.setToken("w14:p1", "usage", "90@4000005000 -")
 	polled(t, th.srv, 2)
 	th.setToken("w14:p1", "usage", original)
 	polled(t, th.srv, 3)
@@ -146,7 +143,7 @@ func TestBossUsageShiftAndRestart(t *testing.T) {
 	th.setPane("wN:p1", "tab_id", liveWorkspace+":tB")
 	th.setAgents(named("wJ:p1", "ag-boss"), named("wN:p1", "incoming"))
 	for _, id := range []string{"wJ:p1", "wN:p1"} {
-		reportLimits(th, id, "- - - 97@4000005000")
+		reportLimits(th, id, "- 97@4000005000")
 	}
 	o := teamOpts(t, shortDir(t), th, liveConfig(t, ""))
 	r, _ := ctxRun(t, o, &lockedLog{})
@@ -169,7 +166,7 @@ func TestBossUsageOnlyCurrentNamedClaude(t *testing.T) {
 	th.setPane("wN:p1", "tab_id", liveWorkspace+":tB")
 	th.setAgents(named("wN:p1", "ag-boss"), named("wN:p2", "worker"))
 	for _, id := range []string{"wJ:p1", "wN:p1", "wN:p2"} {
-		reportLimits(th, id, "- - 96@4000005000 -")
+		reportLimits(th, id, "96@4000005000 -")
 	}
 	ctxRun(t, teamOpts(t, dir, th, liveConfig(t, "")), &lockedLog{})
 	polled(t, th.srv, 3)
@@ -191,7 +188,7 @@ func TestBossUsageStaleReport(t *testing.T) {
 	th := newTeamHerdr(t)
 	th.setAgents(named("wJ:p1", "ag-boss"))
 	th.setProcs("wJ:p1", agentProc(1002, "claude"))
-	reportLimits(th, "wJ:p1", "- - 99@4000005000 -")
+	reportLimits(th, "wJ:p1", "99@4000005000 -")
 	th.setToken("wJ:p1", "model_at", report.FormatModelAt(boot.Add(time.Second)))
 	o := teamOpts(t, shortDir(t), th, liveConfig(t, ""))
 	o.Hooks.StartTime = (&procs{start: map[int]uint64{os.Getpid(): 77, 1002: 1002}}).startTime
@@ -207,7 +204,7 @@ func TestBossUsageFailedToast(t *testing.T) {
 	t.Parallel()
 	th := newTeamHerdr(t)
 	th.setAgents(named("wJ:p1", "ag-boss"))
-	reportLimits(th, "wJ:p1", "- - 100@4000005000 -")
+	reportLimits(th, "wJ:p1", "100@4000005000 -")
 	th.toast = func(herdrtest.Request) herdrtest.Reply {
 		return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "server_unavailable", Message: "busy"}}
 	}
@@ -251,7 +248,7 @@ func TestBossUsageSwitchKeepsBoardRoute(t *testing.T) {
 		s, err := daemon.SnapshotOf(t.Context(), sock, daemon.Selector{Project: "ha"})
 		return err == nil && s.Boss != nil
 	}, ready, 10*time.Millisecond)
-	reportLimits(th, "w14:p1", "- - 95@4000000500 95@4000000500")
+	reportLimits(th, "w14:p1", "95@4000000500 95@4000000500")
 	th.setPane("w14:p1", "agent", "claude")
 	require.Eventually(t, func() bool { return calls.Load() > 0 }, 2*o.Poll, 10*time.Millisecond)
 	time.Sleep(500 * time.Millisecond)
@@ -279,7 +276,7 @@ func TestBossUsageDefersWorkerRekey(t *testing.T) {
 	ctxRun(t, o, &lockedLog{})
 	polled(t, th.srv, 3)
 	require.EqualValues(t, 4242, row(t, dir, th, "ha-coder-1").ShellPID)
-	const sample = "- - 98@4000000500 -"
+	const sample = "98@4000000500 -"
 	reportLimits(th, "w14:p2", sample)
 	th.setShell("w14:p2", 4242, true)
 	th.setPane("w14:p2", "terminal_id", "renewed")
@@ -307,8 +304,8 @@ func TestBossUsageSlowToastsLeaveBothTeamsRunning(t *testing.T) {
 	post := sent(t, st, haBoss, coder, "board post")
 	cfg := haConfig(t, liveTOML+quietNotices+"[projects.ha.notices]\ndelivery = \"board\"\ngap = 0\n")
 	th.setToken("w14:p1", "ctx", "80")
-	reportLimits(th, "w14:p1", "- - 95@4000000500 98@4000000500")
-	reportLimits(th, "wJ:p1", "- - 95@4000000501 98@4000000501")
+	reportLimits(th, "w14:p1", "95@4000000500 98@4000000500")
+	reportLimits(th, "wJ:p1", "95@4000000501 98@4000000501")
 	release := make(chan struct{})
 	defer close(release)
 	calls := holdUsage(th, release)
@@ -333,7 +330,7 @@ func TestBossUsageSlowToastsLeaveBothTeamsRunning(t *testing.T) {
 	s, err := daemon.SnapshotOf(t.Context(), socketPath(t, dir, th.path), daemon.Selector{Project: liveProject})
 	require.NoError(t, err)
 	require.NotNil(t, s.Boss)
-	require.NotNil(t, s.Boss.Usage)
+	require.Equal(t, "claude-opus-5-5", s.Boss.Model)
 	methods := map[string]bool{}
 	for _, r := range th.srv.Requests() {
 		methods[r.Method] = true
@@ -346,7 +343,7 @@ func TestBossUsageForgetsExpiredClaim(t *testing.T) {
 	t.Parallel()
 	th := newTeamHerdr(t)
 	th.setAgents(named("wJ:p1", "ag-boss"))
-	reportLimits(th, "wJ:p1", "- - 95@4000000500 -")
+	reportLimits(th, "wJ:p1", "95@4000000500 -")
 	now := &clock{now: time.Unix(4000000000, 0)}
 	o := teamOpts(t, shortDir(t), th, liveConfig(t, ""))
 	o.Now = now.Now

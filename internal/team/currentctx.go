@@ -24,7 +24,7 @@ func CurrentCtx(p Pane, start time.Time) string {
 
 // GateCtx sets, in place, the ctx of every boss and worker pane of m's teams
 // to CurrentCtx's, by its agent's start as started holds it by pane id, so
-// every reader of the model's ctx sees the same gate (A61). A usage or a mode
+// every reader of the model's ctx sees the same gate (A61). Usage
 // reported before that start goes too, as currentModel drops the model (#280).
 func GateCtx(m *Model, started map[string]time.Time) {
 	gate := func(ws []Worker) {
@@ -33,9 +33,6 @@ func GateCtx(m *Model, started map[string]time.Time) {
 			ws[i].Pane.Ctx = CurrentCtx(ws[i].Pane, start)
 			if ws[i].Pane.ModelAt.Before(start) {
 				ws[i].Pane.Usage = nil
-			}
-			if ws[i].Pane.ModeAt.Before(start) {
-				ws[i].Pane.Mode = ""
 			}
 		}
 	}

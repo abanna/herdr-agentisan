@@ -591,7 +591,7 @@ func TestGitViewClickResetsScroll(t *testing.T) {
 		p.IssueList = append(p.IssueList, snapshot.Issue{Number: n})
 	}
 	snap.Project = &p
-	m, _ := press(t, gitModel(t, snap, nil, 80, 13), repeat(keyDown, 6)...)
+	m, _ := press(t, gitModel(t, snap, nil, 80, 12), repeat(keyDown, 6)...)
 	for y, l := range lines(view(m)) {
 		if strings.Contains(l, "#704") {
 			m, _ = update(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 4, Y: y})
@@ -605,7 +605,7 @@ func TestGitViewClickResetsScroll(t *testing.T) {
 
 	// A click while scrolling between sections must clear a real offset.
 	snap.Project = &snapshot.Project{PRs: []snapshot.PR{{Number: 501}}, IssueList: p.IssueList}
-	m, _ = press(t, gitModel(t, snap, nil, 80, 11), keyDown)
+	m, _ = press(t, gitModel(t, snap, nil, 80, 10), keyDown)
 	require.NotContains(t, view(m), "PULL REQUESTS")
 	for y, l := range lines(view(m)) {
 		if strings.Contains(l, "▸#501") {

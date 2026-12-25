@@ -82,7 +82,7 @@ func TestReportTurnDoesNothing(t *testing.T) {
 		want    error
 	}{
 		"outside a pane":            {stdin: `{"hook_event_name":"Stop","last_assistant_message":"BOSS: x"}`, want: report.ErrNotInPane},
-		"a turn with no line":       {pane: "w14:p1", stdin: `{"hook_event_name":"Stop","last_assistant_message":"Done."}`, want: report.ErrNothingStated},
+		"a turn with no line":       {pane: "w14:p1", stdin: `{"hook_event_name":"Stop","permission_mode":"auto","last_assistant_message":"Done."}`, want: report.ErrNothingStated},
 		"a subagent's hook":         {pane: "w14:p1", stdin: `{"hook_event_name":"Stop","agent_id":"a1","last_assistant_message":"BOSS: x"}`, want: report.ErrSubagent},
 		"run by Codex's app-server": {pane: "w14:p1", lineage: codexLineage(true), stdin: `{"hook_event_name":"Stop","last_assistant_message":"BOSS: x"}`, want: report.ErrCodexDaemon},
 		"not a hook payload":        {pane: "w14:p1", stdin: `[]`, want: report.ErrMalformed},
@@ -107,28 +107,14 @@ func TestReportTurnDoesNothing(t *testing.T) {
 	}
 }
 
-// TestReportTurnDoesNotDenyWhatLanded: herdr refuses the permission mode's
-// report and takes the item and stage, so the debug line must not say that
-// nothing was reported.
-func TestReportTurnDoesNotDenyWhatLanded(t *testing.T) {
+func TestReportTurnIgnoresPermissionMode(t *testing.T) {
 	t.Parallel()
-	herdr := paneHerdr("w14:p1")
-	srv := herdrtest.Start(t, func(r herdrtest.Request) herdrtest.Reply {
-		if r.Method == "pane.report_metadata" && bytes.Contains(r.Params, []byte(`"mode"`)) {
-			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "invalid_request", Message: "mode refused"}}
-		}
-		return herdr(r)
-	})
+	srv := herdrtest.Start(t, paneHerdr("w14:p1"))
 	var logs bytes.Buffer
-
-	out, err := runTurn(cli.WithLineage(reportCtx(t, srv.Path, "w14:p1", &logs), claudeLineage),
-		`{"hook_event_name":"Stop","permission_mode":"auto","last_assistant_message":"item: NERD-5815\nBOSS: done"}`)
+	ctx := cli.WithLineage(reportCtx(t, srv.Path, "w14:p1", &logs), claudeLineage)
+	_, err := runTurn(ctx, `{"hook_event_name":"Stop","permission_mode":"auto","last_assistant_message":"item: NERD-5815\nBOSS: done"}`)
 	require.NoError(t, err)
-	assert.Empty(t, out)
-	assert.Contains(t, stageTokens(t, srv.Requests()), map[string]string{"item": "NERD-5815", "stage": "done", "stage_at": stageAtNow})
-	assert.Contains(t, logs.String(), "mode refused")
-	assert.NotContains(t, logs.String(), "nothing reported")
-	assert.Contains(t, logs.String(), "report turn: ended with an error")
+	assert.Equal(t, []map[string]string{{"item": "NERD-5815", "stage": "done", "stage_at": stageAtNow}}, stageTokens(t, srv.Requests()))
 }
 
 // TestClaudeHookSnippetRunsReportTurn keeps the documented Claude hooks

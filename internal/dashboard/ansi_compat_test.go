@@ -22,8 +22,7 @@ import (
 // renderer draws in the 16- and 256-colour profiles: testdata/ansi-frames
 // and ansi256-frames hold captureCompatibilityFrames' output, three frames
 // quoted and a hash per fixture. They were first captured from main at
-// f38351e and re-captured twice for #280: its boss line names the model, and
-// its boss's usage line is a third row of the header. Re-capture them, with
+// f38351e and last re-captured when the usage line was removed. Re-capture with
 // captureCompatibilityFrames, only for a change that means to alter those
 // frames, and check that every hash that moved belongs to a fixture whose
 // frames the change alters.
