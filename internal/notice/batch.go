@@ -61,16 +61,6 @@ func (m Message) SettleEntries(n int) {
 	settle(m.acks[:n])
 }
 
-// Body is the message as one text: a line saying how many notices were cut,
-// when any were, then one line per notice.
-func (m Message) Body() string {
-	lines := m.Lines
-	if m.Dropped > 0 {
-		lines = append([]string{droppedLine(m.Dropped)}, lines...)
-	}
-	return strings.Join(lines, "\n")
-}
-
 // Settle acknowledges the notices of m's last kept lines, the ones the
 // message the sink committed holds (Sink): the caller runs it once the sink
 // has accepted m. A line cut before the sink committed it is not settled.
