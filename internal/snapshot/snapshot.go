@@ -146,21 +146,6 @@ type Boss struct {
 	// runtime counts from it. Nil means not reported, as when the start
 	// cannot be read.
 	StartedAt *time.Time `json:"started_at,omitempty"`
-	// Usage is the boss's effort, fast mode and rate limits (#280). Nil means
-	// not reported, as for every Codex boss.
-	Usage *Usage `json:"usage,omitempty"`
-	// Mode is the boss's permission mode as its turn hook last reported it,
-	// such as "auto" (#280). Empty means not reported.
-	Mode string `json:"mode,omitempty"`
-}
-
-// Usage is what Claude's statusline says of a session beside its model. Each
-// field is optional, and a missing one is not reported.
-type Usage struct {
-	Effort   string `json:"effort,omitempty"`
-	Fast     *bool  `json:"fast,omitempty"`
-	FiveHour *Limit `json:"five_hour,omitempty"`
-	SevenDay *Limit `json:"seven_day,omitempty"`
 }
 
 // Limit is one rate limit window: how much of it is used, 0..100, and when
@@ -400,13 +385,6 @@ func (b Boss) validate() error {
 	if b.Watchers != nil && *b.Watchers < 0 {
 		return fmt.Errorf("%w: %q has watchers %d", errAgent, b.Name, *b.Watchers)
 	}
-	if b.Usage != nil {
-		for _, l := range []*Limit{b.Usage.FiveHour, b.Usage.SevenDay} {
-			if l != nil && (l.Used < 0 || l.Used > 100) {
-				return fmt.Errorf("%w: %q has a rate limit at %d, outside 0..100", errAgent, b.Name, l.Used)
-			}
-		}
-	}
 	return nil
 }
 
@@ -539,9 +517,7 @@ var (
 		"stage_started_at": timeShape, "idle_since": timeShape, "stage_at": timeShape, "stage_stale": nil,
 	}
 	agentShape = &shape{keys: agentKeys}
-	limitShape = &shape{keys: map[string]*shape{usedKey: nil, "resets_at": timeShape}, required: []string{usedKey, "resets_at"}}
-	usageShape = &shape{keys: map[string]*shape{"effort": nil, "fast": nil, "five_hour": limitShape, "seven_day": limitShape}}
-	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape, "mode": nil, "usage": usageShape})}
+	bossShape  = &shape{keys: union(agentKeys, map[string]*shape{"watchers": nil, "started_at": timeShape})}
 	groupShape = &shape{keys: map[string]*shape{
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}
@@ -554,8 +530,8 @@ var (
 	}}
 
 	weekShape = &shape{
-		nonnull: true, required: limitShape.required,
-		keys: union(limitShape.keys, map[string]*shape{usedKey: {nonnull: true}, "reported_at": timeShape}),
+		nonnull: true, required: []string{usedKey, "resets_at"},
+		keys: map[string]*shape{usedKey: {nonnull: true}, "reported_at": timeShape, "resets_at": timeShape},
 	}
 	weeklyShape = &shape{nonnull: true, keys: map[string]*shape{"claude": weekShape, "codex": weekShape}}
 

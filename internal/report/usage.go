@@ -11,48 +11,33 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 )
 
-// UsageKey is the pane token holding what Claude's statusline says of the
-// session beside its model (#280): four words, "-" for each not reported, as
-// in "high off 23@1738425600 41@1738857600": effort.level, fast_mode, then
-// the 5 hour and 7 day rate limits as used percentage @ reset, Unix seconds.
-// It is set only with the model, whose model_at dates it, and cleared by
-// every other report, a Codex's included.
+// UsageKey holds Claude's 5 hour and 7 day limits beside the model.
+// Each word is used percentage @ reset in Unix seconds, or "-" when absent.
+// The model_at token dates both windows.
 const UsageKey = "usage"
 
-// maxWord bounds one word of a token, whose names are Claude's to add to.
-const maxWord = 24
+// Usage holds the windows reported by one Claude pane.
+type Usage struct {
+	FiveHour *snapshot.Limit
+	SevenDay *snapshot.Limit
+}
 
 // maxReset is 9999-12-31T23:59:59Z, the last second JSON can hold: one reset
 // time past it, as in milliseconds, would stop the whole team's snapshot.
 const maxReset = 253402300799
 
-// usageOf is the usage token for a statusline's three fields. Each is read
-// alone and loosely, as modelOf reads the model: one whose shape changed is
-// not reported, and never silences ctx. With none of them it is "", which
-// clears the key.
-func usageOf(effort, fast, limits json.RawMessage) string {
-	out := []string{"-", "-", "-", "-"}
-	var e struct {
-		Level string `json:"level"`
-	}
-	if json.Unmarshal(effort, &e) == nil && validWord(e.Level) {
-		out[0] = e.Level
-	}
-	var on *bool
-	if json.Unmarshal(fast, &on) == nil && on != nil {
-		out[1] = "off"
-		if *on {
-			out[1] = "on"
-		}
-	}
+// usageOf reads each window independently so a change in one cannot
+// silence the other or ctx. An empty report clears the token.
+func usageOf(limits json.RawMessage) string {
 	var windows map[string]json.RawMessage
-	if json.Unmarshal(limits, &windows) == nil {
-		out[2], out[3] = limitWord(windows["five_hour"]), limitWord(windows["seven_day"])
+	if json.Unmarshal(limits, &windows) != nil {
+		return ""
 	}
-	if token := strings.Join(out, " "); token != "- - - -" {
-		return token
+	five, seven := limitWord(windows["five_hour"]), limitWord(windows["seven_day"])
+	if five == "-" && seven == "-" {
+		return ""
 	}
-	return ""
+	return five + " " + seven
 }
 
 // limitWord is one rate limit window as "23@1738425600", or "-" when it is
@@ -68,26 +53,13 @@ func limitWord(raw json.RawMessage) string {
 	return strconv.Itoa(int(math.Round(*w.Used))) + "@" + strconv.FormatInt(w.Resets, 10)
 }
 
-// validWord reports whether s can stand as one word of the token.
-func validWord(s string) bool {
-	return s != "-" && len(s) <= maxWord && ValidModel(s) != "" && !strings.Contains(s, " ")
-}
-
-// ParseUsage reads a usage token as usageOf writes it; nil for anything else.
-func ParseUsage(v string) *snapshot.Usage {
+// ParseUsage accepts exactly two words. Old four-word tokens expire in 180 s.
+func ParseUsage(v string) *Usage {
 	words := strings.Split(v, " ")
-	if len(words) != 4 {
+	if len(words) != 2 || words[0] == "" || words[1] == "" {
 		return nil
 	}
-	u := &snapshot.Usage{FiveHour: parseLimit(words[2]), SevenDay: parseLimit(words[3])}
-	if validWord(words[0]) {
-		u.Effort = words[0]
-	}
-	if words[1] == "on" || words[1] == "off" {
-		on := words[1] == "on"
-		u.Fast = &on
-	}
-	return u
+	return &Usage{FiveHour: parseLimit(words[0]), SevenDay: parseLimit(words[1])}
 }
 
 // parseLimit reads a limitWord; nil for "-" and anything else.

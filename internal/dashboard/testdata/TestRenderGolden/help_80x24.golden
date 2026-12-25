@@ -1,24 +1,24 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ agentisan · PRs 5 · issues 14 · slots 2/2                           [ btop ] │
 │ boss ▸ ◐ working╭ help ────────────────────────────────────╮%          17:19 │
-│ effort – · mode │ ↑ ↓ / wheel move or scroll expanded post │                 │
-╰─────────────────│ pgup/pgdown page through expanded post   │─────────────────╯
-                  │ home/end    start/end of expanded post   │
-╭─ CODERS · 9 ✔1 ◐│ enter       jump, open group/toggle post │─────────────────╮
-│ write the code  │ click       jump to agent or open group  │                 │
-│   Worker     Sta│ 1-9         open that group's view       │             Age │
-│▸◐ pee01      wor│ esc / ←     back; esc closes post/help   │             12m │
-│ ◐ pee02      wor│ /           search name/group/item/stage │ued          21m │
-│ ● pee03      idl│ b           open or close the board      │           1h39m │
-│ ◐ pee04      wor│ t / d       board team / daemon filter   │              3m │
-│ ⚠ pee05      blo│ g           open or close the git view   │n boss     1h09m │
-│ ● pee06      idl│ m / click   btop in a herdr popup        │                 │
-│ ✔ pee07      don│ ?           close this help              │           2d08h │
-│ ⟳ pee08      rea│ q           quit                         │ead           0m │
-│ ◐ pee09      wor│ ◐ working   ● idle                       │ tdaddy …        │
-╰─────────────────│ ⚠ blocked   ✔ done                       │─────────────────╯
-╭─ PRECHECK · 2 ◐1│ ⟳ ready     ? unknown                    │─────────────────╮
-│   Worker     Sta│ ▸ shell                                  │             Age │
-│ ◐ precheck   wor╰──────────────────────────────────────────╯              8m │
-│ ● precheck2  idle     son   ▓░░░░  10%                                       │
+╰─────────────────│ ↑ ↓ / wheel move or scroll expanded post │─────────────────╯
+                  │ pgup/pgdown page through expanded post   │
+╭─ CODERS · 9 ✔1 ◐│ home/end    start/end of expanded post   │─────────────────╮
+│ write the code  │ enter       jump, open group/toggle post │                 │
+│   Worker     Sta│ click       jump to agent or open group  │             Age │
+│▸◐ pee01      wor│ 1-9         open that group's view       │             12m │
+│ ◐ pee02      wor│ esc / ←     back; esc closes post/help   │ued          21m │
+│ ● pee03      idl│ /           search name/group/item/stage │           1h39m │
+│ ◐ pee04      wor│ b           open or close the board      │              3m │
+│ ⚠ pee05      blo│ t / d       board team / daemon filter   │n boss     1h09m │
+│ ● pee06      idl│ g           open or close the git view   │                 │
+│ ✔ pee07      don│ m / click   btop in a herdr popup        │           2d08h │
+│ ⟳ pee08      rea│ ?           close this help              │ead           0m │
+│ ◐ pee09      wor│ q           quit                         │ tdaddy …        │
+╰─────────────────│ ◐ working   ● idle                       │─────────────────╯
+╭─ PRECHECK · 2 ◐1│ ⚠ blocked   ✔ done                       │─────────────────╮
+│   Worker     Sta│ ⟳ ready     ? unknown                    │             Age │
+│ ◐ precheck   wor│ ▸ shell                                  │              8m │
+│ ● precheck2  idl╰──────────────────────────────────────────╯                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
  enter jump · ↑↓ move · b board · m btop · ? help · q quit                   ↓4

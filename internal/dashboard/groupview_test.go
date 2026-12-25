@@ -265,7 +265,7 @@ func TestLeavingTheGroupView(t *testing.T) {
 	t.Parallel()
 
 	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "full"))}}
-	m := started(t, config(src, nil), 80, 25)
+	m := started(t, config(src, nil), 80, 24)
 
 	for name, leave := range map[string]tea.KeyPressMsg{"esc": keyEsc, "left": keyLeft} {
 		v, _ := update(t, m, digit('2'))
@@ -855,7 +855,7 @@ func TestOpeningAGroupScrollsFromTheTop(t *testing.T) {
 	t.Parallel()
 
 	src := &script{steps: []func() (snapshot.Snapshot, error){serve(fixture(t, "group"))}}
-	m := started(t, config(src, nil), 80, 25)
+	m := started(t, config(src, nil), 80, 24)
 	m, _ = update(t, m, digit('1'))
 	for range 5 {
 		m, _ = update(t, m, keyDown)

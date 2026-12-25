@@ -191,7 +191,7 @@ func newReportStatuslineCmd() *cobra.Command {
 		Short: "Push ctx and the model from Claude's statusline JSON on stdin",
 		Long: "Reads Claude Code's statusline JSON on stdin and sets this pane's ctx\n" +
 			"token, and the model token, its model.id, with model_at (ADR-001 A56),\n" +
-			"and the usage token: effort, fast mode and the 5 h and 7 day limits.\n" +
+			"and the usage token with the 5 h and 7 day limits.\n" +
 			"Add one line to the statusline script:\n\n" +
 			"  herdr-agentisan report statusline <<<\"$input\" >/dev/null 2>&1 &\n\n" +
 			"It prints nothing and always exits 0; why it reported nothing goes to\n" +
@@ -277,8 +277,7 @@ func newReportTurnCmd() *cobra.Command {
 			"the item from an \"item: <id>\" line in the prompt or in the final message's\n" +
 			"closing paragraph, and the stage from the final message's closing\n" +
 			"\"BOSS: <status>\" or \"STATUS: <status>\" line. A new item stated with no\n" +
-			"stage clears the stage. A Claude's permission mode goes too, in a report of\n" +
-			"its own, as the mode token. Run it as an async hook, as in\n" +
+			"stage clears the stage. Run it as an async hook, as in\n" +
 			"docs/config/claude-hooks.example.json and\n" +
 			"docs/config/codex-turn-hooks.example.toml. worker spawn and team up pass\n" +
 			"the Claude ones to each Claude worker they start, and\n" +

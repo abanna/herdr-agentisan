@@ -27,10 +27,10 @@ func TestWeeklyAcrossTeams(t *testing.T) {
 	o := teamOpts(t, dir, th, cfg)
 	o.Now = (&clock{now: time.Unix(4000000001, 0)}).Now
 	for _, id := range []string{"wJ:p1", "w2:p1", "wN:p4", "wY:p1"} {
-		reportLimits(th, id, "- - - 91@4000010000")
+		reportLimits(th, id, "- 91@4000010000")
 	}
 	th.setToken("wJ:p1", "model_at", "3999999999999")
-	reportLimits(th, "w14:p2", "- - - 12@4000009000")
+	reportLimits(th, "w14:p2", "- 12@4000009000")
 	th.setToken("wY:p1", "codex_week", "59@4000010000@4000000000123")
 	th.setPane("w14:p1", "agent", "codex")
 	th.setToken("w14:p1", "codex_week", "85@4000010000@4000000000122")
@@ -66,7 +66,7 @@ func TestWeeklyIdleRestartAndReplay(t *testing.T) {
 		th.setToken("wY:p1", "codex_week", token)
 		require.Zero(t, read(), token)
 	}
-	reportLimits(th, "wN:p1", "- - - 12@4000010800")
+	reportLimits(th, "wN:p1", "- 12@4000010800")
 	th.setToken("wY:p1", "codex_week", "59@4000010800@4000000000000")
 	require.Equal(t, 2, read())
 	th.setToken("wN:p1", "usage", "")
@@ -91,13 +91,13 @@ func TestWeeklyCannotClaimWarning(t *testing.T) {
 	th.setAgents(named("wJ:p1", "ag-boss"))
 	th.setPane("wJ:p1", "agent", "codex")
 	th.setToken("wJ:p1", "codex_week", "99@4000005000@4000000000000")
-	reportLimits(th, "wN:p1", "- - - 99@4000005000")
+	reportLimits(th, "wN:p1", "- 99@4000005000")
 	o := teamOpts(t, dir, th, liveConfig(t, ""))
 	o.Now = (&clock{now: time.Unix(4000000000, 0)}).Now
 	r, _ := ctxRun(t, o, &lockedLog{})
 	require.Len(t, weeks(t, th, dir, liveProject), 2)
 	require.Empty(t, toasts(t, th))
-	reportLimits(th, "wJ:p1", "- - - 95@4000005000")
+	reportLimits(th, "wJ:p1", "- 95@4000005000")
 	th.setPane("wJ:p1", "agent", "claude")
 	require.Equal(t, 99, weeks(t, th, dir, liveProject)["claude"].Used)
 	got := toasts(t, th)

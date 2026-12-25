@@ -1,11 +1,11 @@
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ agentisan · PRs none · issues 14                                    [ btop ] │
 │ boss ▸ ◐ working · opus 4.1 · #867 release · ctx ▓▓░░░░░░ 23%          17:19 │
-│ effort – · mode – · fast – · 5h – · 7d –                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
  ◀ back  CODERS · 6 ✔1 ◐1 ●1 ⚠1 ⟳1 ▸1
  write the code
+╭─ ⚠ pee05 · blocked ──────────────────────────────────────────────────────────╮
 │ opus  ctx ▓▓▓▓▓▓▓▓░░ 78%                                                     │
 │ NERD-5247                                                                    │
 │ waiting on boss: the review loop wants a size waiver for the generation      │

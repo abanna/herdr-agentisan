@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -289,7 +288,7 @@ func TestTurnChecksTheCodexHost(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, report.TurnResult{Stage: "done", PaneID: "w15:p4"}, got)
-			assert.Equal(t, []string{"w15:p4"}, slices.Compact(reportedTo(t, srv.Requests())))
+			assert.Equal(t, []string{"w15:p4"}, reportedTo(t, srv.Requests()))
 		})
 	}
 }
@@ -367,9 +366,8 @@ func TestTurnSurfacesHerdrErrors(t *testing.T) {
 // TestTurnBoundsTheCallByCallTimeout: the hook's context carries no deadline,
 // so one herdr.CallTimeout bounds the whole report, as it does Statusline's
 // and Stage's. An item alone on a stale HERDR_PANE_ID makes every call Turn
-// can: resolving the pane (process_info, list, process_info), the mode's
-// report, reading its item (list), and the report, and a budget per call would
-// let them add up.
+// can: resolving the pane (process_info, list, process_info), reading its
+// item (list), and the report, and a budget per call would let them add up.
 func TestTurnBoundsTheCallByCallTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -381,7 +379,7 @@ func TestTurnBoundsTheCallByCallTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, report.TurnResult{Item: "NERD-1", PaneID: "w2:p1", Cleared: true}, got)
 
-	require.Len(t, rep.deadlines, 6, "process_info, list, process_info, mode, list, report")
+	require.Len(t, rep.deadlines, 5, "process_info, list, process_info, list, report")
 	for i, d := range rep.deadlines {
 		require.False(t, d.IsZero(), "call %d must run under a deadline", i)
 		assert.Equal(t, rep.deadlines[0], d, "call %d must share the one report deadline", i)
@@ -423,7 +421,7 @@ func TestTurnLandsOnTheReportingPane(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.want[0], got.PaneID)
-			assert.Equal(t, tc.want, slices.Compact(reportedTo(t, srv.Requests())))
+			assert.Equal(t, tc.want, reportedTo(t, srv.Requests()))
 		})
 	}
 }
@@ -516,4 +514,15 @@ func TestTurnSizeCap(t *testing.T) {
 		}
 		require.ErrorIs(t, err, want, "one past the cap")
 	}
+}
+
+func TestAHookThatCannotReadItselfReportsNothing(t *testing.T) {
+	t.Parallel()
+	unread := report.ReadLineage(5000, newProcTable(nil).stat).WithCmdline(argv(claudeArgv))
+	require.Empty(t, unread.Procs)
+	srv := herdrtest.Start(t, fakeHerdr([]fakePane{{id: "w15:p4", shell: 600, pgid: 900, fg: []uint32{5000, 900}}}))
+	pane := report.Pane{SocketPath: srv.Path, PaneID: "w15:p4", Lineage: unread}
+	_, err := report.Turn(t.Context(), herdr.Client{SocketPath: srv.Path}, pane, strings.NewReader(claudeStop("BOSS: done")))
+	require.ErrorIs(t, err, report.ErrPaneUnresolved)
+	assert.Empty(t, reportedTo(t, srv.Requests()))
 }
