@@ -52,6 +52,9 @@ func newBoardReadCmd() *cobra.Command {
 			"may show a post again: skip a seq you have seen.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > store.MaxBoardRead {
+				return badRequest(cmd, fmt.Errorf("a read of %d posts: want 1 to %d", limit, store.MaxBoardRead))
+			}
 			return f.runOpThen(cmd, args, daemon.OpBoardPeek, func() (any, error) {
 				return daemon.BoardPeekRequest{Limit: limit}, nil
 			}, func(socket string, data json.RawMessage) error {
@@ -85,6 +88,9 @@ func newBoardPeekCmd() *cobra.Command {
 			"not how far back it reaches.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > store.MaxBoardRead {
+				return badRequest(cmd, fmt.Errorf("a read of %d posts: want 1 to %d", limit, store.MaxBoardRead))
+			}
 			req := daemon.BoardPeekRequest{Limit: limit}
 			if cmd.Flags().Changed("after") {
 				if after < 0 {
