@@ -1079,8 +1079,8 @@ detects, dim (#280). On a narrow line it gives way after the stage, before the
 item.
 
 Under the boss line a third one shows what the boss's Claude says of its
-session: `effort high · mode auto · fast off · 5h 23% →18:00 · 7d 41% →Fri
-09:00` (#280). The limits are the login's, with when each resets, yellow from
+session, as in `effort high · mode auto · fast off · 5h 23% →18:00` (#280).
+The limits are the login's, with when each resets, yellow from
 80% and red from 95%. They are as of the boss's last API response, so an idle
 boss can show an old percentage. A value not reported is a dash, so the groups
 never shift. A Codex boss has only dashes, but for up to 180 s after a Claude
@@ -1089,6 +1089,20 @@ rows or fewer, there is no third line. `report statusline` sends them as the
 pane's `usage` token, except the permission mode, which `report turn` sends as
 `mode`: one changed between two turns shows at the next. Restart the daemon and
 reopen all dashboards together after upgrading.
+
+From 13 rows, even without a boss, two lines show the weekly balances (#342).
+For example, `Claude  88% left this week · resets Dec 30, 10:00 am` and
+`Codex   41% left this week · resets Dec 28, 4:30 am · reported 2h ago`.
+Resets are local. Colour reflects the percentage used. At 11 or 12 rows the
+boss line for limits keeps its `7d 41% →Fri 09:00` instead. Older snapshots
+keep that layout too.
+
+All teams on one server share the newest report from any team seat for each
+provider. This assumes one login per provider. A second login can replace the
+first one's reading. The age appears after 180 seconds and dates the Claude
+statusline report or Codex token count. Claude can repeat an older API result.
+The daemon keeps each balance through idle and closed panes until reset, then
+shows a dash. After restart it relies on surviving tokens or new reports.
 
 The daemon requests a pop-up on the first eligible poll that sees a rounded
 95% or more on a 5h or 7d limit whose reset is still ahead (#223). The poll

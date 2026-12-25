@@ -281,6 +281,7 @@ type layout struct {
 	boxed        bool
 	line1, line2 int
 	usage        bool
+	weekly       bool
 	top, avail   int // the groups are drawn on lines [top, top+avail)
 	footer       int // -1 when there is none
 	rows         []row
@@ -313,6 +314,9 @@ func plan(f Frame, w, h int, reverseBoard bool) layout {
 		l.boxed, l.line1, l.line2, l.top = true, 1, 2, boxedTop
 		if h > boxedHeight+1 && f.Snapshot != nil && f.Snapshot.Boss != nil {
 			l.usage, l.top = true, boxedTop+1
+		}
+		if h >= boxedHeight+4 && f.Snapshot != nil && f.Snapshot.Weekly != nil {
+			l.weekly, l.top = true, l.top+2
 		}
 	case h >= 4:
 		l.line1, l.line2, l.top = 0, 1, 2
@@ -556,7 +560,11 @@ func (l layout) drawHeader(canvas []line, f Frame, th Thresholds, light bool) {
 		canvas[l.line1] = boxed(one, text, border)
 		canvas[l.line2] = boxed(two, text, border)
 		if l.usage {
-			canvas[l.line2+1] = boxed(usageLine(f, text), text, border)
+			canvas[l.line2+1] = boxed(usageLine(f, text, l.weekly), text, border)
+		}
+		if l.weekly {
+			canvas[l.top-4] = boxed(weekLine("Claude  ", f.Snapshot.Weekly["claude"], f.Now, text), text, border)
+			canvas[l.top-3] = boxed(weekLine("Codex   ", f.Snapshot.Weekly["codex"], f.Now, text), text, border)
 		}
 		canvas[l.top-2] = line{{"╰" + strings.Repeat("─", max(0, l.w-2)) + "╯", border}}
 		return
@@ -796,10 +804,27 @@ func bossParts(f Frame, th Thresholds) parts {
 	return out
 }
 
+// weekLine checks the frame clock too, since a failed fetch keeps the last snapshot.
+func weekLine(label string, w snapshot.Week, now time.Time, width int) line {
+	if !w.ResetsAt.After(now) {
+		return line{{label + "–", dimStyle}}
+	}
+	balance := line{{label, dimStyle}, {strconv.Itoa(100-w.Used) + "%", limitStyle(w.Used)}, {" left this week", plainStyle}}
+	age := ""
+	if now.Sub(w.ReportedAt) >= 3*time.Minute {
+		age = sep + "reported " + strings.TrimSuffix(Elapsed(&w.ReportedAt, now), "00m") + " ago"
+	}
+	reset := sep + "resets " + w.ResetsAt.In(now.Location()).Format("Jan 2, 3:04 pm")
+	if balance.width()+ansi.StringWidth(reset+age) > width {
+		reset = ""
+	}
+	return slices.Concat(balance, line{{reset + age, dimStyle}})
+}
+
 // usageLine is "effort high · mode auto · fast off · 5h 23% →18:00 · 7d 41%
 // →Fri 09:00", the boss's third header line (#280): a dash for each value
 // not reported, so nothing moves. The reset times give way first.
-func usageLine(f Frame, width int) line {
+func usageLine(f Frame, width int, weekly bool) line {
 	u := f.Snapshot.Boss.Usage
 	if u == nil {
 		u = &snapshot.Usage{}
@@ -812,10 +837,14 @@ func usageLine(f Frame, width int) line {
 		}
 	}
 	draw := func(resets bool) line {
-		return joinParts([]line{
+		parts := []line{
 			labelled("effort", clean(u.Effort)), labelled("mode", clean(f.Snapshot.Boss.Mode)), labelled("fast", fast),
-			limitPart("5h", u.FiveHour, "15:04", resets, f.Now), limitPart("7d", u.SevenDay, "Mon 15:04", resets, f.Now),
-		})
+			limitPart("5h", u.FiveHour, "15:04", resets, f.Now),
+		}
+		if !weekly {
+			parts = append(parts, limitPart("7d", u.SevenDay, "Mon 15:04", resets, f.Now))
+		}
+		return joinParts(parts)
 	}
 	if l := draw(true); l.width() <= width {
 		return l

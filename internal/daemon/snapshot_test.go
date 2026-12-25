@@ -129,7 +129,7 @@ func fullTeam() (ws []herdr.WorkspaceInfo, tabs, panes, agents []map[string]any)
 // runtime: herdr lists no agent process in its pane (A47).
 func wantFullTeam() snapshot.Snapshot {
 	return snapshot.Snapshot{
-		V: 1, At: t0, Team: "agentisan", Project: &snapshot.Project{Color: "#7c3aed"},
+		V: 1, At: t0, Team: "agentisan", Weekly: map[string]snapshot.Week{}, Project: &snapshot.Project{Color: "#7c3aed"},
 		Boss: &snapshot.Boss{Agent: snapshot.Agent{
 			Name: "ag-boss", PaneID: "wJ:p1", TabID: "wA:tB", Status: "working", Kind: "claude", Ctx: new(23), Item: "#867", Stage: "review", StageStartedAt: new(t0),
 		}},
@@ -997,7 +997,7 @@ func wantTeams() map[string]snapshot.Snapshot {
 	return map[string]snapshot.Snapshot{
 		"agentisan": wantFullTeam(),
 		"alpha": {
-			V: 1, At: t0, Team: "alpha", Project: &snapshot.Project{Color: "#16a34a"},
+			V: 1, At: t0, Team: "alpha", Weekly: map[string]snapshot.Week{}, Project: &snapshot.Project{Color: "#16a34a"},
 			Boss: &snapshot.Boss{Agent: snapshot.Agent{Name: "al-boss", PaneID: "w14:p1", TabID: "w14:t1", Status: "working", Kind: "claude"}},
 			Groups: []snapshot.Group{
 				{Name: "coder", Agents: []snapshot.Agent{
@@ -1007,7 +1007,7 @@ func wantTeams() map[string]snapshot.Snapshot {
 			},
 		},
 		"beta": {
-			V: 1, At: t0, Team: "beta",
+			V: 1, At: t0, Team: "beta", Weekly: map[string]snapshot.Week{},
 			Groups: []snapshot.Group{
 				{Name: "research", Agents: []snapshot.Agent{{Name: "be-research-1", PaneID: "w20:p2", TabID: "w20:t2", Status: "working", Kind: "codex"}}},
 				{Name: "librarian", Agents: []snapshot.Agent{{Name: "w20:p1", Unnamed: true, PaneID: "w20:p1", TabID: "w20:t1", Status: "blocked", Kind: "claude"}}},

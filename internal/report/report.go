@@ -179,7 +179,8 @@ type Reading struct {
 	// "" when it names none or is no string.
 	Session string
 	// Usage is the usage token (UsageKey); "" from a Codex.
-	Usage string
+	Usage     string
+	codexWeek string
 }
 
 // Result is what a report pushed, and where.
@@ -355,6 +356,9 @@ func push(ctx context.Context, rep Reporter, pane Pane, rd Reading, ttl time.Dur
 	// Clear a previous window on a model-only or size-less report, and a
 	// previous usage on one with no model or from a Codex.
 	tokens := map[string]string{CtxWindowKey: "", CtxWindowAtKey: "", UsageKey: ""}
+	if rd.codexWeek != "" {
+		tokens[CodexWeekKey] = rd.codexWeek
+	}
 	if rd.HasCtx {
 		tokens[CtxKey] = strconv.Itoa(rd.Ctx)
 		tokens[CtxAtKey] = FormatModelAt(pane.now())

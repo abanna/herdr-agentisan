@@ -86,12 +86,12 @@ func TestUsageLineAtHeights10And11(t *testing.T) {
 // open board marks seen, a refusal, and the selected agent, box and git row.
 func TestTheUsageLineLeavesRoomForAPost(t *testing.T) {
 	t.Parallel()
-	for _, h := range []int{10, 11, 12} {
+	for _, h := range []int{10, 11, 12, 13, 14} {
 		for _, w := range []int{40, 80} {
 			t.Run(strconv.Itoa(w)+"x"+strconv.Itoa(h), func(t *testing.T) {
 				t.Parallel()
 				open := func(board *boardSource) dashboard.Model {
-					cfg := config(&script{steps: []func() (snapshot.Snapshot, error){serve(withUsage(t, allUsage))}}, &recorder{})
+					cfg := config(&script{steps: []func() (snapshot.Snapshot, error){serve(weeklyFrame(t, 12))}}, &recorder{})
 					cfg.Board = board
 					return started(t, cfg, w, h)
 				}
@@ -115,6 +115,7 @@ func TestTheUsageLineLeavesRoomForAPost(t *testing.T) {
 				assert.Contains(t, body(m), "the board reads", "the refusal")
 
 				m = open(&boardSource{})
+				assert.Equal(t, h >= 13, strings.Contains(view(m), "Claude  88%"))
 				assert.Contains(t, body(m), "▸", "the selected agent")
 				group, _ := update(t, m, digit('1'))
 				assert.Contains(t, body(group), "▸", "the group view's selected box")
