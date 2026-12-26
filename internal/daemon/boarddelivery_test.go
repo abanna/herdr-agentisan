@@ -1181,6 +1181,27 @@ func TestHealthDatesOnlyBossProviderChanges(t *testing.T) {
 	assert.Equal(t, daemon.BossDelivery{Mode: "held"}, r.p.Deliveries()["ha"])
 }
 
+func TestUnreadRowsPreserveBossProviderAndTime(t *testing.T) {
+	t.Parallel()
+	r := newBoardRig(t, []settings.Team{haTabs}, boardOn("ha"), nil)
+	now := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+	r.o.Now = func() time.Time { return now }
+	r.restart()
+	want := daemon.BossDelivery{Mode: "held"}
+	for _, step := range []struct{ agent, mode string }{
+		{"claude", "board"}, {"codex", "typed"}, {"claude", "board"},
+	} {
+		now = now.Add(time.Minute)
+		r.p.EndPoll(unreadBossRows(step.agent))
+		assert.Equal(t, want, r.p.Deliveries()["ha"], "unread rows before %s", step.agent)
+
+		now = now.Add(time.Minute)
+		r.p.EndPoll(haModel(bossPane("ha-boss", step.agent)))
+		want = daemon.BossDelivery{Mode: step.mode, Provider: step.agent, ChangedAt: new(now)}
+		require.Equal(t, want, r.p.Deliveries()["ha"], "readable rows for %s", step.agent)
+	}
+}
+
 func TestHealthRemembersTypedBossProvider(t *testing.T) {
 	t.Parallel()
 	r := newBoardRig(t, []settings.Team{haTabs}, boardOn(), nil)

@@ -51,6 +51,8 @@ func statusOf(s string) Status {
 // panes in, sorted by name.
 type Model struct {
 	Projects []Project
+	// WorkerRowsUnread means the poll could not prove any pane free of a worker.
+	WorkerRowsUnread bool
 }
 
 // Project is one configured project's team.

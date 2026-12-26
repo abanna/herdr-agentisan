@@ -19,7 +19,7 @@ const ClaudeAgent = "claude"
 // BossAgent is the agent herdr detects on the pane in project's boss place
 // that bears boss's name in m and is no live worker's, or "" for none.
 func BossAgent(m *team.Model, project, boss string) string {
-	if m == nil {
+	if m == nil || m.WorkerRowsUnread {
 		return ""
 	}
 	for _, p := range m.Projects {

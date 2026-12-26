@@ -441,6 +441,9 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 				case got.in && got.dashboard:
 					return boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: b.Pane.ID}, nil
 				case got.in && !b.Bound: // a live worker's pane is not the boss's (#264)
+					if m.WorkerRowsUnread {
+						return boardCaller{}, fmt.Errorf("%w: the team poll could not read the worker rows", ErrNotReady)
+					}
 					return boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}, nil
 				}
 			}

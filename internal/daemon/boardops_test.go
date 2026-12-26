@@ -512,6 +512,15 @@ func TestPlaceBoardCaller(t *testing.T) {
 	require.ErrorIs(t, err, daemon.ErrNotReady, "before the first poll's model")
 	_, err = daemon.PlaceBoardCaller(view, placeHerdr(t, true), boardStat, uid)(t.Context(), me(101))
 	require.ErrorIs(t, err, daemon.ErrCannotPlace, "herdr failing is not a refusal of the caller")
+
+	model.WorkerRowsUnread = true
+	_, err = place(t.Context(), me(101))
+	require.ErrorIs(t, err, daemon.ErrNotReady, "an unread binding cannot grant boss access")
+	for _, pid := range []int{200, 700} {
+		got, err := place(t.Context(), me(pid))
+		require.NoError(t, err)
+		assert.Equal(t, store.ReaderUser, got.Reader)
+	}
 }
 
 // Start each call only after placing its predecessor, so pane order is fixed.

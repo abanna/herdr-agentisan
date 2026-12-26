@@ -320,6 +320,9 @@ func targetOf(m team.Model, bosses map[string]string, to store.Address) (target,
 		}
 		return "", "messages wait: no agent of the worker's name is on the pane its row binds"
 	case store.KindBoss:
+		if m.WorkerRowsUnread {
+			return "", "messages wait: the team poll could not read the worker rows"
+		}
 		known := false
 		for project, boss := range bosses {
 			if boss != to.ID {
