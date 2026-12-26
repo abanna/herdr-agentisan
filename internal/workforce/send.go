@@ -306,8 +306,11 @@ func sender(req SendRequest, teams []placed, l layout, rows []store.Worker) (sto
 	for i, t := range teams {
 		if j := slices.IndexFunc(t.pr.Boss, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID }); j >= 0 {
 			boss, from := tabsOf(t.Team).BossTab(), t.pr.Boss[j].Pane
-			listed := slices.ContainsFunc(l.Agents, func(a herdr.AgentInfo) bool { return a.PaneID == from.ID })
-			if (from.IsAgent() || listed) && from.Name != boss && t.pr.AnotherBossAgent(from.ID) {
+			isAgent := func(p team.Pane) bool {
+				return p.IsAgent() || slices.ContainsFunc(l.Agents, func(a herdr.AgentInfo) bool { return a.PaneID == p.ID })
+			}
+			other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != from.ID && isAgent(w.Pane) }
+			if from.Name != boss && isAgent(from) && slices.ContainsFunc(t.pr.Boss, other) {
 				return store.Address{}, nil, fmt.Errorf("%w: two agents share the boss's tab, so only the session named %s can send as the boss or check its messages", ErrUnknownSender, boss)
 			}
 			return store.Address{Kind: store.KindBoss, ID: boss}, &teams[i].Team, nil

@@ -104,3 +104,34 @@ func TestUnlistedSenderBesideTheBoss(t *testing.T) {
 	_, err := f.svc.Send(t.Context(), workforce.SendRequest{To: coder.ID, Body: "hi", CallerPane: beside})
 	require.ErrorIs(t, err, workforce.ErrUnknownSender)
 }
+
+// Both agents are unnamed. The caller was already running when pane.list
+// showed a shell next to it, but agent.list now sees both agents.
+func TestUnnamedNeighbourBesideTheBossBetweenLists(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"send", "message status"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, sendConfig)
+			coder := f.worker(t, "ha-coder-1", "coder")
+			f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
+			req := workforce.SendRequest{To: coder.ID, Body: "hi", CallerPane: f.boss}
+			m, err := f.svc.Send(t.Context(), req)
+			require.NoError(t, err)
+			require.Equal(t, store.KindBoss, m.From.Kind)
+
+			beside := f.h.addPane(f.boss, "", "")
+			f.h.onCall = func(method string) {
+				if method == "agent.list" {
+					f.h.pane(beside).agent = "claude"
+				}
+			}
+			if op == "send" {
+				_, err = f.svc.Send(t.Context(), req)
+			} else {
+				_, err = f.svc.MessageStatus(t.Context(), m.ID, func([]herdr.PaneInfo) (string, error) { return f.boss, nil })
+			}
+			require.ErrorIs(t, err, workforce.ErrUnknownSender)
+		})
+	}
+}
