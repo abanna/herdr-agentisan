@@ -47,11 +47,12 @@ func TestStatus(t *testing.T) {
 	assert.Equal(t, []string{f.ws}, got.Workspaces)
 	require.Len(t, got.Groups, 4)
 	assert.Equal(t, workforce.GroupStatus{
-		Name: "coder", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
+		Name: "coder", Purpose: "Implement, refactor and test changes", DefaultProvider: "claude", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: coder, Agent: "claude", Status: "idle", Ctx: &ctx42, Item: "NERD-5254", Stage: "build_test", IdleS: &idle90}},
 	}, got.Groups[0])
-	assert.Equal(t, workforce.GroupStatus{Name: "qa", Workers: 1, Slots: 1, Open: 1, Configured: true, Targets: []string{}, Members: []workforce.Member{}}, got.Groups[1])
+	assert.Equal(t, workforce.GroupStatus{Name: "qa", Purpose: "Test the finished change independently", DefaultProvider: "claude", Workers: 1, Slots: 1, Open: 1, Configured: true, Targets: []string{}, Members: []workforce.Member{}}, got.Groups[1])
 	assert.Equal(t, "review", got.Groups[2].Name)
+	assert.Equal(t, "codex", got.Groups[2].DefaultProvider)
 	assert.Equal(t, workforce.GroupStatus{
 		Name: "designer", Occupied: 1, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-designer-1", PaneID: hand, Agent: "claude", Status: "working"}},
@@ -136,7 +137,7 @@ func TestStatusListsARecordedWorkerWhereverItsTabIs(t *testing.T) {
 	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, workforce.GroupStatus{
-		Name: "coder", Workers: 2, Slots: 3, Occupied: 2, Open: 1, Configured: true, Targets: []string{f.ws, away},
+		Name: "coder", Purpose: "Implement, refactor and test changes", DefaultProvider: "claude", Workers: 2, Slots: 3, Occupied: 2, Open: 1, Configured: true, Targets: []string{f.ws, away},
 		Members: []workforce.Member{
 			{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: renamed, Agent: "claude", Status: "idle"},
 			{ID: "ha-coder-2", Recorded: true, Generation: new(int64), PaneID: moved, Agent: "claude", Status: "idle"},
@@ -217,11 +218,11 @@ func TestStatusShowsACodexWorker(t *testing.T) {
 	ctx55 := 55
 	require.Len(t, got.Groups, 3)
 	assert.Equal(t, workforce.GroupStatus{
-		Name: "coder", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
+		Name: "coder", Purpose: "Implement, refactor and test changes", DefaultProvider: "claude", Workers: 2, Slots: 3, Occupied: 1, Open: 2, Configured: true, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-coder-1", Recorded: true, Generation: new(int64), PaneID: w.PaneID, Agent: "codex", Status: "working", Ctx: &ctx55}},
 	}, got.Groups[0])
 	assert.Equal(t, workforce.GroupStatus{
-		Name: "qa", Workers: 1, Slots: 1, Occupied: 1, Configured: true, Targets: []string{f.ws},
+		Name: "qa", Purpose: "Test the finished change independently", DefaultProvider: "claude", Workers: 1, Slots: 1, Occupied: 1, Configured: true, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-qa-2", PaneID: hand, Agent: "codex", Status: "done"}},
 	}, got.Groups[1], "a Codex started by hand takes the slot")
 	assert.Equal(t, []workforce.Member{{ID: "ha-review-1", Recorded: true, Generation: new(int64), PaneID: reviewer.PaneID, Agent: "codex", Status: "idle"}}, got.Groups[2].Members, "review's workers are Codex")
@@ -333,6 +334,7 @@ func TestStatusCountsEveryTakenSlot(t *testing.T) {
 
 	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
 	require.NoError(t, err)
+	assert.Contains(t, got.ProviderAdvice, "Workers — Claude 2, Codex 0, unknown 1")
 	assert.Equal(t, 3, got.Groups[0].Occupied, "the lost row's pane still runs an agent")
 	assert.Equal(t, 0, got.Groups[0].Open)
 	require.Len(t, got.Groups[0].Members, 4)
@@ -382,19 +384,24 @@ func TestStatusOfATeamWithNoWorkspace(t *testing.T) {
 
 	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{Selector: workforce.Selector{Project: "assay"}})
 	require.NoError(t, err)
+	const advice = "Workers — Claude 0, Codex 0, unknown 0. Weekly left — Claude unknown, Codex unknown. " +
+		"Review runs on Codex only. The debugger runs on Claude only. " +
+		"For other roles, choose with worker spawn --provider. Use counts only until both limits are current. " +
+		"Counts are even. Use the target group's default_provider."
 	assert.Equal(t, workforce.StatusResult{
-		Project: "assay", Layout: "tabs", Workspaces: []string{},
+		ProviderAdvice: advice,
+		Project:        "assay", Layout: "tabs", Workspaces: []string{},
 		Groups: []workforce.GroupStatus{
-			{Name: "qa", Workers: 1, Slots: 2, Occupied: 0, Open: 2, Configured: true, Targets: []string{}, Members: []workforce.Member{}},
-			{Name: "research", Workers: 0, Slots: 1, Occupied: 0, Open: 1, Configured: true, Targets: []string{}, Members: []workforce.Member{}},
+			{Name: "qa", Purpose: "Test the finished change independently", DefaultProvider: "claude", Workers: 1, Slots: 2, Occupied: 0, Open: 2, Configured: true, Targets: []string{}, Members: []workforce.Member{}},
+			{Name: "research", Purpose: "Investigate a question before a change", DefaultProvider: "claude", Workers: 0, Slots: 1, Occupied: 0, Open: 1, Configured: true, Targets: []string{}, Members: []workforce.Member{}},
 		},
 		Boss: []workforce.Member{}, Unbound: []workforce.UnboundWorker{},
 	}, got, "empty lists, not nil ones")
 	raw, err := json.Marshal(got)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"project":"assay","layout":"tabs","workspaces":[],"groups":[`+
-		`{"name":"qa","workers":1,"slots":2,"occupied":0,"open":2,"configured":true,"targets":[],"members":[]},`+
-		`{"name":"research","workers":0,"slots":1,"occupied":0,"open":1,"configured":true,"targets":[],"members":[]}],`+
+	assert.JSONEq(t, `{"project":"assay","layout":"tabs","provider_advice":"`+advice+`","workspaces":[],"groups":[`+
+		`{"name":"qa","purpose":"Test the finished change independently","default_provider":"claude","workers":1,"slots":2,"occupied":0,"open":2,"configured":true,"targets":[],"members":[]},`+
+		`{"name":"research","purpose":"Investigate a question before a change","default_provider":"claude","workers":0,"slots":1,"occupied":0,"open":1,"configured":true,"targets":[],"members":[]}],`+
 		`"boss":[],"unbound":[]}`, string(raw))
 }
 
@@ -404,6 +411,8 @@ func TestStatusOfATeamWithNoWorkspace(t *testing.T) {
 func TestStatusOfADescriptionOnlyGroup(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, teamConfig+`
+description = "Check release candidates"
+
 [projects.herdr-agentisan.groups.clerk]
 description = "keeps Linear in sync"
 
@@ -424,12 +433,13 @@ description = "parked"
 	}
 
 	groups := byName()
+	assert.Equal(t, "Check release candidates", groups["review"].Purpose)
 	assert.NotContains(t, groups, "clerk", "a group that only describes, which herdr does not show, is not listed")
-	assert.Equal(t, workforce.GroupStatus{Name: "zeta", Configured: true, Targets: []string{}, Members: []workforce.Member{}}, groups["zeta"], "a group with both counts set to 0 is a configured type")
+	assert.Equal(t, workforce.GroupStatus{Name: "zeta", Purpose: "parked", DefaultProvider: "claude", Configured: true, Targets: []string{}, Members: []workforce.Member{}}, groups["zeta"], "a group with both counts set to 0 is a configured type")
 
 	clerk := f.h.addTab(f.ws, "ha-clerk-1", "claude", "idle")
 	assert.Equal(t, workforce.GroupStatus{
-		Name: "clerk", Occupied: 1, Targets: []string{f.ws},
+		Name: "clerk", Purpose: "keeps Linear in sync", Occupied: 1, Targets: []string{f.ws},
 		Members: []workforce.Member{{ID: "ha-clerk-1", PaneID: clerk, Agent: "claude", Status: "idle"}},
 	}, byName()["clerk"], "one herdr shows is listed as found, not configured")
 
@@ -698,4 +708,67 @@ func TestFixtureWorkerUsesTheConfiguredKind(t *testing.T) {
 			f.h.mu.Unlock()
 		})
 	}
+}
+
+func TestStatusSuggestsSmallerProvider(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mixedConfig)
+	starting := f.h.addTab(f.ws, "ha-coder-1", "", "unknown")
+	f.bindRow(t, "ha-coder-1", "coder", starting)
+	f.exec(t, "UPDATE workers SET provider = 'claude', status = 'starting' WHERE logical_id = ?", "ha-coder-1")
+	f.h.addTab(f.ws, "ha-qa-1", "claude", "idle")
+	switched := f.workerAs(t, "ha-coder-2", "coder", "codex")
+	f.exec(t, "UPDATE workers SET provider = 'claude' WHERE logical_id = ?", switched.ID)
+	f.h.addTab(f.ws, "ha-coder-3", "", "unknown")
+	f.h.addTab(f.ws, "ha-design-1", "other", "working")
+	f.bindRow(t, "ha-qa-2", "qa", "gone")
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	line := string(statusFields(t, got)["provider_advice"])
+	require.Contains(t, line, "Workers — Claude 2, Codex 1, unknown 1")
+	require.Contains(t, line, "Weekly left — Claude unknown, Codex unknown")
+	require.Contains(t, line, "Suggest Codex next because it has fewer workers")
+}
+
+func TestStatusFixedProviderRoles(t *testing.T) {
+	t.Parallel()
+	for group, agent := range map[string]string{"review": "codex", "debugger": "claude"} {
+		t.Run(group, func(t *testing.T) {
+			f := newFixture(t, `schema_version = 1
+[projects.herdr-agentisan]
+repo = "REPO"
+short = "ha"
+layout = "tabs"
+[projects.herdr-agentisan.groups.`+group+`]
+workers = 1
+slots = 2
+`)
+			f.h.addTab(f.ws, "ha-"+group+"-1", agent, "working")
+			got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+			require.NoError(t, err)
+			assert.Contains(t, got.ProviderAdvice, "Review runs on Codex only. The debugger runs on Claude only.")
+			assert.NotContains(t, got.ProviderAdvice, "Suggest")
+		})
+	}
+}
+
+func TestStatusUnconfiguredGroupOffersNoProviderChoice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, `schema_version = 1
+[projects.herdr-agentisan]
+repo = "REPO"
+short = "ha"
+layout = "tabs"
+[projects.herdr-agentisan.groups.review]
+workers = 1
+slots = 2
+`)
+	f.h.addTab(f.ws, "ha-coder-1", "claude", "working")
+
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	assert.Contains(t, got.ProviderAdvice, "Workers — Claude 1, Codex 0, unknown 0")
+	assert.NotContains(t, got.ProviderAdvice, "worker spawn --provider")
+	assert.NotContains(t, got.ProviderAdvice, "Suggest")
 }

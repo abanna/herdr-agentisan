@@ -27,6 +27,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/preflight"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/settings"
+	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
 )
@@ -104,6 +105,8 @@ type Service struct {
 	// LookupEnv and Stat are settings.Load's; nil means the real ones.
 	LookupEnv func(string) (string, bool)
 	Stat      func(string) (fs.FileInfo, error)
+	// Weekly reads the last poll's subscription reports for status only (A88).
+	Weekly func() map[string]snapshot.Week
 	// Idle is the poll's idle clock, for team status.
 	Idle *team.IdleClock
 	// Starts is the poll's agent starts, which gate team status's ctx (A61);

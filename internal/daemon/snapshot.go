@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -69,6 +70,15 @@ type teams struct {
 type snapshotCache struct {
 	mu  sync.Mutex
 	cur *teams
+	// Reports survive even a poll with no team workspaces (A88).
+	weeks map[string]snapshot.Week
+}
+
+// weekly returns the shared A88 reports without decoding a team's snapshot.
+func (c *snapshotCache) weekly() map[string]snapshot.Week {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.weeks)
 }
 
 // store serves every team in m from now on, each snapshot built at at with

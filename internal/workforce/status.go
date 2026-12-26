@@ -60,7 +60,9 @@ type Member struct {
 
 // GroupStatus is one group of a team.
 type GroupStatus struct {
-	Name string `json:"name"`
+	Name            string `json:"name"`
+	Purpose         string `json:"purpose,omitempty"`
+	DefaultProvider string `json:"default_provider,omitempty"`
 	// Workers and Slots are the group's configured default and cap; 0 for
 	// a type found in herdr but not configured.
 	Workers int `json:"workers"`
@@ -99,6 +101,8 @@ type UnboundWorker struct {
 type StatusResult struct {
 	Project string `json:"project"`
 	Layout  string `json:"layout"`
+	// ProviderAdvice is a suggestion for the boss. It never selects a provider.
+	ProviderAdvice string `json:"provider_advice"`
 	// Workspaces are the team's workspaces in herdr.
 	Workspaces []string      `json:"workspaces"`
 	Groups     []GroupStatus `json:"groups"`
@@ -160,6 +164,10 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 	for _, name := range groupOrder(all, pr.Order) {
 		cfg, ok := p.Groups[name]
 		g := GroupStatus{Name: name, Workers: cfg.Workers, Slots: cfg.Slots, Configured: ok && !cfg.DescribesOnly, Occupied: occupied(pr, name), Targets: []string{}, Members: []Member{}}
+		g.Purpose = cmp.Or(cfg.Description, groupPurpose[name])
+		if g.Configured {
+			g.DefaultProvider = p.DefaultProvider(name)
+		}
 		g.Open = max(g.Slots-g.Occupied, 0)
 		for _, tg := range found[name].Targets {
 			g.Targets = append(g.Targets, tg.WorkspaceID)
@@ -173,6 +181,7 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 		}
 		out.Groups = append(out.Groups, g)
 	}
+	out.ProviderAdvice = s.providerAdvice(out.Groups)
 	return out, nil
 }
 
