@@ -143,13 +143,15 @@ func (o Options) reconcileRow(ctx context.Context, c herdr.Client, pp paneProces
 			}
 		}
 	}
-	if unverified || r.HandoffPending {
+	if unverified {
 		return wrote, nil
 	}
-	if o.wrote(ctx, log, st.MarkWorkerLost(ctx, r), "mark lost") {
+	if !r.HandoffPending && o.wrote(ctx, log, st.MarkWorkerLost(ctx, r), "mark lost") {
 		log.Warn().Str("pane", r.PaneID).
 			Msg("team poll: worker lost; no pane is proven to hold it, so it binds none while it is lost")
 		wrote = true
+	} else if r.ShellPID == 0 { // still active, and nothing can prove whose pane this is (#370)
+		b.unverified[r.PaneID] = true
 	}
 	return wrote, nil
 }
