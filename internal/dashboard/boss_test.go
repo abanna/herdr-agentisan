@@ -175,14 +175,17 @@ func TestBossModelGivesWayAfterTheStage(t *testing.T) {
 	assert.Contains(t, bossLineOf(t, longS, 97), "◐ working · opus 4.1 · NERD-5815 #280 boss sec… · ctx")
 }
 
-// TestNoBossDrawsNoModel (#280): with no boss the line still reads
-// "boss ▸ not running", and names no model.
+// TestNoBossDrawsNoModel (#280): with no boss the line reads
+// "boss ▸ not found", and names no model. The dashboard only knows that no
+// agent was found, not that none runs (#354).
 func TestNoBossDrawsNoModel(t *testing.T) {
 	t.Parallel()
 
 	s := fixture(t, "full")
 	s.Boss = nil
 	l := bossLineOf(t, s, 120)
-	assert.Contains(t, l, "boss ▸ not running")
+	assert.Contains(t, l, "boss ▸ not found")
 	assert.NotContains(t, l, "·")
+	// Narrow too, the words and the clock stay whole.
+	assert.Regexp(t, `boss ▸ not found +17:19 │`, bossLineOf(t, s, 28))
 }

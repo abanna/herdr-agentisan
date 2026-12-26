@@ -317,7 +317,7 @@ type Snapshot struct {
 	Weekly map[string]Week `json:"weekly,omitzero"`
 	// Project is nil when the project's state is not reported.
 	Project *Project `json:"project,omitempty"`
-	// Boss is nil when the team has no boss running.
+	// Boss is nil when no agent was found in the boss's tab.
 	Boss   *Boss   `json:"boss,omitempty"`
 	Groups []Group `json:"groups"`
 }
