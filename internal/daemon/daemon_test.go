@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -236,7 +237,7 @@ func (p *procs) startTime(pid int) (uint64, error) {
 	defer p.mu.Unlock()
 	s, ok := p.start[pid]
 	if !ok {
-		return 0, errors.New("no such process")
+		return 0, fmt.Errorf("no such process: %w", fs.ErrNotExist)
 	}
 	return s, nil
 }
@@ -1750,6 +1751,27 @@ func TestUnwritableStateDir(t *testing.T) {
 	require.ErrorIs(t, daemon.Run(t.Context(), o), os.ErrPermission)
 	_, err := daemon.Start(t.Context(), o)
 	require.ErrorIs(t, err, os.ErrPermission)
+}
+
+// pauseServer holds matching calls until the test swaps the server. Defer
+// release immediately so a failed startup or wait unblocks the handler
+// before the server's cleanup waits for it (#246).
+func pauseServer(t *testing.T, method string) (pause, wait, release func()) {
+	t.Helper()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	pause = sync.OnceFunc(func() {
+		close(entered)
+		<-resume
+	})
+	wait = func() {
+		t.Helper()
+		select {
+		case <-entered:
+		case <-time.After(ready):
+			t.Fatalf("server did not pause on %s", method)
+		}
+	}
+	return pause, wait, sync.OnceFunc(func() { close(resume) })
 }
 
 // swapIn removes h's socket, keeping its server serving the connections it

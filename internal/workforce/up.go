@@ -78,7 +78,7 @@ func (s *Service) Up(ctx context.Context, req UpRequest) (UpResult, error) {
 		fills, routes = []GroupFill{}, nil
 		for _, name := range groupOrder(configured(st.profile), team.TypeOrder()) {
 			g := st.profile.Groups[name]
-			fill := GroupFill{Name: name, Workers: g.Workers, Occupied: st.occupied(name)}
+			fill := GroupFill{Name: name, Workers: g.Workers, Occupied: occupied(st.model, name)}
 			if want := g.Workers - fill.Occupied; want > 0 {
 				if name == settings.DebuggerType && dbgErr != nil {
 					return nil, dbgErr

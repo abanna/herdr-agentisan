@@ -281,6 +281,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	}
 	m := team.Build(l, tp.cfg, rows)
 	m.WorkerRowsUnread = rowsErr != nil
+	m.MaybeWorker = tp.bind.unverified
 	now := o.Now()
 	// The agents' starts come before anything reads ctx, a failed agent list
 	// or not: a ctx reported before its pane's agent started is one an agent

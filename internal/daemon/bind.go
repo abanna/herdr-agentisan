@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync/atomic"
 
 	"github.com/rs/zerolog"
@@ -171,9 +172,9 @@ func (o Options) wrote(ctx context.Context, log zerolog.Logger, err error, what 
 type shell struct {
 	pid   uint32
 	start uint64
-	// known is false when herdr could not describe the pane, or knew no
-	// shell pid yet: whose shell it holds is unknown this poll. A shell
-	// whose start time cannot be read has exited, so it is known, and is no
+	// known is false when herdr could not describe the pane, knew no shell
+	// pid yet, or its start time could not be read: whose shell it holds is
+	// unknown this poll. A shell whose process is gone is known, and is no
 	// row's: its pid is 0.
 	known bool
 }
@@ -209,6 +210,12 @@ func (o Options) shellOf(ctx context.Context, c herdr.Client, pp paneProcesses, 
 		return shell{}, nil
 	}
 	start, err := o.Hooks.StartTime(int(info.ShellPID))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if b.warnOnce(warning{kind: "start unread", pane: pane}) {
+			o.Logger.Warn().Err(err).Str("pane", pane).Msg("team poll: read the start time of a pane's shell; the workers it may hold stay unverified until it can be read")
+		}
+		return shell{}, nil
+	}
 	if err != nil {
 		return shell{known: true}, nil //nolint:nilerr // an exited shell is no row's, which is an answer
 	}

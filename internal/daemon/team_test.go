@@ -598,13 +598,11 @@ func TestTeamPushIgnoresAServerReplacedMidPoll(t *testing.T) {
 			during := tc.during
 			th := newTeamHerdr(t)
 			original := th.srv
-			swap, swapped := make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(swapped) })
-			var first sync.Once
+			pause, wait, release := pauseServer(t, during)
+			defer release()
 			th.onCall = func(method string) {
 				if method == during {
-					first.Do(func() { close(swap) })
-					<-swapped // every such call waits, focus's pane.list included
+					pause()
 				}
 			}
 			dir := shortDir(t)
@@ -623,13 +621,8 @@ func TestTeamPushIgnoresAServerReplacedMidPoll(t *testing.T) {
 			o := teamOpts(t, dir, th, liveConfig(t, ""))
 			o.Poll = time.Hour // only the poll at start runs
 			r := serving(t, o, th.fakeHerdr)
-			t.Cleanup(release)
 
-			select {
-			case <-swap:
-			case <-time.After(ready):
-				t.Fatalf("the daemon did not call %s", during)
-			}
+			wait()
 			require.NoError(t, os.Remove(th.path))
 			replacement := herdrtest.StartAt(t, th.path, th.serveTeam(th.serve(22)))
 			release()
@@ -660,13 +653,11 @@ func TestCtxPushStopsWhenTheServerIsReplaced(t *testing.T) {
 	t.Parallel()
 	th := newTeamHerdr(t)
 	original := th.srv
-	swap, swapped := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(swapped) })
-	var first sync.Once
+	pause, wait, release := pauseServer(t, "pane.report_metadata")
+	defer release()
 	th.onCall = func(method string) {
 		if method == "pane.report_metadata" {
-			first.Do(func() { close(swap) })
-			<-swapped
+			pause()
 		}
 	}
 	var logs lockedLog
@@ -674,13 +665,8 @@ func TestCtxPushStopsWhenTheServerIsReplaced(t *testing.T) {
 	o.Poll = time.Hour // only the poll at start runs
 	o.Logger = zerolog.New(&logs)
 	r := serving(t, o, th.fakeHerdr)
-	t.Cleanup(release)
 
-	select {
-	case <-swap:
-	case <-time.After(ready):
-		t.Fatal("the daemon pushed no ctx display")
-	}
+	wait()
 	require.NoError(t, os.Remove(th.path))
 	replacement := herdrtest.StartAt(t, th.path, th.serveTeam(th.serve(22)))
 	release()

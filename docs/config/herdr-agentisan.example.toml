@@ -159,7 +159,7 @@ delivery = "typed"
 [groups.precheck]
 workers = 1
 slots = 1
-description = "a pre-Codex adversarial pass on finalized heads"
+description = "challenge the plan or find flaws before review"
 agent = { model = "sonnet" }
 
 [groups.librarian]
@@ -327,12 +327,12 @@ locks = ["/tmp/agentisan-suite-1000.lock", "/tmp/agentisan-suite-1000.slot2.lock
 [projects.agentisan.groups.coder]
 workers = 3
 slots = 5
-description = "write fixes + new code · run their own review loop"
+description = "code, test and refactor until the user merges"
 
 [projects.agentisan.groups.qa]
 workers = 1
 slots = 2
-description = "runs the pre-PR test gates and owns the test-slot queue"
+description = "test the finished change on an independent copy"
 
 # review is the Codex reviewer (ADR-001 A55): read-only, it takes
 # roles/review.md and one PR's inputs from the boss for each review.
@@ -340,7 +340,7 @@ description = "runs the pre-PR test gates and owns the test-slot queue"
 workers = 1
 slots = 1
 
-# research runs codex, [agent.codex]'s command and model (A62).
+# research defaults to codex, [agent.codex]'s command and model (A62).
 [projects.agentisan.groups.research]
 workers = 0
 slots = 1

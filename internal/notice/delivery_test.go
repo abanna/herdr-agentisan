@@ -41,6 +41,8 @@ func TestDeliveryRemembersTheBossAgent(t *testing.T) {
 	bound.Projects[0].Boss[0].Bound = true
 	unread := bossModel("ha-boss", "claude")
 	unread.WorkerRowsUnread = true
+	maybe := bossModel("ha-boss", "claude") // possibly a live worker's (#370)
+	maybe.MaybeWorker = map[string]bool{maybe.Projects[0].Boss[0].Pane.ID: true}
 	rows := []struct {
 		name  string
 		model *team.Model
@@ -55,6 +57,7 @@ func TestDeliveryRemembersTheBossAgent(t *testing.T) {
 		{"the named pane shows claude-x", bossModel("ha-boss", "claude-x"), "claude-x", [3]notice.Delivery{typed, typed, typed}},
 		{"the named pane shows no agent", bossModel("ha-boss", ""), "", [3]notice.Delivery{held, board, typed}},
 		{"a live worker's pane bears the name", bound, "", [3]notice.Delivery{held, board, typed}},
+		{"a pane that may be a worker's bears the name", maybe, "", [3]notice.Delivery{held, board, typed}},
 		{"worker rows unread", unread, "", [3]notice.Delivery{held, board, typed}},
 		{"no pane bears the name", bossModel("", "claude"), "", [3]notice.Delivery{held, board, typed}},
 		{"no model", nil, "", [3]notice.Delivery{held, board, typed}},

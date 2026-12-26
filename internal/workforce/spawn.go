@@ -146,7 +146,7 @@ func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (result SpawnResu
 			return nil, fmt.Errorf("%w: %q is not a group of %s; configured: %s", ErrUnknownGroup, req.Group, st.team.Project, strings.Join(configured(st.profile), ", "))
 		}
 		// Count is compared with what is left, so no count overflows the sum.
-		if occ := st.occupied(req.Group); req.Count > g.Slots-occ {
+		if occ := occupied(st.model, req.Group); req.Count > g.Slots-occ {
 			return nil, fmt.Errorf("%w: %s is capped at %d slots (herdr-agentisan.toml): %d occupied, %d requested", ErrSlotCap, req.Group, g.Slots, occ, req.Count)
 		}
 		ids, err := nextIDs(st.team.Short, req.Group, req.Count, st.taken())
@@ -1032,22 +1032,4 @@ func (s *Service) ready(ctx context.Context, w opened, a herdr.Agent) (bool, err
 		}
 	}
 	return false, nil
-}
-
-// occupied is how many of a type's slots are taken: every pane of the type's
-// group running an agent, recorded or not (a worker started by hand counts),
-// and every pane a live row binds there, whose agent may still be starting.
-func (st state) occupied(typ string) int {
-	n := 0
-	for _, g := range st.model.Groups {
-		if g.Name != typ {
-			continue
-		}
-		for _, w := range g.Workers {
-			if w.Bound || w.Pane.IsAgent() {
-				n++
-			}
-		}
-	}
-	return n
 }

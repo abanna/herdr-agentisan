@@ -1,12 +1,13 @@
 ---
 name: herdr-workforce
 description: >
-  Boss-only. Build out, inspect, resize and rotate the boss's herdr team
-  through the herdr-agentisan plugin's workforce commands (team up, team
-  status, worker spawn, worker retire; herdr-agentisan ADR-001 D7, D11, D12),
-  and coordinate an authorized handoff. Use when the boss is asked to build
-  out its team, check on the team, add or remove workers, act on a worker's
-  context notice, maintain its coordination loop, or hand off its session.
+  Boss-only. Delegate by worker type and keep Claude and Codex about even
+  unless one is low on its weekly limit. Build out, inspect, resize and
+  rotate the boss's herdr team through the herdr-agentisan plugin's
+  workforce commands (team up, team status, worker spawn, worker retire,
+  ADR-001 D7, D11, D12). Use when the boss is asked to build out its team,
+  check on the team, add or remove workers, act on a worker's context
+  notice, maintain its coordination loop, or coordinate an authorized handoff.
   Reports "unavailable" when the installed herdr-agentisan lacks a command.
 allowed-tools: Bash
 ---
@@ -18,6 +19,55 @@ executes the boss's commands and never spawns, retires or replaces an agent on
 its own (ADR-001 D1). The user and herdr can still close panes or rename tabs,
 so read `team status` before you act on the team. Workers never use this
 skill.
+
+## Delegate by worker type
+
+Your session has to last. Leave the long reads, edits and test runs to
+workers. You decide, brief them, judge their reports and talk to the user.
+If you reach for a third file to answer one question, stop and hand it out.
+
+| Type | When to use it | Why |
+| --- | --- | --- |
+| `research` | Before a change, trace a bug, compare two approaches and their sizes, or read a long thread | The answer fits in a short report |
+| `coder` | Give one coder the change, tests, refactoring, cleanup and rehearsals until the user merges it | Two coders on one item can undo each other's work |
+| `precheck` | Ask what breaks the plan before the build, or the change before review | Catch a bad assumption while it is cheap to fix |
+| `qa` | Run the finished change independently on a separate copy | The author may have missed a case |
+| `review` | Give a fresh reader one pull request, read-only | Judge the exact change proposed for merge |
+| `librarian` | Keep docs, issues, the tracker and your records current | Small updates add up in your context |
+| `debugger` | Trace what happened to the team, read-only | The event trail can settle what a pane no longer shows |
+
+At takeover, after each merge and whenever you read `team status`, check
+the queue against each type. Hand out real, authorized work. Leave a type
+empty when it has none. Plan a refactor when findings share a cause, the
+same code keeps changing or a change leaves code unused.
+
+Say what counts as done, what the worker may decide alone, where to report
+and when to stop. Ask for a short report and work from that.
+After spawn succeeds, give the brief by `send --message-id <id>` with a fresh, saved ID. `--task-file` holds JSON routing data the worker never sees.
+
+## Use both providers
+
+Keep Claude and Codex workers about half and half across the team. Use just
+one only when the other is low on its weekly limit, and tell the user why.
+Check `data.weekly` in `team digest --json`. Subtract `used` from 100 for
+the percentage left. A missing reading is unknown.
+Have Codex check Claude's work and Claude check Codex's. Use `precheck` or
+`qa` for a Claude check. For now `review` runs only on Codex and `debugger`
+only on Claude (ADR-001 A62).
+
+Check each worker's `provider`, where recorded, in `team status`.
+`team up` fills seats with each group's default provider. To control the
+mix, use `worker spawn --provider`. Without that flag or a task packet's
+`provider_preference`, spawn takes the same default. One `--count 6` asks
+for six of a kind. For three of each where both are allowed and six slots
+are free, use the same `--group` twice, first with `--count 3 --provider claude`,
+then with `--count 3 --provider codex`. Check the first result before the second.
+
+Take the provider's configured model from `herdr-agentisan.toml`. With
+routing on, use a binding the role allows (`[routing.bindings.<name>]`).
+If unsure, omit `--model`. It never selects the provider (ADR-001 A66).
+Use the strongest allowed model for design, hard logic and adversarial
+checks, a lighter one for records and small changes.
 
 ## Boss continuation contract
 
@@ -83,6 +133,7 @@ The workforce commands are:
 | --- | --- |
 | `team up [--project <p>]` | Fill each group up to its default count from the project profile, counting the workers `team status` lists (a recorded worker counts for its own group, wherever its tab is), and try to open the team's dashboard above you when none is open. Check `data.dashboard_error` even on success |
 | `team status [--project <p>]` | Every worker's group, status, ctx, item, stage and idle time, plus open slots |
+| `team digest --json [--project <p>]` | Read the cached snapshot, including weekly usage when reported |
 | `worker spawn --group <g> [--count <n>] [--model <m>] [--provider <claude-or-codex>] [--effort <level>] [--task-file <path-or->]` | Add workers. An explicit `--provider` and the task packet's preference must agree (else `provider_mismatch`); either wins over the group's default; `--effort` is subject to the configured routing constraints |
 | `worker retire <id> [--after-handoff]` | Close a worker's pane; with `--after-handoff`, once a handoff mark is on it (see [Shrink the team](#shrink-the-team)) |
 
@@ -105,7 +156,7 @@ shell's command-not-found error is not such an object.
 | --- | --- | --- |
 | `ok` true | The daemon ran the command | Act on `data`. Tell the user about any `data.warnings`, such as messages that cannot reach the boss |
 | one of the command's refusal codes below | Refused before anything in the team changed | Act on `error.message` (see Refusals), never by `herdr agent prompt`, whatever it says: fix the command (a verb or flag the build lacks is unavailable), send a `too_large` body by file under the same saved ID ([messaging.md](references/messaging.md#body)), or for `daemon_unavailable` restore plugin and daemon access (the `daemon-restart` action) or tell the user |
-| any other code, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have changed the team, and may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome). `team status` changes nothing: run it again |
+| any other code, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have changed the team, and may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome). You can repeat `team status` and `team digest --json` safely |
 
 The refusal codes, by command:
 
@@ -162,8 +213,8 @@ Matching text never proves delivery. After an unknown outcome of `team up`, `wor
   where your team keeps what waits on the user, if it keeps such a place.
   Then wait for their decision on that group or worker.
 
-`message status`, `team status` and plain `board wait` change nothing. Run them
-again freely. For `board read` and `board wait --skip`, follow
+`message status`, `team status`, `team digest --json` and plain `board wait`
+change nothing. Run them again freely. For `board read` and `board wait --skip`, follow
 [The loop](#the-loop).
 
 ## Refusals
