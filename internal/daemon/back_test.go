@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -570,15 +569,12 @@ func TestBackNeverReachesAReplacement(t *testing.T) {
 				res, err := back(t, dir, h)
 				done <- result{res, err}
 			} else {
-				entered, swapped := make(chan struct{}), make(chan struct{})
-				release := sync.OnceFunc(func() { close(swapped) })
-				t.Cleanup(release)
-				var once sync.Once
+				pause, wait, release := pauseServer(t, tc.during)
+				defer release()
 				h.set(func(f *fakeHerdr) {
 					f.before = func(method string) {
 						if method == tc.during {
-							once.Do(func() { close(entered) })
-							<-swapped
+							pause()
 						}
 					}
 				})
@@ -586,11 +582,7 @@ func TestBackNeverReachesAReplacement(t *testing.T) {
 					res, err := daemon.Back(t.Context(), socketPath(t, dir, h.path))
 					done <- result{res, err}
 				}()
-				select {
-				case <-entered:
-				case <-time.After(ready):
-					t.Fatalf("Back never called %s", tc.during)
-				}
+				wait()
 				replacement = swapIn(t, h)
 				release()
 			}
