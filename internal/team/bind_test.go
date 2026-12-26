@@ -84,8 +84,9 @@ func TestReconcilePlansEachRow(t *testing.T) {
 			rows: []store.Worker{{LogicalID: "a", PaneID: "w14:p1", Status: "active"}},
 			want: []team.Check{{Row: store.Worker{LogicalID: "a", PaneID: "w14:p1", Status: "active"}}},
 		},
-		"nothing to prove while a handoff is pending": {
+		"no shell to prove while a handoff is pending: the poll holds its pane": {
 			rows: []store.Worker{{LogicalID: "a", PaneID: "w14:p1", TerminalID: "term_old", Status: "active", HandoffPending: true}},
+			want: []team.Check{{Row: store.Worker{LogicalID: "a", PaneID: "w14:p1", TerminalID: "term_old", Status: "active", HandoffPending: true}}},
 		},
 		"a lost row is the boss's": {
 			rows: []store.Worker{{LogicalID: "a", PaneID: "w14:p1", TerminalID: "term_old", Status: store.StatusLost}},

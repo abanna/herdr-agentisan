@@ -34,8 +34,7 @@ func (c Check) NeedsShell() bool { return c.Pane != "" && c.Row.ShellPID == 0 }
 
 // Reconcile is the work the poll has on rows in l: one check per live row
 // that moved, has no shell yet, or whose terminal herdr lists nowhere. A row
-// already lost is the boss's and has none; so has a row with nothing to
-// prove while a handoff of it is pending.
+// already lost is the boss's and has none.
 func Reconcile(l Layout, rows []store.Worker) []Check {
 	byTerminal := map[string]herdr.PaneInfo{}
 	byID := map[string]herdr.PaneInfo{}
@@ -67,8 +66,6 @@ func Reconcile(l Layout, rows []store.Worker) []Check {
 		}
 		if r.ShellPID != 0 {
 			c.Candidates = candidates(l, r.LogicalID, byID[r.PaneID], names, held)
-		} else if r.HandoffPending {
-			continue
 		}
 		out = append(out, c)
 	}

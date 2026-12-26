@@ -256,8 +256,10 @@ If the latest poll ties the pane to a worker, even one still starting, or
 cannot rule a worker out, the daemon skips it for typed boss mail and for
 remembering the boss's agent (#264, #370). After herdr renews its terminals,
 in a live handoff or a restart, the daemon proves a worker's pane by the shell
-it recorded earlier. While that check cannot finish, the pane is held. With no
-shell recorded, nothing is held (see the limits).
+it recorded earlier. While that check cannot finish, the pane is held. A worker
+with no shell recorded and no listed terminal holds only its old pane ID, and
+only if the last reconcile could not mark it lost or its handoff was pending.
+Once it is lost, that worker holds no pane (see the limits).
 Ordinary `board` commands there fail with `not_allowed`, `herdr_failed`
 if a lookup fails, or `not_ready` if the poll has no model or cannot rule a
 worker out.
@@ -289,9 +291,19 @@ fails to list panes, workspaces or tabs, the rest wait for a good poll.
   the boss's name, including a lost or retired worker's old session or a
   worker resumed without its mark.
 - The daemon records a worker's shell in a poll after the start. If herdr
-  renews its terminals before that, or the first look failed, mail under the
-  boss's name can reach that worker's pane, even with its row still active
-  and no warning.
+  renews its terminals before that, or the first look failed, the worker is
+  normally marked lost, and mail under the boss's name can reach its pane with
+  no warning.
+- If that worker stays active instead, only its old pane ID is held. If the
+  pane moved and has a new ID, before or during the hold, mail under the
+  boss's name can reach the worker there with no warning.
+- A real boss in a held pane can wait without end, for example behind a
+  pending handoff. Give the name to a boss in its own pane, as above. A worker
+  marked lost or retired, or a handoff that ended, only leads to a fresh check
+  at the next reconcile. None of them guarantees delivery.
+- If herdr's agent list fails right after it renews its terminals, before a
+  pane is first held, a worker there can read the board as the boss until a
+  reconcile succeeds.
 - If another project takes over the short code, its boss gets waiting mail.
 - If the model includes a boss pane in the tab, any session there can read
   through the foreground dashboard as the user. Any unbound pane the model
