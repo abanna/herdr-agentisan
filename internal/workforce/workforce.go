@@ -112,6 +112,9 @@ type Service struct {
 	// Delivery is the daemon's delivery for a team's boss (A74), which the
 	// unnamed-boss warning follows; nil follows the typed path's name rule.
 	Delivery func(project string) notice.Delivery
+	// MaybeWorker reports whether the poll holds a boss's mail because pane
+	// may be a live worker's (#370); nil holds none.
+	MaybeWorker func(pane string) bool
 	// Rotations are the same startup thresholds the daemon uses for notices.
 	Rotations settings.RotationSettings
 	// Now is the clock rows are stamped and idle times read with; nil means

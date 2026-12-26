@@ -258,6 +258,14 @@ func TestBossClaimRechecksUnreadRowsUnderRoute(t *testing.T) {
 	checkBossClaimAfterRoute(t, func(*boardRig) *team.Model { return unreadBossRows("codex") })
 }
 
+func TestBossClaimRechecksAPossibleWorkerUnderRoute(t *testing.T) {
+	checkBossClaimAfterRoute(t, func(*boardRig) *team.Model {
+		m := haModel(bossPane("ha-boss", "codex"))
+		m.MaybeWorker = map[string]bool{"w14:p1": true}
+		return m
+	})
+}
+
 // Run alone so only this poll and claim can appear in the waiting stacks.
 func checkBossClaimAfterRoute(t *testing.T, next func(*boardRig) *team.Model) {
 	t.Helper()

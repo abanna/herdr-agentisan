@@ -53,6 +53,8 @@ type Model struct {
 	Projects []Project
 	// WorkerRowsUnread means the poll could not prove any pane free of a worker.
 	WorkerRowsUnread bool
+	// MaybeWorker holds the ids of the panes that may be a live worker's (#370).
+	MaybeWorker map[string]bool
 }
 
 // Project is one configured project's team.

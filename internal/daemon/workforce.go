@@ -329,6 +329,7 @@ func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleCl
 		Idle:           idle,
 		Starts:         starts,
 		Delivery:       in.delivery,
+		MaybeWorker:    in.maybeWorker,
 		Now:            o.Now,
 		StartTime:      o.Hooks.StartTime,
 		Preflight:      o.Hooks.Preflight,

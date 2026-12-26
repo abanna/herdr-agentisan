@@ -2,6 +2,7 @@ package report_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"runtime"
 	"strconv"
@@ -388,6 +389,10 @@ func TestProcStatUnreadableFile(t *testing.T) {
 
 	_, err := report.ProcStat(os.DirFS(dir))(300)
 	require.ErrorIs(t, err, report.ErrProcStat)
+	// The team poll tells the two apart (#370).
+	require.NotErrorIs(t, err, fs.ErrNotExist, "unreadable is not gone")
+	_, err = report.ProcStat(os.DirFS(dir))(301)
+	require.ErrorIs(t, err, fs.ErrNotExist, "a process that is gone")
 }
 
 // TestSystemReadersCoverLinuxAndDarwin: Linux reads its process table from

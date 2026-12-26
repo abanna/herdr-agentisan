@@ -513,14 +513,25 @@ func TestPlaceBoardCaller(t *testing.T) {
 	_, err = daemon.PlaceBoardCaller(view, placeHerdr(t, true), boardStat, uid)(t.Context(), me(101))
 	require.ErrorIs(t, err, daemon.ErrCannotPlace, "herdr failing is not a refusal of the caller")
 
-	model.WorkerRowsUnread = true
-	_, err = place(t.Context(), me(101))
-	require.ErrorIs(t, err, daemon.ErrNotReady, "an unread binding cannot grant boss access")
-	for _, pid := range []int{200, 700} {
-		got, err := place(t.Context(), me(pid))
-		require.NoError(t, err)
-		assert.Equal(t, store.ReaderUser, got.Reader)
+	for name, unproven := range map[string]func(){
+		"the rows are unread": func() { model.WorkerRowsUnread, model.MaybeWorker = true, nil },
+		"the panes may be a worker's (#370)": func() {
+			model.WorkerRowsUnread, model.MaybeWorker = false, map[string]bool{"w1:pB": true, "w1:pS": true}
+		},
+	} {
+		unproven()
+		_, err = place(t.Context(), me(101))
+		require.ErrorIs(t, err, daemon.ErrNotReady, "%s: no boss access", name)
+		for _, pid := range []int{200, 700} {
+			got, err := place(t.Context(), me(pid))
+			require.NoError(t, err, name)
+			assert.Equal(t, store.ReaderUser, got.Reader, name)
+		}
 	}
+	model.WorkerRowsUnread, model.MaybeWorker = false, map[string]bool{"w1:pS": true}
+	got, err := place(t.Context(), me(101))
+	require.NoError(t, err, "another pane's mark")
+	assert.Equal(t, theBoss, got)
 }
 
 // Start each call only after placing its predecessor, so pane order is fixed.
