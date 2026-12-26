@@ -334,3 +334,12 @@ func reversed(l team.Layout) team.Layout {
 	slices.Reverse(out.Tabs)
 	return out
 }
+
+// Matching strings alone cannot vouch for a worker without a row.
+func TestNamedForRequiresABinding(t *testing.T) {
+	t.Parallel()
+	w := team.Worker{ID: "w14:p3", Pane: team.Pane{ID: "w14:p3", Name: "w14:p3"}}
+	assert.False(t, w.NamedFor(w.ID))
+	w.Bound = true
+	assert.True(t, w.NamedFor(w.ID))
+}

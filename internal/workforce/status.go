@@ -105,7 +105,7 @@ type StatusResult struct {
 	Boss       []Member      `json:"boss"`
 	// Unbound are the team's live rows no pane is bound to, by id.
 	Unbound []UnboundWorker `json:"unbound"`
-	// Warnings describe held boss mail or refused board access on a worker's pane.
+	// Warnings describe name mismatches, held boss mail or refused board access.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -138,6 +138,7 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 		pr = m.Projects[i]
 	}
 	out := StatusResult{Project: t.Project, Layout: t.Layout, Workspaces: slices.Clone(pr.Workspaces), Groups: []GroupStatus{}, Boss: []Member{}, Unbound: unbound(t.Project, l, rows), Warnings: s.bossUnnamed(ctx, t, pr)}
+	out.Warnings = append(out.Warnings, l.workerNameWarnings(rows, t.Project, nil)...)
 	if out.Workspaces == nil {
 		out.Workspaces = []string{}
 	}

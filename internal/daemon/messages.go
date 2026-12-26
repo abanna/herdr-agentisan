@@ -312,7 +312,7 @@ func targetOf(m team.Model, bosses map[string]string, to store.Address) (target,
 		for _, p := range m.Projects {
 			for _, g := range p.Groups {
 				for _, w := range g.Workers {
-					if w.Bound && w.ID == to.ID && w.Pane.Name == to.ID {
+					if w.NamedFor(to.ID) {
 						return to.ID, ""
 					}
 				}

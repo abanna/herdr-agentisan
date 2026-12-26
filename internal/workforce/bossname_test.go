@@ -310,7 +310,8 @@ func TestBossCommandsWarnOnceOrNotAtAll(t *testing.T) {
 // while a live worker's row binds the pane that bears its name, so status
 // and send name the pane, the worker and the count. Where the mail is posted
 // they say that the boss cannot read there, with no count. A boss that
-// has the name on a pane of its own warns of nothing.
+// has the name on a pane of its own needs no boss warning. Status also
+// warns separately when the bound worker lacks its own name.
 func TestTheBosssNameOnALiveWorkersPaneIsWarned(t *testing.T) {
 	t.Parallel()
 	const want = "ha-boss is on pane %s, which belongs to the live worker ha-coder-7, so nothing reaches the boss: %s. Remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name."
@@ -349,10 +350,12 @@ func TestTheBosssNameOnALiveWorkersPaneIsWarned(t *testing.T) {
 				require.NoError(t, err)
 				status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
 				require.NoError(t, err)
-				got, has := warningsOf(t, status)
-				sentWarnings, sentHas := warningsOf(t, sent)
-				assert.Equal(t, has, sentHas)
-				assert.Equal(t, got, sentWarnings)
+				got, has := warningsOf(t, sent)
+				all := got
+				if !tc.lost {
+					all = append(all, fmt.Sprintf(workerWait, "ha-coder-7"))
+				}
+				checkWarnings(t, status, all...)
 				if !tc.warns {
 					assert.False(t, has, "warnings: %v", got)
 					continue

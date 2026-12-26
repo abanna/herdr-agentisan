@@ -596,6 +596,13 @@ func TestDispatcherWaitsOutAnAmbiguousBossName(t *testing.T) {
 func TestDispatcherHoldsAnUnprovenTarget(t *testing.T) {
 	t.Parallel()
 
+	wrongPane := func(_ *testing.T, th *teamHerdr, _ string) {
+		th.mu.Lock()
+		th.tabs = append(th.tabs, map[string]any{"tab_id": "w14:t3", "workspace_id": "w14", "label": "ha-coder-2"})
+		th.panes = append(th.panes, map[string]any{"pane_id": "w14:p3", "terminal_id": "term_w14:p3", "workspace_id": "w14", "tab_id": "w14:t3", "agent": "claude", "agent_status": "idle"})
+		th.mu.Unlock()
+		th.setAgents(named("w14:p1", "ha-boss"), named("w14:p3", "ha-coder-1"))
+	}
 	tests := map[string]struct {
 		to    store.Address
 		setup func(t *testing.T, th *teamHerdr, dir string)
@@ -612,12 +619,10 @@ func TestDispatcherHoldsAnUnprovenTarget(t *testing.T) {
 			defer th.mu.Unlock()
 			th.agentsErr = true
 		}},
-		"the worker's name on a pane its row does not bind": {to: coder, setup: func(_ *testing.T, th *teamHerdr, _ string) {
-			th.mu.Lock()
-			th.tabs = append(th.tabs, map[string]any{"tab_id": "w14:t3", "workspace_id": "w14", "label": "ha-coder-2"})
-			th.panes = append(th.panes, map[string]any{"pane_id": "w14:p3", "terminal_id": "term_w14:p3", "workspace_id": "w14", "tab_id": "w14:t3", "agent": "claude", "agent_status": "idle"})
-			th.mu.Unlock()
-			th.setAgents(named("w14:p1", "ha-boss"), named("w14:p3", "ha-coder-1"))
+		"the worker's name on an unbound pane": {to: coder, setup: wrongPane},
+		"the worker's name on another worker's pane": {to: coder, setup: func(t *testing.T, th *teamHerdr, dir string) {
+			wrongPane(t, th, dir)
+			seedRow(t, dir, th, "ha-coder-2", "w14:p3", "term_w14:p3", 0, 0)
 		}},
 		"the worker's name on the boss's pane": {to: coder, setup: func(_ *testing.T, th *teamHerdr, _ string) {
 			th.setAgents(named("w14:p1", "ha-coder-1"))

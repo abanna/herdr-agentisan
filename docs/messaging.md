@@ -26,6 +26,19 @@ BODY
 The command prints one JSON object, such as
 `{"ok":true,"data":{"id":"<ulid>","state":"queued","to":{"kind":"boss","id":"ha-boss"},"from":{"kind":"worker","id":"ha-coder-1"}}}`.
 `to` and `from` say whom the daemon took the message to be to and from.
+
+If the agent on an active worker's current pane loses the worker's name,
+`send` still queues the message.
+Both `send` to that worker and `team status` explain the delay in `warnings`.
+During a handoff, let the acknowledgement transfer the name. Check status
+again if the handoff just finished. After a move or restart, check again
+that the session is still unnamed.
+If the agent is unnamed and the name is free, you may see
+`herdr agent rename <pane> <id>` with the worker's ID filled in. Check
+that the current session belongs to that worker and the name is still
+free before replacing `<pane>` with its current pane ID. Renaming the
+wrong session can give it the worker's mail.
+
 When the daemon warns that mail is waiting for the boss, `warnings` includes
 the count (#216). If only a worker's pane in the boss tab bears the
 boss's name, the warning names the pane and worker, even for posted mail
@@ -34,7 +47,7 @@ If the boss tab has an unbound agent but no pane there bears the name,
 the warning gives `herdr agent rename <the boss's pane> <boss>` and leaves
 the choice to you. If herdr sees no agent on a held board boss's named pane, the
 warning gives no command. A shell alone or workers without the boss's name
-draw no warning. A refusal exits 1:
+draw no boss warning. A refusal exits 1:
 
 | Code | Why |
 | --- | --- |
@@ -248,8 +261,9 @@ A real boss in a worker's pane faces the same limits. Mail waits unless
 the team uses the board and the daemon remembers Claude. Then mail still
 posts. In the boss tab, `team status` and `send` to the boss name the worker
 and pane, with a count for waiting mail or an access warning for posted mail.
-If the worker is in its own tab and the boss is unnamed, you get only the
-general rename advice for waiting mail and no warning for posted mail.
+If the worker is in its own tab and the boss is unnamed, the boss warning
+gives general rename advice for waiting mail and stays silent for posted
+mail. A warning about the worker's own name is separate.
 
 **Remove the boss's name from the old pane first.** Start the boss in its
 own pane in the same boss tab and give that pane the name.
