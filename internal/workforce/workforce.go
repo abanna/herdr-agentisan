@@ -708,8 +708,8 @@ func (s *Service) checkDelivery(t settings.Team, r *CheckRow, file, restart stri
 	case mode == "board":
 		r.State, r.Impact, r.Next = fine, "", "Run herdr-agentisan board wait in the background, then herdr-agentisan board read. "+
 			"To test the wake-up hooks by hand, have the boss stop any board wait (it would wake the boss without them), end a turn "+
-			"and sit idle. Run herdr-agentisan send "+boss+" 'wake-up test' in another herdr pane. The boss should start a turn by "+
-			"itself within about 10 seconds and mention the unread post. If send answers queued and no turn starts, the hooks are "+
+			"and sit idle. Run herdr-agentisan send "+boss+" 'wake-up test' in a herdr pane of another tab. The boss should start "+
+			"a turn by itself within about 10 seconds and mention the unread post. If send answers queued and no turn starts, the hooks are "+
 			"not set up or not running: https://github.com/abanna/herdr-agentisan#report-item-and-stage-from-every-turn"
 	case mode == "typed" && provider == notice.ClaudeAgent:
 		r.State, r.Impact = missing, "Typed mail can answer an open form"

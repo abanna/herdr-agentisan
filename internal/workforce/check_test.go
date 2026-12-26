@@ -316,6 +316,7 @@ func TestCheckBoardDeliveryPrintsTheWakeHandTest(t *testing.T) {
 	assert.Empty(t, row.Impact)
 	assert.Contains(t, row.Next, "stop any board wait")
 	assert.Contains(t, row.Next, post)
+	assert.Contains(t, row.Next, "in a herdr pane of another tab")
 	assert.Contains(t, row.Next, "start a turn by itself")
 	assert.Contains(t, row.Next, "https://github.com/abanna/herdr-agentisan#report-item-and-stage-from-every-turn")
 
