@@ -136,3 +136,25 @@ func TestStatusReadsWeeklyLimits(t *testing.T) {
 	require.Contains(t, line, "Codex 5% (stale, 180s ago)")
 	require.Contains(t, line, "Suggest Claude next because Codex has 5% or less left")
 }
+
+func TestStatusKeepsWeeklyLimitsAfterWorkspaceRename(t *testing.T) {
+	t.Parallel()
+	th, dir := newTeamHerdr(t), shortDir(t)
+	withTeam(th)
+	seedRow(t, dir, th, "ha-coder-1", "w14:p2", "term_w14:p2", 0, 0)
+	o := teamOpts(t, dir, th, workforceConfig(t))
+	o.Now = (&clock{now: time.Unix(4000000001, 0)}).Now
+	reportLimits(th, "w14:p1", "- 100@4000010000")
+	th.setPane("w14:p2", "agent", "codex")
+	th.setToken("w14:p2", "codex_week", "10@4000010000@4000000000000")
+	ctxRun(t, o, &lockedLog{})
+	require.Len(t, weeks(t, th, dir, "ha"), 2)
+
+	th.relabel("w14", "away")
+	polled(t, th.srv, 2)
+	got := haStatus(t, socketPath(t, dir, th.path))
+	require.Empty(t, got.Workspaces)
+	require.Contains(t, got.ProviderAdvice, "Workers — Claude 0, Codex 1, unknown 0")
+	require.Contains(t, got.ProviderAdvice, "Claude 0% (1s ago), Codex 90% (1s ago)")
+	require.Contains(t, got.ProviderAdvice, "Suggest Codex next because Claude has 5% or less left")
+}

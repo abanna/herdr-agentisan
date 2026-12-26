@@ -294,6 +294,9 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	started := tp.models.started(o.Hooks.StartedAt)
 	team.GateCtx(&m, started)
 	weekly := tp.weeks(seats, started, now)
+	tp.cache.mu.Lock()
+	tp.cache.weeks = weekly
+	tp.cache.mu.Unlock()
 	tp.starts.Observe(m, started)
 	// A pane's rest is pane.list's status, so a failed agent list does not
 	// stop the idle clock, nor the notices of a status change.
