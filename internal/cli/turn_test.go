@@ -119,7 +119,9 @@ func TestReportTurnIgnoresPermissionMode(t *testing.T) {
 
 // TestClaudeHookSnippetRunsReportTurn keeps the documented Claude hooks
 // (sample and README) runnable: both turn edges run the real `report turn`
-// command, asynchronously, under a timeout.
+// command, asynchronously, under a timeout, and a session's start and a turn's
+// end the real `board wait --wake`, as a hook that may wake Claude, for longer
+// than the 600 s Claude Code ends one at by default (A90).
 func TestClaudeHookSnippetRunsReportTurn(t *testing.T) {
 	t.Parallel()
 	sample, err := os.ReadFile(filepath.Join("..", "..", "docs", "config", "claude-hooks.example.json"))
@@ -130,12 +132,14 @@ func TestClaudeHookSnippetRunsReportTurn(t *testing.T) {
 		Command string `json:"command"`
 		Timeout int    `json:"timeout"`
 		Async   bool   `json:"async"`
+		Rewake  bool   `json:"asyncRewake"`
 	}
 	type group struct {
 		Hooks []handler `json:"hooks"`
 	}
 	var cfg struct {
 		Hooks struct {
+			SessionStart     []group `json:"SessionStart"`
 			UserPromptSubmit []group `json:"UserPromptSubmit"`
 			Stop             []group `json:"Stop"`
 		} `json:"hooks"`
@@ -146,15 +150,22 @@ func TestClaudeHookSnippetRunsReportTurn(t *testing.T) {
 
 	for event, groups := range map[string][]group{"UserPromptSubmit": cfg.Hooks.UserPromptSubmit, "Stop": cfg.Hooks.Stop} {
 		require.Len(t, groups, 1, event)
-		require.Len(t, groups[0].Hooks, 1, event)
+		require.NotEmpty(t, groups[0].Hooks, event)
 		h := groups[0].Hooks[0]
 		assert.Equal(t, handler{Type: "command", Command: "herdr-agentisan report turn", Timeout: h.Timeout, Async: true}, h,
 			"%s: async, so no stdout reaches Claude's prompt and herdr's latency stays out of the turn", event)
 		assert.Positive(t, h.Timeout, event)
 	}
+	wake := []handler{{Type: "command", Command: "herdr-agentisan board wait --wake", Timeout: 7 * 24 * 60 * 60, Rewake: true}}
+	assert.Equal(t, []group{{Hooks: wake}}, cfg.Hooks.SessionStart)
+	assert.Equal(t, wake, cfg.Hooks.Stop[0].Hooks[1:])
+	assert.Len(t, cfg.Hooks.UserPromptSubmit[0].Hooks, 1)
 	sub, _, err := cli.Root().Find([]string{"report", "turn"})
 	require.NoError(t, err)
 	assert.Equal(t, "turn", sub.Name())
+	sub, _, err = cli.Root().Find([]string{"board", "wait"})
+	require.NoError(t, err)
+	assert.NotNil(t, sub.Flags().Lookup("wake"))
 
 	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	require.NoError(t, err)

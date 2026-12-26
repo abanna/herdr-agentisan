@@ -23,15 +23,25 @@ func withHooks(args ...string) []string { return append(args, "--settings", work
 func withHooksAny(args ...any) []any { return append(args, "--settings", workforce.TurnHooks) }
 
 // TestTurnHooksAreTheSamples: the --settings a Claude worker starts with is
-// the sample's two hooks, value for value, so Claude Code runs a handler the
-// user installed from the sample only once (A42).
+// the sample's two `report turn` hooks, value for value, so Claude Code runs a
+// handler the user installed from the sample only once (A42). The sample's
+// wake hooks are a boss's: no worker is started with one (A90).
 func TestTurnHooksAreTheSamples(t *testing.T) {
 	t.Parallel()
 	sample, err := os.ReadFile(filepath.Join("..", "..", "docs", "config", "claude-hooks.example.json"))
 	require.NoError(t, err)
-	var want, got any
+	type group struct {
+		Hooks []map[string]any `json:"hooks"`
+	}
+	var want, got struct {
+		Hooks map[string][]group `json:"hooks"`
+	}
 	require.NoError(t, json.Unmarshal(sample, &want))
 	require.NoError(t, json.Unmarshal([]byte(workforce.TurnHooks), &got))
+	require.Len(t, want.Hooks["Stop"], 1)
+	require.Len(t, want.Hooks["Stop"][0].Hooks, 2)
+	want.Hooks["Stop"][0].Hooks = want.Hooks["Stop"][0].Hooks[:1]
+	delete(want.Hooks, "SessionStart")
 	assert.Equal(t, want, got)
 }
 
@@ -101,8 +111,8 @@ func checkout(t *testing.T) debugger.Launch {
 }
 
 // TestClaudePluginHooksAreTheSample: the plugin a worker with its own
-// --settings loads has a manifest that names it, and exactly the sample's two
-// hooks, value for value (#239).
+// --settings loads has a manifest that names it, and exactly the sample's
+// hooks, value for value (#239); its wake hooks are silent in a worker (A90).
 func TestClaudePluginHooksAreTheSample(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(checkout(t).Root, "claude-plugin")

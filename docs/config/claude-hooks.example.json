@@ -12,6 +12,18 @@
         ]
       }
     ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "herdr-agentisan board wait --wake",
+            "timeout": 604800,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
@@ -20,6 +32,12 @@
             "command": "herdr-agentisan report turn",
             "timeout": 10,
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "herdr-agentisan board wait --wake",
+            "timeout": 604800,
+            "asyncRewake": true
           }
         ]
       }

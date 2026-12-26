@@ -313,7 +313,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		svc.Weekly = snapshots.weekly
 		ops = workforceOps(svc, ready, o.queued(in), o.marked)
 		maps.Copy(ops, o.noticeOps(in, mutes))
-		maps.Copy(ops, o.newBoardOps(st, in.view))
+		maps.Copy(ops, o.newBoardOps(st, in.view, in.delivery))
 	}
 	opsCtx, stopOps := context.WithCancel(ctx)
 	srv, err := listen(opsCtx, paths.Socket, o.health(ctx, st, in, HealthInfo{

@@ -84,6 +84,7 @@ func run() int {
 	if err := fang.Execute(ctx, cli.Root(),
 		fang.WithVersion(config.Version),
 		fang.WithCommit(config.Commit),
+		fang.WithErrorHandler(cli.PrintError),
 	); err != nil {
 		return cli.ExitCode(err)
 	}

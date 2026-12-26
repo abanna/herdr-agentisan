@@ -217,6 +217,11 @@ A project's boss has one active wait across all its panes. Starting another
 ends the earlier wait with `superseded`. Each dashboard pane and each
 other project's boss keep their own waits.
 
+With the wake hooks installed (README, "The team board"), `board wait --wake`
+waits for a Claude boss, one for each session, behind the boss's own wait:
+neither ends the other. Any wait ends when its command is killed or its client
+closes its sending side (`daemon_gone`).
+
 A boss can skip CI passes and approvals while waiting for other posts.
 
 ```sh

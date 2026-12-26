@@ -1,5 +1,5 @@
 {
   "name": "herdr-agentisan",
-  "description": "Reports a herdr worker's item and stage at the edges of its turns",
-  "version": "0.1.0"
+  "description": "Reports an agent's item and stage at the edges of its turns, and wakes a boss when posts wait on its board",
+  "version": "0.2.0"
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -144,6 +145,10 @@ type BoardWaitRequest struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 	// Skip filters from the boss mark, including an explicit empty list.
 	Skip *[]string `json:"skip,omitempty"`
+	// Wake is the Claude session whose hook asks (A90): its wait stands
+	// behind the boss's own. After is then the newest post the session needs
+	// no more reminder of, nil as it starts, to be told of every unread post.
+	Wake string `json:"wake,omitempty"`
 }
 
 // boardCaller is where a board op's caller runs: the team whose board it
@@ -152,6 +157,8 @@ type boardCaller struct {
 	Project string
 	Reader  string
 	Pane    string
+	// Session is only a wait's key: the Claude session whose hook waits (A90).
+	Session string
 }
 
 // placer places a board op's caller.
@@ -161,16 +168,16 @@ type placer func(ctx context.Context, p Peer) (boardCaller, error)
 type board struct {
 	st    *store.Store
 	place placer
-	waits sync.Map // boardCaller (boss by project, dashboard by pane) to chan struct{}
+	waits sync.Map // boardCaller (boss by project and hook, dashboard by pane) to chan struct{}, closed as the wait leaves
+	told  sync.Map // project to the newest seq its boss's own wait answered with (A90)
+	// delivery is how project's boss gets its mail (A74), for a hook's wait.
+	delivery func(project string) notice.Delivery
 }
 
 // newBoard serves the board ops on st, each caller placed with place.
 func newBoard(st *store.Store, place placer) *board {
 	return &board{st: st, place: place}
 }
-
-// boardOps are the board ops on st, each caller placed with place.
-func boardOps(st *store.Store, place placer) map[string]op { return newBoard(st, place).ops() }
 
 func (b *board) ops() map[string]op {
 	ops := map[string]op{
@@ -210,6 +217,7 @@ func (b *board) ops() map[string]op {
 	for name, o := range ops {
 		o.budget = opBudgets[name]
 		o.code = boardCode
+		o.attended = name == OpBoardWait
 		ops[name] = o
 	}
 	return ops
@@ -306,19 +314,38 @@ func (b *board) state(ctx context.Context, who boardCaller) (BoardStateResult, e
 	return BoardStateResult{Project: who.Project, Reader: who.Reader, Mark: st.Mark, Newest: st.Newest, Unread: st.Unread}, nil
 }
 
+// placeWait places a wait's caller, a hook's only as a boss whose mail is
+// posted on the board: a typed one's is ErrNotAllowed, and one whose agent
+// the daemon has not seen yet ErrNotReady (A74, A90).
+func (b *board) placeWait(ctx context.Context, hook bool) (boardCaller, error) {
+	who, err := b.place(ctx, peerFrom(ctx))
+	if err != nil || !hook {
+		return who, err
+	}
+	switch mode := b.delivery(who.Project); {
+	case who.Reader != store.ReaderBoss || mode == notice.DeliverTyped:
+		return who, ErrNotAllowed
+	case mode == notice.DeliverHeld:
+		return who, ErrNotReady
+	}
+	return who, nil
+}
+
 // wait answers once a post past req.After is on the caller's board, at
 // once if one is there already, or once req's timeout passes, counted from
 // the op's start, so a slow placement still ends inside the op's budget. A
 // later wait for the same boss or dashboard ends it (ErrSuperseded), and so does the
 // daemon stopping (ErrStopping): the server closes only once every op
-// answered.
+// answered. A hook's (Wake) has a place of its own for each session: it
+// stands behind the boss's own wait, looks again once that ended, and answers
+// only for posts neither was told of, its caller placed again (A90).
 func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResult, error) {
 	switch {
 	case req.Timeout < 0 || req.Timeout > MaxBoardWait:
 		return BoardStateResult{}, fmt.Errorf("%w: a timeout of %s: want up to %s", workforce.ErrBadRequest, req.Timeout, MaxBoardWait)
 	case req.After != nil && *req.After < 0:
 		return BoardStateResult{}, fmt.Errorf("%w: after %d", workforce.ErrBadRequest, *req.After)
-	case req.Skip != nil && (req.After != nil || !notice.ValidSkip(*req.Skip)):
+	case req.Skip != nil && (req.After != nil || req.Wake != "" || !notice.ValidSkip(*req.Skip)):
 		return BoardStateResult{}, fmt.Errorf("%w: skip requires distinct routine kinds and no after", workforce.ErrBadRequest)
 	}
 	timeout := req.Timeout
@@ -327,7 +354,7 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	who, err := b.place(ctx, peerFrom(ctx))
+	who, err := b.placeWait(ctx, req.Wake != "")
 	if err != nil {
 		return BoardStateResult{}, err
 	}
@@ -336,17 +363,24 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 	}
 	key := boardCaller{Reader: who.Reader, Pane: who.Pane}
 	if who.Reader == store.ReaderBoss {
-		key = boardCaller{Reader: who.Reader, Project: who.Project}
+		key = boardCaller{Reader: who.Reader, Project: who.Project, Session: req.Wake}
 	}
 	gone := make(chan struct{})
 	if old, ok := b.waits.Swap(key, gone); ok {
 		close(old.(chan struct{}))
 	}
-	defer b.waits.CompareAndDelete(key, gone)
+	defer func() {
+		if b.waits.CompareAndDelete(key, gone) {
+			close(gone)
+		}
+	}()
 	if req.Skip != nil {
 		res, err := b.filtered(ctx, who, *req.Skip, gone, timer.C)
 		if ctx.Err() != nil {
 			return BoardStateResult{}, ErrStopping
+		}
+		if res.Through > 0 {
+			b.told.Store(who.Project, res.Through)
 		}
 		return res, err
 	}
@@ -364,10 +398,33 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		if req.After != nil {
 			after = *req.After
 		}
+		if req.Wake != "" {
+			// An own wait stores what it told before it leaves, so it is
+			// looked for first.
+			own, waits := b.waits.Load(boardCaller{Reader: who.Reader, Project: who.Project})
+			switch {
+			case waits:
+				changed, after = own.(chan struct{}), st.Newest
+			case req.After != nil:
+				told, _ := b.told.LoadOrStore(who.Project, int64(0))
+				after = max(after, st.Mark, told.(int64))
+			}
+			req.After = cmp.Or(req.After, new(int64))
+		}
 		if current, _ := b.waits.Load(key); current != gone {
 			return BoardStateResult{}, ErrSuperseded
 		}
 		if st.Newest > after {
+			if req.Wake != "" {
+				now, err := b.placeWait(ctx, true)
+				if err == nil && now != who {
+					err = ErrNotReady // its pane is another now: the hook asks again
+				}
+				return st, err
+			}
+			if who.Reader == store.ReaderBoss {
+				b.told.Store(who.Project, st.Newest)
+			}
 			return st, nil
 		}
 		select {
@@ -391,10 +448,13 @@ type paneProber interface {
 
 // newBoardOps are the board ops on st, each caller placed in the team
 // poll's last model (view) by its processes, as herdr's client and the
-// OS's process table tell them (A60).
-func (o Options) newBoardOps(st *store.Store, view func() (*team.Model, map[string]string)) map[string]op {
+// OS's process table tell them (A60). delivery is how a team's boss gets its
+// mail.
+func (o Options) newBoardOps(st *store.Store, view func() (*team.Model, map[string]string), delivery func(string) notice.Delivery) map[string]op {
 	c, _ := o.Herdr.(herdr.Client)
-	return boardOps(st, placeBoardCaller(view, c, report.SystemStat(), os.Getuid()))
+	b := newBoard(st, placeBoardCaller(view, c, report.SystemStat(), os.Getuid()))
+	b.delivery = delivery
+	return b.ops()
 }
 
 // placeBoardCaller places a caller (A60): in a team's boss place, for a tabs
