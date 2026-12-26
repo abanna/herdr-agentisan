@@ -100,6 +100,7 @@ func renderDigest(cmd *cobra.Command, data json.RawMessage, project, attempt str
 		return "", fmt.Errorf("read-in configuration: %w", err)
 	}
 	r := bossshift.ReadIn{Project: project, Attempt: attempt, Rules: rules, Progress: progress}
+	r.Short, r.ShortLimit = dashboard.ShortReadInDigest(s)
 	text, err := r.Format(s.Team, dashboard.ReadInDigest(s, time.Now()))
 	if err != nil {
 		return "", fmt.Errorf("read-in: %w", err)

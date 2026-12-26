@@ -680,7 +680,7 @@ drives them.
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `team digest --board` | Uses herdr to place the caller, then previews the reader's mark, newest seq, unread count and up to ten unread posts (oldest first) with the count left, followed by that team's cached digest. No mark moves. Use `board read` to consume posts. Workers are refused. Incompatible with `--project`, `--read-in` and `--json` |
-| `team digest --project P --read-in ID` | Adds each seat's pane and model, the team's rules and the handoff for shift ID. Text only, up to 25,000 UTF-8 bytes including the size line |
+| `team digest --project P --read-in ID` | Adds the team's rules and the handoff for shift ID, with each seat's pane and model when the full digest fits. Text only, up to 25,000 UTF-8 bytes including the size line |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |
 | `worker retire <id> [--after-handoff]` | Closes a worker's pane, by logical id or pane id; with the flag, once its handoff is written. Refused (`handoff_pending`) while the worker is being replaced, and (`pane_changed`) while a herdr live handoff the team poll has not re-keyed yet leaves the worker running on a renewed terminal: retry after the poll's next pass, and with the flag the worker must run `handoff ready` again first; `herdr_failed` when herdr cannot be reached to tell. Retiring the replacement's pane abandons that rotation and answers `handoff_failed` with the worker's id (ADR-001 A33) |
 | `handoff ready [<id>] [--clear]` | Marks a worker ready to be replaced, once it has written its handoff: the daemon sets the `handoff` token on its agent pane, by logical id, tab label or pane id, or this pane with none; `--clear` takes it off (ADR-001 A33) |
@@ -735,9 +735,13 @@ After the required headers, neither the rules nor the current handoff may
 contain a line starting with `project:` or `attempt:` followed by a space.
 Missing settings are marked inline. A missing configured file is named
 on the first line, counted with the state. The byte limit places no time
-limit on a stalled filesystem. Invalid inputs or overflow
-return a JSON error without a partial block. The digest's 120-character
-cut leaves the added lines intact. A seat's model may come from its launch
+limit on a stalled filesystem. When the full block exceeds
+25,000 bytes, counts replace the PR and seat details, including panes and
+models. Even on an empty team the complete sections must leave room for
+the largest such summary, so a change of seats or PRs cannot break a
+checked handoff. Invalid inputs or insufficient room return a JSON error
+without a partial block. The digest's 120-character cut leaves the added
+lines intact. A seat's model may come from its launch
 when a current report is unavailable. See [Boss shift](roles/boss-shift.md).
 
 Each command resolves the project's profile with its repo's committed
