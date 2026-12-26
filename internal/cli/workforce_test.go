@@ -80,6 +80,7 @@ func flagOn(f string) *regexp.Regexp {
 func TestWorkforceHelpMeetsTheWrapper(t *testing.T) {
 	t.Parallel()
 	tests := map[string][]string{
+		"team check":    {"--project", "--state-dir"},
 		"team status":   {"--project", "--state-dir"},
 		"team up":       {"--project", "--state-dir"},
 		"worker spawn":  {"--group", "--count", "--model", "--effort", "--task-file", "--provider", "--project", "--state-dir"},
@@ -127,6 +128,9 @@ func TestWorkforceCommandsAlwaysAnswerInJSON(t *testing.T) {
 		env  map[string]string
 		code string
 	}{
+		"check needs project":        {args: []string{"team", "check"}, code: "bad_request"},
+		"blank project":              {args: []string{"team", "check", "--project", " "}, code: "bad_request"},
+		"check takes no args":        {args: []string{"team", "check", "--project", "ha", "extra"}, code: "bad_request"},
 		"an unknown flag":            {args: []string{"team", "status", "--bogus"}, code: "bad_request"},
 		"a flag with no value":       {args: []string{"team", "status", "--project"}, code: "bad_request"},
 		"an argument to team status": {args: []string{"team", "status", "now"}, code: "bad_request"},
@@ -253,6 +257,10 @@ func TestWorkforceCommandsAskTheDaemon(t *testing.T) {
 		pane  string
 		herdr herdrtest.Handler
 	}{
+		"team check needs no caller and returns findings": {
+			args: []string{"team", "check", "--project", "ha"}, reply: ok, pane: "w14:p1", herdr: failing,
+			sent: `{"v":1,"op":"team.check","args":{"project":"ha"}}`, want: ok,
+		},
 		"team status, the caller's team": {
 			args: []string{"team", "status"}, reply: ok, pane: "w14:p1",
 			sent: `{"v":1,"op":"team.status","args":{"caller_pane":"w14:p1"}}`, want: ok,

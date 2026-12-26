@@ -46,6 +46,7 @@ func TestACallerOnTheSharedAppServer(t *testing.T) {
 		"handoff ready, the starting TUI gone": {args: []string{"handoff", "ready"}, lineage: appServerAlone},
 		"handoff ack, the starting TUI gone":   {args: []string{"handoff", "ack"}, lineage: appServerAlone},
 		"handoff ack, its own":                 {args: []string{"handoff", "ack"}, lineage: own, sent: `{"v":1,"op":"handoff.ack","args":{"caller_pane":"w14:p1"}}`},
+		"team check":                           {args: []string{"team", "check", "--project", "ha"}, lineage: shared, sent: `{"v":1,"op":"team.check","args":{"project":"ha"}}`},
 		"team status":                          {args: []string{"team", "status"}, lineage: shared, sent: `{"v":1,"op":"team.status","args":{}}`},
 		"send, the pane's own Codex":           {args: []string{"send", "boss", "hi"}, lineage: own, workerReads: 1, sent: `{"v":1,"op":"send","args":{"to":"boss","body":"hi","caller_pane":"w14:p1","worker":"ha-coder-1"}}`},
 		"handoff ready, its own":               {args: []string{"handoff", "ready"}, lineage: own, workerReads: 1, sent: `{"v":1,"op":"handoff.ready","args":{"caller_pane":"w14:p1","worker":"ha-coder-1"}}`},

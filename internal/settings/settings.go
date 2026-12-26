@@ -205,6 +205,8 @@ type LoadOptions struct {
 	Set []string
 	// LookupEnv reads HOME for ~ expansion; nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
+	// InspectedRepo optionally receives the verified directory before repo file and bundle checks.
+	InspectedRepo *string
 	// Stat checks the repo and its Agentisan bundle; nil means os.Stat.
 	Stat func(string) (fs.FileInfo, error)
 }
@@ -212,6 +214,11 @@ type LoadOptions struct {
 // namePattern is the alphabet of project, group and integration names: they
 // become key path segments and herdr labels, so no dots, no spaces, no case.
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// ValidProjectName reports whether a project key meets the loader's spelling and size limits.
+func ValidProjectName(name string) bool {
+	return len(name) <= MaxProjectName && namePattern.MatchString(name)
+}
 
 // A GitHub notice's board post (internal/store/board.go) holds its project and
 // its subject repo#pr in at most noticeField bytes each, and a PR number has

@@ -107,6 +107,8 @@ func TestWorkforceOpsOverTheSocket(t *testing.T) {
 		args any
 		code string
 	}{
+		"check needs project":         {op: "team.check", args: map[string]any{}, code: "bad_request"},
+		"check refuses caller":        {op: "team.check", args: map[string]any{"project": "ha", "caller_pane": "w14:p1"}, code: "bad_request"},
 		"an unknown project":          {op: daemon.OpTeamStatus, args: map[string]any{"project": "nope"}, code: "unknown_project"},
 		"an unknown arg":              {op: daemon.OpTeamStatus, args: map[string]any{"projekt": "ha"}, code: "bad_request"},
 		"args that are no obj":        {op: daemon.OpTeamStatus, args: []int{1}, code: "bad_request"},
@@ -971,6 +973,7 @@ func TestOpBudgets(t *testing.T) {
 		args string
 		want time.Duration
 	}{
+		{"team.check", ``, 45 * time.Second},
 		{daemon.OpTeamStatus, ``, 10 * time.Second},
 		{"worker.ctx", ``, 10 * time.Second},
 		{daemon.OpWorkerSpawn, `{"group":"coder","count":1}`, 100 * time.Second},
@@ -988,7 +991,7 @@ func TestOpBudgets(t *testing.T) {
 		assert.Equal(t, tc.want, daemon.ServedBudget(tc.op, args), "the budget the daemon enforces: %s %s", tc.op, tc.args)
 	}
 	assert.Zero(t, daemon.OpBudget("health", nil))
-	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, "message.status", daemon.OpSend, daemon.OpTeamStatus, daemon.OpTeamUp, "worker.ctx", daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
+	assert.Equal(t, []string{daemon.OpHandoffAck, daemon.OpHandoffReady, "message.status", daemon.OpSend, "team.check", daemon.OpTeamStatus, daemon.OpTeamUp, "worker.ctx", daemon.OpWorkerRetire, daemon.OpWorkerSpawn}, daemon.WorkforceOpNames())
 	for _, op := range daemon.WorkforceOpNames() {
 		assert.Positive(t, daemon.ServedBudget(op, nil), "%s has a budget in the table, not a nil one", op)
 		assert.Equal(t, daemon.ServedBudget(op, nil), daemon.OpBudget(op, nil), "%s: the client waits the budget the daemon enforces", op)
