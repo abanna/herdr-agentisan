@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -281,6 +282,34 @@ func TestAHookOutlivesItsSuccessor(t *testing.T) {
 	require.ErrorIs(t, ended(t, (&wakeRig{t: t, dir: dir}).hook(t.Context(), "s1", "Stop"), "the timed out hook"), daemon.ErrPostsWait)
 }
 
+// TestOneRefusalEndsNoListener (A90, #361) is the checker's probe: a newer
+// hook left its stamp and died, and the older one, refused once, asks again a
+// pause later. Refused again, it leaves, as the newer one may well wait, and
+// at once where the newer one took its place.
+func TestOneRefusalEndsNoListener(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		code           string
+		refusals, asks int64
+		want           error
+	}{{"not_ready", 1, 2, daemon.ErrPostsWait}, {"not_ready", 5, 2, nil}, {"superseded", 5, 1, nil}} {
+		dir := shortDir(t)
+		var asked atomic.Int64
+		daemon.ServeWaits(t, filepath.Join(dir, "d.sock"), func(daemon.BoardWaitRequest) (daemon.BoardStateResult, string) {
+			if asked.Add(1) == 1 {
+				claim(t, dir)
+			}
+			if asked.Load() <= tc.refusals {
+				return daemon.BoardStateResult{}, tc.code
+			}
+			return daemon.BoardStateResult{Newest: 1, Unread: 1}, ""
+		})
+		err := ended(t, (&wakeRig{t: t, dir: dir}).hook(t.Context(), "s1", "Stop"), "the older hook asks on")
+		require.ErrorIs(t, err, tc.want, "%d times %s", tc.refusals, tc.code)
+		assert.Equal(t, tc.asks, asked.Load(), "%d times %s", tc.refusals, tc.code)
+	}
+}
+
 // TestAClockSetBackEndsNoHook (A90, #361): a stamp the session's last hook
 // left ahead of the clock does not end the next one, even where it cannot be
 // replaced.
@@ -541,6 +570,59 @@ func TestAHookAsksAgain(t *testing.T) {
 	for _, body := range []string{"", "not json", "{}"} {
 		require.NoError(t, daemon.BoardWake(t.Context(), filepath.Join(shortDir(t), "d.sock"), strings.NewReader(body), time.Minute), body)
 	}
+}
+
+// TestAWaitingHookAsksSeldom (A90, #361): a hook that is refused for an hour,
+// for whichever reason, asks once a pause, and takes its place within one
+// pause of the daemon being ready. The daemon runs outside the bubble, so the
+// hour is simulated and passes only while the hook pauses.
+func TestAWaitingHookAsksSeldom(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 10*time.Second, daemon.WakeRetry, "A90 promises it")
+	for _, code := range []string{"not_ready", "herdr_failed", "store_failed", "failed", "timeout", "bad_request", "daemon_gone", "superseded"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			sock := filepath.Join(shortDir(t), "d.sock")
+			var asked atomic.Int64
+			var ready atomic.Bool
+			daemon.ServeWaits(t, sock, func(daemon.BoardWaitRequest) (daemon.BoardStateResult, string) {
+				asked.Add(1)
+				if ready.Load() {
+					return daemon.BoardStateResult{Newest: 1, Unread: 1}, ""
+				}
+				return daemon.BoardStateResult{}, code
+			})
+			synctest.Test(t, func(t *testing.T) {
+				hook := make(chan error, 1)
+				go func() { hook <- daemon.BoardWake(t.Context(), sock, payload("s1", "Stop"), daemon.WakeRetry) }()
+				time.Sleep(time.Hour + daemon.WakeRetry/2)
+				assert.LessOrEqual(t, asked.Load(), int64(time.Hour/daemon.WakeRetry)+1, "asks in an hour of %s", code)
+				ready.Store(true)
+				start := time.Now()
+				require.ErrorIs(t, <-hook, daemon.ErrPostsWait)
+				assert.LessOrEqual(t, time.Since(start), daemon.WakeRetry, "it took its place late")
+			})
+		})
+	}
+}
+
+// TestAParkedHookAsksOnce (A90, #361): a hook the daemon placed waits on that
+// one ask, past the time a plain exchange gets.
+func TestAParkedHookAsksOnce(t *testing.T) {
+	t.Parallel()
+	st, dir := boardStore(t), shortDir(t)
+	var placed atomic.Int64
+	_, _, waiting := daemon.ServeBoard(t, dir, st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
+		placed.Add(1)
+		return theBoss, nil
+	})
+	r := &wakeRig{t: t, st: st, dir: dir, waiting: waiting}
+	hook := r.hook(t.Context(), "s1", "Stop")
+	r.inForce(1)
+	time.Sleep(daemon.IOTimeout + time.Second)
+	assert.Equal(t, int64(1), placed.Load(), "a parked hook asked again")
+	boardPost(t, st, "ha", "after a long wait")
+	require.ErrorIs(t, ended(t, hook, "the parked hook was gone"), daemon.ErrPostsWait)
 }
 
 // TestSendWakesABoardBoss (A90, #361) runs a whole daemon: a worker's send
