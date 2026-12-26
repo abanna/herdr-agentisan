@@ -215,14 +215,58 @@ func TestBossDrainStopsDuringFlush(t *testing.T) {
 	}
 }
 
-// Run alone so only this poll and claim can appear in the waiting stacks.
+func unreadBossRows(agent string) *team.Model {
+	m := haModel(bossPane("ha-boss", agent))
+	m.WorkerRowsUnread = true
+	return m
+}
+
+// Without a board key there is no second check under route to mask a
+// missed check between two claims in the same drain.
+func TestBossDrainStopsOnUnreadRows(t *testing.T) {
+	t.Parallel()
+	r := newBoardRig(t, []settings.Team{haTabs}, boardOn(), nil)
+	boss := haModel(bossPane("ha-boss", "codex"))
+	r.p.EndPoll(boss)
+	first := sent(t, r.st, haBoss, coder, "first")
+	second := sent(t, r.st, haBoss, coder, "second")
+	var pass sync.WaitGroup
+	defer pass.Wait()
+	release := r.pr.hold(t, haBoss.ID)
+	defer release()
+	pass.Go(r.p.Pass)
+	require.Equal(t, "w14:p1", r.pr.next(t).Pane)
+	r.p.EndPoll(unreadBossRows("codex"))
+	release()
+	pass.Wait()
+
+	assert.Equal(t, store.MessageDelivered, stateOf(t, r.st, first.ID).State)
+	got := stateOf(t, r.st, second.ID)
+	assert.Equal(t, store.MessageQueued, got.State)
+	assert.Zero(t, got.Attempts)
+	assert.Len(t, r.pr.all(), 1)
+	r.poll(boss)
+	assert.Equal(t, store.MessageDelivered, stateOf(t, r.st, second.ID).State)
+	assert.Len(t, r.pr.all(), 2)
+}
+
 func TestBossClaimRechecksPlacementAfterWaitingForRoute(t *testing.T) {
+	checkBossClaimAfterRoute(t, func(r *boardRig) *team.Model { return r.bossNameOnWorker(t) })
+}
+
+func TestBossClaimRechecksUnreadRowsUnderRoute(t *testing.T) {
+	checkBossClaimAfterRoute(t, func(*boardRig) *team.Model { return unreadBossRows("codex") })
+}
+
+// Run alone so only this poll and claim can appear in the waiting stacks.
+func checkBossClaimAfterRoute(t *testing.T, next func(*boardRig) *team.Model) {
+	t.Helper()
 	r := newBoardRig(t, []settings.Team{haTabs}, boardOn("ha"), nil)
 	r.p.EndPoll(haModel(bossPane("ha-boss", "codex")))
 	m := sent(t, r.st, haBoss, coder, "for the boss")
 	resume := r.p.TypedTurn(haBoss)
 	require.NotNil(t, resume)
-	moved := r.bossNameOnWorker(t)
+	model := next(r)
 
 	var turns sync.WaitGroup
 	defer turns.Wait()
@@ -243,7 +287,7 @@ func TestBossClaimRechecksPlacementAfterWaitingForRoute(t *testing.T) {
 			return false
 		}, ready, time.Millisecond)
 	}
-	turns.Go(func() { r.p.EndPoll(moved) })
+	turns.Go(func() { r.p.EndPoll(model) })
 	wait("(*inbox).remember")
 	turns.Go(resume)
 	wait("(*dispatcher).claimTyped")
@@ -253,7 +297,9 @@ func TestBossClaimRechecksPlacementAfterWaitingForRoute(t *testing.T) {
 	require.Equal(t, start+2, claimHold, "the poll published before the claim")
 	require.Equal(t, notice.DeliverTyped, r.p.Delivery("ha"))
 	assert.Empty(t, r.pr.all())
-	assert.Equal(t, store.MessageQueued, stateOf(t, r.st, m.ID).State)
+	got := stateOf(t, r.st, m.ID)
+	assert.Equal(t, store.MessageQueued, got.State)
+	assert.Zero(t, got.Attempts)
 }
 
 func TestNewCodexBossGetsWaitingMailDuringFlush(t *testing.T) {

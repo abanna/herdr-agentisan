@@ -39,6 +39,8 @@ func TestDeliveryRemembersTheBossAgent(t *testing.T) {
 	twoNamed.Projects[0].Boss = append(twoNamed.Projects[0].Boss, team.Worker{Pane: team.Pane{ID: "w14:p3", Name: "ha-boss", Agent: "claude"}})
 	bound := bossModel("ha-boss", "codex") // a live worker's pane is not the boss's (#264)
 	bound.Projects[0].Boss[0].Bound = true
+	unread := bossModel("ha-boss", "claude")
+	unread.WorkerRowsUnread = true
 	rows := []struct {
 		name  string
 		model *team.Model
@@ -53,6 +55,7 @@ func TestDeliveryRemembersTheBossAgent(t *testing.T) {
 		{"the named pane shows claude-x", bossModel("ha-boss", "claude-x"), "claude-x", [3]notice.Delivery{typed, typed, typed}},
 		{"the named pane shows no agent", bossModel("ha-boss", ""), "", [3]notice.Delivery{held, board, typed}},
 		{"a live worker's pane bears the name", bound, "", [3]notice.Delivery{held, board, typed}},
+		{"worker rows unread", unread, "", [3]notice.Delivery{held, board, typed}},
 		{"no pane bears the name", bossModel("", "claude"), "", [3]notice.Delivery{held, board, typed}},
 		{"no model", nil, "", [3]notice.Delivery{held, board, typed}},
 	}
