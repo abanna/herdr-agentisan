@@ -26,7 +26,9 @@ herdr runs the plugin from `herdr-plugin.toml`; see
    `delivery = "board"` under `[projects.P.notices]`. Validate the file with
    `herdr-agentisan config resolve --config-dir DIR --project P`, run herdr's
    `daemon-restart` action and check again. Follow the [board loop](#the-team-board)
-   when the running daemon reports board delivery.
+   when the running daemon reports board delivery. The delivery row then also
+   says how to test the [wake-up hooks](#report-item-and-stage-from-every-turn)
+   by hand. The command does not judge them.
 4. For Go, check tdaddy and the two Taskfile tasks. The
    [workforce skill](#the-herdr-workforce-skill) check compares the project's
    Claude files with this plugin. If a personal copy may take precedence,

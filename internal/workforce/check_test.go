@@ -304,6 +304,27 @@ func TestCheckTypedDeliveryWithUnseenBoss(t *testing.T) {
 	assert.Contains(t, row.Impact, "form")
 }
 
+// The delivery row of a board team says how to try the wake-up by hand (#361).
+// It judges nothing about the hook, and no other delivery gets the text.
+func TestCheckBoardDeliveryPrintsTheWakeHandTest(t *testing.T) {
+	t.Parallel()
+	const post = "herdr-agentisan send ha-boss 'wake-up test'"
+	f := newFixture(t, teamConfig)
+	f.svc.BossRoute = func(string) (string, string, string) { return "ha-boss", "board", "claude" }
+	row := checkRows(t, f)[2]
+	assert.Equal(t, "fine", row.State)
+	assert.Empty(t, row.Impact)
+	assert.Contains(t, row.Next, "stop any board wait")
+	assert.Contains(t, row.Next, post)
+	assert.Contains(t, row.Next, "start a turn by itself")
+	assert.Contains(t, row.Next, "https://github.com/abanna/herdr-agentisan#report-item-and-stage-from-every-turn")
+
+	for _, route := range [][2]string{{"typed", "claude"}, {"typed", "codex"}, {"held", ""}} {
+		f.svc.BossRoute = func(string) (string, string, string) { return "ha-boss", route[0], route[1] }
+		assert.NotContains(t, checkRows(t, f)[2].Next, post, route)
+	}
+}
+
 func TestCheckReportsSettingsFailure(t *testing.T) {
 	t.Parallel()
 	for _, cfg := range []string{
