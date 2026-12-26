@@ -11,11 +11,14 @@
 package workforce
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +30,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/preflight"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/settings"
+	"github.com/abanna/herdr-agentisan/internal/skillinstall"
 	"github.com/abanna/herdr-agentisan/internal/snapshot"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
@@ -115,6 +119,8 @@ type Service struct {
 	// Delivery is the daemon's delivery for a team's boss (A74), which the
 	// unnamed-boss warning follows; nil follows the typed path's name rule.
 	Delivery func(project string) notice.Delivery
+	// BossRoute reads the same running decision as daemon health.
+	BossRoute func(project string) (boss, mode, provider string)
 	// MaybeWorker reports whether the poll holds a boss's mail because pane
 	// may be a live worker's (#370); nil holds none.
 	MaybeWorker func(pane string) bool
@@ -536,4 +542,178 @@ func configured(p *settings.Profile) []string {
 		}
 	}
 	return out
+}
+
+// CheckRequest always names a project. There is no caller or sole-team fallback.
+type CheckRequest struct {
+	Project string `json:"project"`
+}
+
+// CheckRow is one independent finding, including the cost of a missing prerequisite.
+type CheckRow struct {
+	Check  string `json:"check"`
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+	Impact string `json:"impact"`
+	Next   string `json:"next"`
+}
+
+const fine, missing, unknown = "fine", "missing", "unknown"
+
+// Check reports setup without launching a worker or contacting a boss.
+func (s *Service) Check(ctx context.Context, project string) ([]CheckRow, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, fmt.Errorf("%w: team check requires --project", ErrBadRequest)
+	}
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
+	file := filepath.Join(cmp.Or(s.ConfigDir, "$HERDR_PLUGIN_CONFIG_DIR"), settings.FileName)
+	const restart = "herdr plugin action invoke nerdsrun.agentisan.daemon-restart"
+	validate := "herdr-agentisan config resolve --config-dir " + quote(cmp.Or(s.ConfigDir, "DIR"))
+	const retry = "Fix the project row first, then run herdr-agentisan team check --project NAME using the workspace label for NAME"
+	rows := []CheckRow{
+		{"project", unknown, "", "Without a valid profile, team up and worker spawn fail", "Correct the settings in " + file + ", then run " + validate + " && " + restart},
+		{"boss", unknown, "Need the project short name", "The boss may miss messages", retry},
+		{"delivery", unknown, "Need the configured boss", "Messages may be held or typed into a form", retry},
+		{"tdaddy", unknown, "Need the repo path", "A failed Go preflight blocks team up and worker spawn", retry},
+		{"skill", unknown, "Need the repo path", "The boss may follow different instructions for workers and board mail", retry},
+	}
+	if !settings.ValidProjectName(project) {
+		rows[0].State, rows[0].Detail = missing, fmt.Sprintf("%q is not a valid project name in %s", project, file)
+		rows[0].Next = fmt.Sprintf("Choose 1 to %d characters from a-z, 0-9 and hyphens, starting with a letter or digit. Relabel the workspace and run herdr-agentisan team check --project NAME using the chosen name for NAME", settings.MaxProjectName)
+		return rows, nil
+	}
+	teams, err := s.teams()
+	if err != nil {
+		rows[0].Detail = err.Error()
+		return rows, nil //nolint:nilerr // the project row reports the settings error
+	}
+	t, err := selectTeam(Selector{Project: project}, teams, layout{})
+	if err != nil {
+		rows[0].State, rows[0].Detail = missing, err.Error()+" in "+file
+		rows[0].Next = "In " + file + " set schema_version = 1 at the top if new. Under [projects." + settings.FormatValue(project) + "] set short to a unique code and repo to an absolute path. Run " + validate + " --project " + quote(project) + " && " + restart
+		return rows, nil //nolint:nilerr // an unknown project gets setup steps
+	}
+	var repo string
+	_, err = settings.Load(settings.LoadOptions{InspectedRepo: &repo, ConfigDir: s.ConfigDir, Project: project, LookupEnv: s.LookupEnv, Stat: s.Stat})
+	rows[0].Detail = project + " has short name " + t.Short + " and repo " + cmp.Or(repo, "(unverified)")
+	if err != nil {
+		rows[0].State, rows[0].Detail = missing, rows[0].Detail+". "+err.Error()
+		rows[0].Next = "Correct the named setting. For a missing Agentisan bundle, follow “Cold start” in the agentisan-skills README from the project root. Run " + validate + " --project " + quote(project) + " && " + restart
+	} else {
+		rows[0].State, rows[0].Impact, rows[0].Next = fine, "", ""
+	}
+	agent := cmp.Or(s.checkBoss(ctx, t, &rows[1]), s.checkDelivery(t, &rows[2], file, restart))
+	if repo == "" {
+		return rows, nil
+	}
+	td, skill := &rows[3], &rows[4]
+	if err := s.preflight(ctx, repo); err != nil {
+		td.Detail, td.Next = err.Error(), ""
+		if errors.Is(err, preflight.ErrTdaddyTasks) {
+			td.State, td.Next = missing, "Fix or add tdaddy:index and tdaddy:impact in the Taskfile in "+quote(repo)+". Run task --list-all there."
+		}
+		if errors.Is(err, preflight.ErrTdaddyMissing) {
+			td.State, td.Next = missing, strings.TrimSpace(td.Next+" Make tdaddy --version work in "+quote(repo)+" on herdr's PATH. After PATH changes run "+restart)
+		}
+		td.Next = cmp.Or(td.Next, "Check access to "+quote(repo)+" and its go.mod.")
+	} else {
+		*td = CheckRow{Check: "tdaddy", State: fine, Detail: "Go spawn preflight found no blocker"}
+	}
+	if agent == "codex" {
+		skill.Detail, skill.Next = "herdr-workforce not checked for Codex", "Check .agents/skills in the repo and ~/.agents/skills for herdr-workforce"
+		return rows, nil
+	}
+	personal, homeErr := settings.ExpandHome("~/.claude/skills/"+skillinstall.Name, s.LookupEnv)
+	_, statErr := os.Lstat(personal)
+	install := "herdr-agentisan skill install --project-dir " + quote(repo)
+	switch comparison := skillinstall.Compare(repo); {
+	case homeErr != nil || !errors.Is(statErr, fs.ErrNotExist):
+		skill.Detail, skill.Next = "Found a personal Claude skill path at "+personal, "Check /skills in Claude before changing the project copy"
+		if statErr != nil {
+			skill.Detail = "Cannot check personal Claude skill folder: " + cmp.Or(homeErr, statErr).Error()
+		}
+	case comparison == "absent":
+		skill.State, skill.Detail, skill.Next = missing, "No project copy of herdr-workforce for Claude", install
+	case comparison == "equal" && agent == "":
+		skill.Detail, skill.Next = "The project's Claude herdr-workforce files match, but the boss agent is unseen", "Verify the boss row, then rerun team check to identify the agent"
+	case comparison == "equal":
+		*skill = CheckRow{Check: "skill", State: fine, Detail: "The project's Claude herdr-workforce files match this plugin. No personal copy at " + personal + " (daemon HOME only, other homes and custom settings unchecked)"}
+	case comparison == "different":
+		skill.Detail = "The project's herdr-workforce files differ from this plugin"
+		skill.Next = "Move " + quote(repo+"/.claude/skills/"+skillinstall.Name) + " to a backup outside .claude/skills, then run " + install + ". Reapply any local edits from the backup."
+	default:
+		skill.Detail = comparison
+		skill.Next = "Check permissions in " + quote(repo+"/.claude/skills") + " and replace links with plain directories or files"
+	}
+	return rows, nil
+}
+
+func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) string {
+	boss := tabsOf(t).BossTab()
+	r.Next = "Restore access to herdr and worker state, then run herdr-agentisan team status"
+	l, layoutErr := s.readLayout(ctx)
+	workers, workerErr := s.Store.Workers(ctx)
+	if err := errors.Join(layoutErr, workerErr); err != nil {
+		r.Detail = err.Error()
+		return ""
+	}
+	ws, _ := tabsOf(t).Workspace(l.Workspaces)
+	r.State, r.Detail = missing, "No eligible pane named "+boss+" in tab "+boss
+	r.Next = "Run herdr pane list. Verify the boss's own pane ID, then run herdr agent rename <verified ID> " + boss
+	if ws == "" {
+		r.Detail, r.Next = "No workspace labelled "+t.Project, "Label the workspace "+t.Project+" and the boss tab "+boss+". "+r.Next
+	} else if !slices.ContainsFunc(l.Tabs, func(tab herdr.TabInfo) bool { return tab.WorkspaceID == ws && tab.Label == boss }) {
+		r.Detail, r.Next = "No tab labelled "+boss+" in "+t.Project, "Label the boss tab "+boss+". "+r.Next
+	}
+	for _, a := range l.Agents {
+		if a.Name != boss {
+			continue
+		}
+		p, ok := l.pane(a.PaneID)
+		tab := l.tabLabel(p.TabID)
+		holder := boss + " is on pane " + a.PaneID + " in workspace " + p.WorkspaceID + ", tab " + tab
+		switch id := team.Bindings(workers)[p.TerminalID]; {
+		case !ok || s.MaybeWorker != nil && s.MaybeWorker(a.PaneID):
+			r.Next = "Verify the worker binding with herdr-agentisan team status before renaming any pane"
+			r.State, r.Detail = unknown, "Pane "+a.PaneID+" could not be verified and may belong to a worker"
+		case id != "":
+			r.Detail += ". " + holder + " belongs to worker " + id
+			r.Next = "Verify the worker with herdr-agentisan team status. Only if the binding is confirmed, run herdr agent rename " + a.PaneID + " " + id + ". " + r.Next
+		case ws == "" || p.WorkspaceID != ws || tab != boss || l.resolver(t).Dashboard(p):
+			r.Detail += ". " + holder
+			r.Next = "If " + a.PaneID + " is the boss, correct its workspace and tab labels or move it to workspace " + t.Project + ", tab " + boss + ". Keep its name and stop here. " +
+				"Only if you verify it is another session and not a worker, run herdr agent rename " + a.PaneID + " <its own unused name>. Then follow these steps for the boss. " + r.Next
+		case p.Agent == "":
+			r.Detail, r.Next = holder+" but no agent was detected", "Start the boss agent in its verified pane"
+		default:
+			*r = CheckRow{Check: "boss", State: fine, Detail: holder + " running " + p.Agent}
+			return p.Agent
+		}
+		break
+	}
+	return ""
+}
+
+func (s *Service) checkDelivery(t settings.Team, r *CheckRow, file, restart string) string {
+	r.Detail, r.Next = "No matching daemon route. Validate settings and restart after edits.", restart
+	if s.BossRoute == nil {
+		return ""
+	}
+	boss, mode, provider := s.BossRoute(t.Project)
+	if boss != tabsOf(t).BossTab() {
+		return ""
+	}
+	r.Detail = boss + " " + mode + " (last agent: " + cmp.Or(provider, "unseen") + ")"
+	switch {
+	case mode == "board":
+		r.State, r.Impact, r.Next = fine, "", "Run herdr-agentisan board wait in the background, then herdr-agentisan board read"
+	case mode == "typed" && provider == notice.ClaudeAgent:
+		r.State, r.Impact = missing, "Typed mail can answer an open form"
+		r.Next = "Set delivery = 'board' under [projects." + settings.FormatValue(t.Project) + ".notices] in " + file + ", then run " + restart
+	case mode == "typed" && provider != "":
+		*r = CheckRow{Check: "delivery", State: fine, Detail: r.Detail + ". Typed mail can answer an open form. Only Claude gets board delivery."}
+	default:
+		r.Next = "Start the named boss, then herdr-agentisan daemon health --json"
+	}
+	return provider
 }

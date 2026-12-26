@@ -37,6 +37,7 @@ var sandboxCommands = map[string]struct {
 	caller bool
 }{
 	"worker ctx":                   {args: []string{"worker", "ctx"}, caller: true},
+	"team check":                   {args: []string{"team", "check", "--project", "ha"}},
 	"team status":                  {args: []string{"team", "status"}, caller: true},
 	"team up":                      {args: []string{"team", "up"}, caller: true},
 	"worker spawn":                 {args: []string{"worker", "spawn", "--group", "coder"}, caller: true},

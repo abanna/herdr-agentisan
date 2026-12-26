@@ -106,6 +106,9 @@ func Load(opts LoadOptions) (Resolved, error) {
 	if err != nil {
 		return Resolved{}, err
 	}
+	if opts.InspectedRepo != nil {
+		*opts.InspectedRepo = repo
+	}
 	repoFile, err := loadRepoFile(filepath.Join(repo, RepoFileName))
 	if err != nil {
 		return Resolved{}, err

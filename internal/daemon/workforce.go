@@ -27,6 +27,7 @@ import (
 // The workforce ops (ADR-001 D11, A23). Each takes its request as args and
 // has a budget of its own, past the 5 s exchange every other op fits in.
 const (
+	OpTeamCheck    = "team.check"
 	OpTeamStatus   = "team.status"
 	OpTeamUp       = "team.up"
 	OpWorkerCtx    = "worker.ctx"
@@ -73,6 +74,7 @@ const NotReadyWindow = 10 * time.Second
 // opBudgets is each workforce op's budget given its args, the one table the
 // server and its client both read.
 var opBudgets = map[string]func(json.RawMessage) time.Duration{
+	OpTeamCheck:    fixed(45 * time.Second), // four lists, tdaddy and local reads
 	OpTeamStatus:   fixed(StatusBudget),
 	OpTeamUp:       fixed(SpawnBudget),
 	OpWorkerCtx:    fixed(StatusBudget),
@@ -162,6 +164,13 @@ func workforceCode(err error) string {
 // pane no row binds, and would send as one.
 func workforceOps(svc *workforce.Service, ready *atomic.Bool, queued func(context.Context, workforce.SendResult), marked func(context.Context, workforce.HandoffReadyResult)) map[string]op {
 	ops := map[string]op{
+		OpTeamCheck: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			var req workforce.CheckRequest
+			if err := decodeArgs(args, &req); err != nil {
+				return nil, err
+			}
+			return svc.Check(ctx, req.Project)
+		}},
 		OpTeamStatus: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var req workforce.StatusRequest
 			if err := decodeArgs(args, &req); err != nil {
@@ -340,6 +349,12 @@ func (o Options) newWorkforce(st *store.Store, ident Identity, idle *team.IdleCl
 		Routed:         o.routed,
 		Jev:            jev.Asker{Keys: &jev.Keys{}},
 		HandoffSteps:   o.handoffStep,
+		BossRoute: func(project string) (string, string, string) {
+			// The poll configures names once before readiness. Health reads the live route.
+			_, bosses := in.view()
+			d := in.deliveries()[project]
+			return bosses[project], d.Mode, d.Provider
+		},
 	}
 }
 

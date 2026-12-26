@@ -12,6 +12,30 @@ Two binaries:
 herdr runs the plugin from `herdr-plugin.toml`; see
 [herdr's plugin docs](https://herdr.dev/docs/plugins/) for the model.
 
+## Start a new team
+
+1. With the plugin running, run `herdr-agentisan team check --project P`.
+   Replace P with the project name. The five JSON rows show what was checked,
+   what breaks without it and what to run next. Exit 0 means the report ran.
+   Check every `missing` and `unknown` row. A `fine` row has an empty `impact`.
+   The command changes nothing and starts no workers.
+2. In `herdr-agentisan.toml`, give `[projects.P]` an absolute `repo` path and a
+   unique `short` code. Label the workspace P and both the boss tab and the
+   boss agent `<short>-boss`. Verify the pane before giving it the name.
+3. Typed mail can answer an open form. For a Claude boss set
+   `delivery = "board"` under `[projects.P.notices]`. Validate the file with
+   `herdr-agentisan config resolve --config-dir DIR --project P`, run herdr's
+   `daemon-restart` action and check again. Follow the [board loop](#the-team-board)
+   when the running daemon reports board delivery.
+4. For Go, check tdaddy and the two Taskfile tasks. The
+   [workforce skill](#the-herdr-workforce-skill) check compares the project's
+   Claude files with this plugin. If a personal copy may take precedence,
+   check `/skills` in Claude. For Codex, check `.agents/skills` in the repo
+   and `~/.agents/skills` yourself. The command reports Codex as unchecked.
+   Read
+   `herdr-agentisan team status --project P` before filling empty slots with
+   `herdr-agentisan team up --project P`.
+
 ## Quick start
 
 ```bash
@@ -39,7 +63,7 @@ and then says one of three things (ADR-001 A48):
 `daemon.log` the message names says why.
 
 herdr gives a shell in one of its panes no `HERDR_PLUGIN_STATE_DIR`. From
-there the commands that ask a running daemon (`send`, `team status`,
+there the commands that ask a running daemon (`send`, `team check`, `team status`,
 `team up`, `team digest`, `worker ctx`, `worker retire`, `back`, `dashboard`, `status line`, `daemon health` and
 `daemon stop`) find it under herdr's own state directory for the plugin,
 from `XDG_STATE_HOME` or `HOME` as herdr works it out (ADR-001 A51).
@@ -740,6 +764,7 @@ drives them.
 
 | Command | What it does |
 | --- | --- |
+| `team check --project P` | [Check setup](#start-a-new-team) for an explicit project. An unknown name gets setup instructions. No first-start gate. |
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records. If the agent on an active worker's current pane is unnamed or uses a name other than the worker's ID, `warnings` explains why [mail waits](docs/messaging.md) unless a handoff is pending (#356). It also reports an unnamed boss or a held board boss with no detected agent (#216). If only a worker's pane in the boss tab bears the boss's name, you get a warning even for posted mail (#264). In the worker's own tab only the general rename advice applies to waiting mail. [Free the name first](docs/messaging.md#which-pane-is-the-boss) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
@@ -942,8 +967,10 @@ It writes `<project>/.claude/skills/herdr-workforce` and prints that path. It
 never replaces a folder: when one is there, whoever wrote it, it refuses and
 names it, and the folder's owner must remove it. In a project where the
 Agentisan bundle installed its copy, remove that copy or let the bundle's
-update retire it, then run the install. To take a newer copy, remove the old
-folder and run it again.
+update retire it, then run the install. If `team check` reports a different
+copy, it cannot tell which version is newer. To use the plugin's copy, move
+the whole project skill folder to a backup outside `.claude/skills`, run the
+install command above and reapply any local edits you want to keep.
 
 ## Messaging
 

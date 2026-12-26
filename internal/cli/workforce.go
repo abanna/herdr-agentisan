@@ -95,7 +95,7 @@ func workforceGroup(use, short string, subs ...*cobra.Command) *cobra.Command {
 }
 
 func newTeamCmd() *cobra.Command {
-	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamStatusCmd(), newTeamUpCmd(), newTeamDigestCmd())
+	return workforceGroup("team", "Inspect and fill the boss's team (the herdr-workforce skill)", newTeamCheckCmd(), newTeamStatusCmd(), newTeamUpCmd(), newTeamDigestCmd())
 }
 
 func newWorkerCmd() *cobra.Command {
@@ -210,6 +210,22 @@ func (f *opFlags) runOpThen(cmd *cobra.Command, args []string, op string, req fu
 		return refuseWith(cmd, codeDaemonUnavailable, msg+"; run the daemon-restart action: "+err.Error())
 	}
 	return refuseWith(cmd, "failed", err.Error())
+}
+
+func newTeamCheckCmd() *cobra.Command {
+	var f opFlags
+	c := &cobra.Command{
+		Use: "check", Short: "Report team setup and next steps without making changes", Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(f.project) == "" {
+				return badRequest(cmd, errors.New("team check requires --project"))
+			}
+			return f.runOp(cmd, args, daemon.OpTeamCheck, func() (any, error) { return workforce.CheckRequest{Project: f.project}, nil })
+		},
+	}
+	f.add(c, false)
+	c.Flags().StringVar(&f.project, "project", "", "the team's project (required)")
+	return c
 }
 
 func newTeamStatusCmd() *cobra.Command {

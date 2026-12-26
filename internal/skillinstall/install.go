@@ -1,12 +1,12 @@
 // Package skillinstall installs the herdr-workforce skill the plugin embeds
-// (skills/) into a project's .claude/skills, create-only (#219). It reads no
-// file of the Agentisan bundle: a skill folder already there, whoever wrote
-// it, is its owner's to remove.
+// (skills/) into a project's .claude/skills, create-only (#219). Only Compare reads an existing skill.
 package skillinstall
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -110,4 +110,43 @@ func plainDir(dir string) error {
 		return fmt.Errorf("%w: %s is a %s", ErrPath, dir, info.Mode().Type())
 	}
 	return nil
+}
+
+// Compare checks only the shipped paths, directories before children.
+// A missing file in an existing skill never licenses an install.
+func Compare(repo string) string {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "unreadable project: " + err.Error()
+	}
+	defer root.Close() //nolint:errcheck // closing a read-only directory cannot change the comparison
+	const dir = ".claude/skills/" + Name
+	for _, path := range []string{".claude", ".claude/skills", dir, dir + "/SKILL.md", dir + "/references", dir + "/references/boss-loop.md", dir + "/references/messaging.md"} {
+		info, err := root.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && !strings.HasPrefix(path, dir+"/"):
+			return "absent"
+		case errors.Is(err, fs.ErrNotExist):
+			return "different"
+		case err != nil:
+			return "unreadable path: " + err.Error()
+		case !strings.HasSuffix(path, ".md") && info.IsDir():
+			continue
+		case !info.Mode().IsRegular() || !strings.HasSuffix(path, ".md"):
+			return "unreadable: expected a plain file or directory (no links) at " + path
+		}
+		f, err := root.Open(path)
+		if err != nil {
+			return "unreadable file: " + err.Error()
+		}
+		want, readErr := skills.FS.ReadFile(strings.TrimPrefix(path, ".claude/skills/"))
+		got, err := io.ReadAll(io.LimitReader(f, int64(len(want))+1))
+		if f.Close() != nil || err != nil || readErr != nil {
+			return "unreadable file during comparison: " + path
+		}
+		if !bytes.Equal(want, got) {
+			return "different"
+		}
+	}
+	return "equal"
 }

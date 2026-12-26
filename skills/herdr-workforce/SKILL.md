@@ -4,7 +4,7 @@ description: >
   Boss-only. Delegate by worker type and keep Claude and Codex about even
   unless one is low on its weekly limit. Build out, inspect, resize and
   rotate the boss's herdr team through the herdr-agentisan plugin's
-  workforce commands (team up, team status, worker spawn, worker retire,
+  workforce commands (team check, team up, team status, worker spawn, worker retire,
   ADR-001 D7, D11, D12). Use when the boss is asked to build out its team,
   check on the team, add or remove workers, act on a worker's context
   notice, maintain its coordination loop, or coordinate an authorized handoff.
@@ -13,6 +13,20 @@ allowed-tools: Bash
 ---
 
 # herdr workforce
+
+Start a new team with `herdr-agentisan team check --project P`, using its
+project name for P. Read all five rows even on exit 0. Follow `next` for a
+`missing` prerequisite and verify anything `unknown`. The check only reports.
+Confirm the workspace, boss tab and agent name before any rename. Check the
+running route before starting workers. Typed mail can answer an open form.
+For Claude, set `delivery = "board"` under `[projects.P.notices]`, validate
+with `herdr-agentisan config resolve --config-dir DIR --project P` and run
+herdr's `daemon-restart` action after changes. Check again and follow the
+[board loop](#board-loop) when delivery is `board`. In Go, fix any tdaddy
+refusal. The skill check compares the project's Claude copy. Check personal
+skills with `/skills` in Claude. For Codex, check `.agents/skills` in the
+repo and `~/.agents/skills` yourself. Back up local edits outside
+`.claude/skills` before reinstalling.
 
 The boss owns the size and makeup of its team. The herdr-agentisan daemon
 executes the boss's commands and never spawns, retires or replaces an agent on
