@@ -76,6 +76,13 @@ type Project struct {
 	Groups []Group
 }
 
+// AnotherBossAgent reports whether another unbound agent shares the boss's place (#365).
+func (p Project) AnotherBossAgent(pane string) bool {
+	return slices.ContainsFunc(p.Boss, func(w Worker) bool {
+		return w.Pane.ID != pane && !w.Bound && w.Pane.IsAgent()
+	})
+}
+
 // Group is one group of workers, such as coders, sorted by name within its
 // project.
 type Group struct {

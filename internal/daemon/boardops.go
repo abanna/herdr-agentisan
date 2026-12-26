@@ -318,7 +318,9 @@ func (b *board) state(ctx context.Context, who boardCaller) (BoardStateResult, e
 // posted on the board: a typed one's is ErrNotAllowed, and one whose agent
 // the daemon has not seen yet ErrNotReady (A74, A90).
 func (b *board) placeWait(ctx context.Context, hook bool) (boardCaller, error) {
-	who, err := b.place(ctx, peerFrom(ctx))
+	p := peerFrom(ctx)
+	p.hook = hook
+	who, err := b.place(ctx, p)
 	if err != nil || !hook {
 		return who, err
 	}
@@ -442,6 +444,7 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 
 // paneProber is what placing a caller asks herdr.
 type paneProber interface {
+	GetAgent(ctx context.Context, target string) (herdr.Agent, error)
 	ListPanes(ctx context.Context) ([]herdr.PaneInfo, error)
 	PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
 }
@@ -474,13 +477,13 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 		case int64(p.UID) != int64(uid):
 			return boardCaller{}, fmt.Errorf("%w: the caller runs as another user", ErrNotAllowed)
 		}
-		m, _ := view()
+		m, bosses := view()
 		if m == nil {
 			return boardCaller{}, fmt.Errorf("%w: the team poll has no model to place the caller in", ErrNotReady)
 		}
 		lineage := report.ReadLineage(p.PID, stat)
 		var failed error
-		type probed struct{ in, dashboard bool }
+		type probed struct{ in, dashboard, agent bool }
 		probes := map[string]probed{}
 		probe := func(pane string) probed {
 			if got, ok := probes[pane]; ok {
@@ -491,6 +494,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 				failed = fmt.Errorf("%w: pane %s's processes: %w", ErrCannotPlace, pane, err)
 			} else {
 				got = probed{in: lineage.RunsIn(info), dashboard: runsDashboard(info)}
+				_, _, got.agent = team.LaunchModel(info.ForegroundProcesses)
 			}
 			probes[pane] = got
 			return got
@@ -506,6 +510,21 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 					}
 					if m.MaybeWorker[b.Pane.ID] {
 						return boardCaller{}, fmt.Errorf("%w: pane %s may be a live worker's", ErrNotReady, b.Pane.ID)
+					}
+					// The poll can miss the named agent even when it sees its pane.
+					other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != b.Pane.ID }
+					if (p.hook || got.agent || b.Pane.IsAgent()) && slices.ContainsFunc(pr.Boss, other) {
+						boss := bosses[pr.Name]
+						holder, err := c.GetAgent(ctx, boss)
+						// A shell split alone must not lock the boss out if the lookup fails.
+						if err != nil && !errors.Is(err, herdr.ErrAgentNotFound) && pr.AnotherBossAgent(b.Pane.ID) {
+							return boardCaller{}, fmt.Errorf("%w: retry once herdr can find %s: %w", ErrNotReady, boss, err)
+						}
+						if err == nil && slices.ContainsFunc(pr.Boss, func(w team.Worker) bool {
+							return other(w) && w.Pane.ID == holder.PaneID
+						}) {
+							return boardCaller{}, fmt.Errorf("%w: two agents share the boss's tab, so only the session named %s can read the board", ErrNotAllowed, boss)
+						}
 					}
 					return boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}, nil
 				}

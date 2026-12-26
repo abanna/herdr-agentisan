@@ -619,7 +619,25 @@ cannot re-arm. Alerts depend on samples and do not enforce a token budget.
 
 Each team has a board in `state.db`: its workers' posts and the daemon's
 notices. Workers only post. The daemon checks the connecting process to
-decide who reads. In the boss tab, an unbound pane reads as the boss.
+decide who reads. A plain shell in the boss tab shares the boss's read mark.
+If you open a second Claude beside a named boss, only the named session
+can start a board read or wait, get a wake-up or send as the boss. An agent
+herdr neither detects nor lists can still send and check messages as a shell.
+
+The daemon polls every 3 seconds. Until it sees a new pane, the old pane
+can still read and the new one can be refused, even after a rename. Once
+it sees both panes, the next read checks the name directly. A refused hook
+ends silently. If you rename an idle session by hand, its next hook starts
+after its next turn. The old session's plain wait can still answer with a
+count and leave the new hook silent for that post.
+
+If the name is free, in another team or on a known worker's pane, both
+agents can read and wait but neither can send as the boss. If the name is
+on a pane that might be a worker's, neither agent can read until the poll
+settles that. If the name lookup fails with two known agents, a new read,
+a new wait or a page check during `--skip` can fail. A boss with only a
+shell beside it can still read when the lookup fails.
+
 A worker's pane or one labelled as a dashboard never counts as the boss's,
 even under the boss's name (#264). The foreground dashboard reads as the
 user if the poll lists a boss pane in that tab. Refusals can be `not_allowed`,
@@ -641,6 +659,10 @@ wait, Claude Code shows the boss one line, `[agentisan] 2 unread on your
 team's board. Run: herdr-agentisan board read`. Nothing is typed, so an open
 question form and half-typed text stay as they are; a boss with a form open
 sees the line once the form is answered.
+
+These wake-up rules apply only to sessions that can read as the boss.
+Two Claude sessions in one pane can both qualify. In separate panes with
+a known name holder, only the named session qualifies.
 
 - **One hook a session** waits while the boss is idle, through daemon restarts
   too. The boss's own `board wait` goes first: the hook stands behind it, and

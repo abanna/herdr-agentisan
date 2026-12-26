@@ -10,6 +10,7 @@ type Peer struct {
 	PID   int
 	UID   uint32
 	Known bool
+	hook  bool // set by placeWait for an agent even before herdr detects it
 }
 
 type peerKey struct{}

@@ -103,6 +103,17 @@ func (th *teamHerdr) serveTeam(normal herdrtest.Handler) herdrtest.Handler {
 			th.mu.Lock()
 			defer th.mu.Unlock()
 			return herdrtest.Reply{Result: map[string]any{"type": "tab_list", "tabs": slices.Clone(th.tabs)}}
+		case "agent.get":
+			var params struct{ Target string }
+			_ = json.Unmarshal(r.Params, &params)
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			for _, a := range th.agents {
+				if a["name"] == params.Target {
+					return herdrtest.Reply{Result: map[string]any{"type": "agent_info", "agent": a}}
+				}
+			}
+			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "agent_not_found", Message: "no such name"}}
 		case "agent.list":
 			th.mu.Lock()
 			defer th.mu.Unlock()

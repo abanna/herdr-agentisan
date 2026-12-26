@@ -311,9 +311,16 @@ fails to list panes, workspaces or tabs, the rest wait for a good poll.
   reconcile succeeds.
 - If another project takes over the short code, its boss gets waiting mail.
 - If the model includes a boss pane in the tab, any session there can read
-  through the foreground dashboard as the user. Any unbound pane the model
-  lists under the boss can read as the boss under any name, unless the last
-  poll could not rule a worker out there.
+  through the foreground dashboard as the user. An unbound shell in the boss's
+  place can read as the boss unless the last poll could not rule a worker
+  out there. If two agents share that place, only the one with the boss's
+  name can send as the boss or check the boss's sent messages. The other
+  cannot read or wait and its wake hook ends. If someone renames that
+  session while it is idle, it gets a new hook after its next turn.
+  If the name is free, in another team or on a bound worker's pane, both
+  can read and wait and neither can send as the boss. If the holder might
+  be a worker, neither reads until the poll resolves it. A lookup failure can
+  interrupt a new read, a new wait or a page check during `--skip`.
   With a shared Codex app-server another session can open the dashboard
   and mark the boss's posts read.
 
