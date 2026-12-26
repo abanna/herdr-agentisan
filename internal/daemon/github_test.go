@@ -39,7 +39,7 @@ func ghConfig(t *testing.T) string {
 // internal/github maps it.
 func recordedPRs() []snapshot.PR {
 	pr := func(n int, m snapshot.MergeState) snapshot.PR {
-		return snapshot.PR{Number: n, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: m}
+		return snapshot.PR{Number: n, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: m, Counts: &snapshot.Checks{Passed: 7}}
 	}
 	return []snapshot.PR{pr(21, snapshot.MergeClean), pr(22, snapshot.MergeClean), pr(23, snapshot.MergeDirty), pr(24, snapshot.MergeClean), pr(26, snapshot.MergeDirty)}
 }

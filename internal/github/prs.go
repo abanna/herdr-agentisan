@@ -125,7 +125,7 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 		}
 		seen[p.Number] = true
 		checks := currentChecks(p.StatusCheckRollup)
-		state, failed, waiting := ci(checks)
+		state, failed, waiting, counts := ci(checks)
 		head := p.HeadRefOid
 		if !oidPattern.MatchString(head) {
 			head = ""
@@ -137,7 +137,7 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 		out.PRs = append(out.PRs, OpenPR{
 			PR: snapshot.PR{
 				Number: p.Number, CI: state, Codex: codex(p.ReactionGroups), Merge: merge(p.MergeStateStatus),
-				Title: title(p.Title), Draft: p.IsDraft,
+				Title: title(p.Title), Draft: p.IsDraft, Counts: counts,
 			},
 			Head: head, Checks: len(checks), Failed: failed, Waiting: waiting, Reviews: reviews(p.LatestReviews, author),
 		})
@@ -172,10 +172,7 @@ func currentChecks(checks []ghCheck) []ghCheck {
 // commit status counts by its state. A value GitHub does not document makes
 // it unknown, short of a failure, so a new value never reads as a pass. It
 // also counts failed and unfinished checks.
-func ci(checks []ghCheck) (state snapshot.CIState, failed, waiting int) {
-	if len(checks) == 0 {
-		return snapshot.CIPending, 0, waiting
-	}
+func ci(checks []ghCheck) (state snapshot.CIState, failed, waiting int, counts *snapshot.Checks) {
 	unknown := false
 	for _, c := range checks {
 		s := c.Conclusion
@@ -195,15 +192,18 @@ func ci(checks []ghCheck) (state snapshot.CIState, failed, waiting int) {
 			unknown = true
 		}
 	}
+	if checks != nil && !unknown {
+		counts = &snapshot.Checks{Passed: len(checks) - failed - waiting, Failed: failed, Waiting: waiting}
+	}
 	switch {
 	case failed > 0:
-		return snapshot.CIFailure, failed, waiting
+		return snapshot.CIFailure, failed, waiting, counts
 	case unknown:
-		return snapshot.CIUnknown, 0, waiting
-	case waiting > 0:
-		return snapshot.CIPending, 0, waiting
+		return snapshot.CIUnknown, 0, waiting, counts
+	case waiting > 0 || len(checks) == 0:
+		return snapshot.CIPending, 0, waiting, counts
 	default:
-		return snapshot.CISuccess, 0, 0
+		return snapshot.CISuccess, 0, 0, counts
 	}
 }
 

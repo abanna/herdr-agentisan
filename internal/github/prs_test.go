@@ -59,6 +59,9 @@ func TestParsePRsRecorded(t *testing.T) {
 		{Number: 24, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean},
 		{Number: 26, CI: snapshot.CISuccess, Codex: snapshot.CodexPending, Merge: snapshot.MergeDirty},
 	}
+	for i := range want {
+		want[i].Counts = &snapshot.Checks{Passed: 7}
+	}
 	assert.Equal(t, want, got.Headers())
 }
 
@@ -250,14 +253,14 @@ func TestParseOpenPRs(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.Full)
 	pending := func(n int, m snapshot.MergeState) snapshot.PR {
-		return snapshot.PR{Number: n, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: m}
+		return snapshot.PR{Number: n, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: m, Counts: &snapshot.Checks{}}
 	}
 	assert.Equal(t, []github.OpenPR{
 		{PR: pending(3, snapshot.MergeDirty), Head: sha256},
-		{PR: pending(4, snapshot.MergeClean)},
+		{PR: snapshot.PR{Number: 4, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean}},
 		{PR: pending(5, snapshot.MergeClean)},
 		{PR: pending(6, snapshot.MergeClean)},
-		{PR: snapshot.PR{Number: 7, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean}, Head: oid1, Checks: 3, Failed: 2},
+		{PR: snapshot.PR{Number: 7, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean, Counts: &snapshot.Checks{Passed: 1, Failed: 2}}, Head: oid1, Checks: 3, Failed: 2},
 		{PR: snapshot.PR{Number: 8, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeUnknown}},
 		{PR: pending(9, snapshot.MergeClean)},
 		{PR: pending(10, snapshot.MergeClean)},
@@ -408,5 +411,20 @@ func TestParseIssuesCount(t *testing.T) {
 			_, err := github.ParseOpenIssues([]byte(raw), repo)
 			require.ErrorIs(t, err, github.ErrOutput)
 		})
+	}
+}
+
+func TestHeaderCheckCounts(t *testing.T) {
+	t.Parallel()
+	passed := checkRun("COMPLETED", "SKIPPED")
+	old := strings.Replace(checkRun("COMPLETED", "CANCELLED"), "20:00:00", "19:00:00", 1)
+	for checks, want := range map[string]*snapshot.Checks{
+		rollup(old, passed, statusContext("SUCCESS"), statusContext("ERROR"), statusContext("PENDING")): {Passed: 2, Failed: 1, Waiting: 1},
+		`[]`:                         {},
+		`null`:                       nil,
+		rollup(statusContext("NEW")): nil,
+		rollup(statusContext("FAILURE"), statusContext("NEW")): nil,
+	} {
+		assert.Equal(t, want, onePR(t, headed(7, oid1, "CLEAN", checks)).Counts, checks)
 	}
 }

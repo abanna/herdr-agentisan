@@ -64,7 +64,7 @@ const (
 )
 
 // digestText is statusSnapshot as `team digest` prints it.
-const digestText = "herdr-agentisan · snapshot 2026-10-21T06:00:00Z\nPRS      ci       codex     merge\n  #886   success  approved  clean\nSEATS  none\nSLOTS  1/2 used\n"
+const digestText = "herdr-agentisan · snapshot 2026-10-21T06:00:00Z\nPRS      ci       codex     merge     checks (passed/failed/waiting)\n  #886   success  approved  clean     unknown\nSEATS  none\nSLOTS  1/2 used\n"
 
 // restSnapshot has one seat, at rest since 2000, so its idle time is
 // measured from now (">99d"), never from the zero time ("–").

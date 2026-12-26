@@ -192,10 +192,18 @@ type PR struct {
 	CI     CIState    `json:"ci"`
 	Codex  CodexState `json:"codex"`
 	Merge  MergeState `json:"merge"`
+	Counts *Checks    `json:"checks,omitempty"`
 	// Title is at most MaxTitle bytes; Closes are issues of its own repo (#278).
 	Title  string `json:"title,omitempty"`
 	Draft  bool   `json:"draft,omitempty"`
 	Closes []int  `json:"closes,omitempty"`
+}
+
+// Checks counts a fully classified rollup. A nil PR.Counts means unknown.
+type Checks struct {
+	Passed  int `json:"passed"`
+	Failed  int `json:"failed"`
+	Waiting int `json:"waiting"`
 }
 
 // Issue is one open issue (#278).
@@ -423,6 +431,8 @@ func (p Project) validate() error {
 			return fmt.Errorf("%w: PR number %d", errProject, pr.Number)
 		case seen[pr.Number]:
 			return fmt.Errorf("%w: PR #%d is listed twice", errProject, pr.Number)
+		case pr.Counts != nil && min(pr.Counts.Passed, pr.Counts.Failed, pr.Counts.Waiting) < 0:
+			return fmt.Errorf("%w: PR #%d has a negative check count", errProject, pr.Number)
 		case !pr.CI.Valid():
 			return fmt.Errorf("%w: PR #%d has unknown ci %q", errProject, pr.Number, pr.CI)
 		case !pr.Codex.Valid():
@@ -521,7 +531,8 @@ var (
 	groupShape = &shape{keys: map[string]*shape{
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}
-	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "title": nil, "draft": nil, "closes": nil}}
+	checksShape  = &shape{nonnull: true, keys: map[string]*shape{"passed": {nonnull: true}, "failed": {nonnull: true}, "waiting": {nonnull: true}}, required: []string{"passed", "failed", "waiting"}}
+	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "checks": checksShape, "title": nil, "draft": nil, "closes": nil}}
 	issueShape   = &shape{keys: map[string]*shape{"number": nil, "title": nil, "labels": nil}}
 	slotsShape   = &shape{keys: map[string]*shape{usedKey: nil, "total": nil, "held": nil}, required: []string{usedKey, "total"}}
 	projectShape = &shape{keys: map[string]*shape{

@@ -43,9 +43,13 @@ func Digest(s snapshot.Snapshot, now time.Time) string {
 	case len(p.PRs) == 0:
 		line("PRS    none open")
 	default:
-		line(prRow, "PRS", "ci", "codex", "merge")
+		line(prRow, "PRS", "ci", "codex", "merge     checks (passed/failed/waiting)")
 		for _, pr := range p.PRs {
-			line(prRow, fmt.Sprintf("  #%d", pr.Number), pr.CI, pr.Codex, pr.Merge)
+			checks := "unknown"
+			if c := pr.Counts; c != nil {
+				checks = fmt.Sprintf("%d/%d/%d", c.Passed, c.Failed, c.Waiting)
+			}
+			line(prRow, fmt.Sprintf("  #%d", pr.Number), pr.CI, pr.Codex, fmt.Sprintf("%-9s %s", pr.Merge, checks))
 		}
 	}
 	var seats []string

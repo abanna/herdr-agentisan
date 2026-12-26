@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/dashboard"
@@ -110,7 +111,7 @@ func TestDigestProject(t *testing.T) {
 		"no project":                        {project: nil, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS  none\nSLOTS  not reported\n"},
 		"PRs and slots not reported":        {project: &snapshot.Project{}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS  none\nSLOTS  not reported\n"},
 		"no PR open":                        {project: &snapshot.Project{PRs: []snapshot.PR{}}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS    none open\nSEATS  none\nSLOTS  not reported\n"},
-		"open PRs, in the snapshot's order": {project: &snapshot.Project{PRs: []snapshot.PR{{Number: 886, CI: snapshot.CISuccess, Codex: snapshot.CodexApproved, Merge: snapshot.MergeClean}, {Number: 12, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeDirty}}}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS      ci       codex     merge\n  #886   success  approved  clean\n  #12    failure  pending   dirty\nSEATS  none\nSLOTS  not reported\n"},
+		"open PRs, in the snapshot's order": {project: &snapshot.Project{PRs: []snapshot.PR{{Number: 886, CI: snapshot.CISuccess, Codex: snapshot.CodexApproved, Merge: snapshot.MergeClean}, {Number: 12, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeDirty}}}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS      ci       codex     merge     checks (passed/failed/waiting)\n  #886   success  approved  clean     unknown\n  #12    failure  pending   dirty     unknown\nSEATS  none\nSLOTS  not reported\n"},
 		"slots":                             {project: &snapshot.Project{Slots: &snapshot.Slots{Used: 1, Total: 2}}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS  none\nSLOTS  1/2 used\n"},
 		"slots with a hold":                 {project: &snapshot.Project{Slots: &snapshot.Slots{Used: 1, Total: 3, Held: 1}}, want: "t · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS  none\nSLOTS  1/3 used, 1 held\n"},
 	}
@@ -227,11 +228,11 @@ func ExampleDigest() {
 	fmt.Print(dashboard.Digest(s, digestNow))
 	// Output:
 	// herdr-agentisan · snapshot 2026-12-14T22:06:00Z
-	// PRS      ci       codex     merge
-	//   #242   success  approved  clean
-	//   #259   success  pending   clean
-	//   #262   pending  pending   blocked
-	//   #263   failure  pending   dirty
+	// PRS      ci       codex     merge     checks (passed/failed/waiting)
+	//   #242   success  approved  clean     unknown
+	//   #259   success  pending   clean     unknown
+	//   #262   pending  pending   blocked   unknown
+	//   #263   failure  pending   dirty     unknown
 	// SEATS             agent   ctx  status     idle  item     stage
 	//   ha-boss (boss)  claude  43%  done         0m  #267     #267 PR 1 build under way on ha-coder-1; main 1987f5e green
 	//   ha-coder-1      claude  15%  working       –  #267     –
@@ -241,4 +242,18 @@ func ExampleDigest() {
 	//   ha-research-1   codex   39%  idle         2m  #267     H51 delivered. Ready for H52.
 	//   w1:pX1          shell     –  unknown       –  –        –
 	// SLOTS  1/2 used
+}
+
+func TestDigestShowsCheckCounts(t *testing.T) {
+	t.Parallel()
+	s, err := snapshot.Decode(strings.NewReader(`{"v":1,"at":"2026-12-14T22:06:00Z","team":"app","groups":[],"project":{"prs":[
+		{"number":7,"ci":"failure","codex":"approved","merge":"has_hooks","checks":{"passed":12,"failed":2,"waiting":3}},
+		{"number":8,"ci":"pending","codex":"pending","merge":"clean","checks":{"passed":0,"failed":0,"waiting":0}},
+		{"number":9,"ci":"pending","codex":"pending","merge":"clean"}
+	]}}`))
+	require.NoError(t, err)
+	assert.Contains(t, dashboard.Digest(s, digestNow), "PRS      ci       codex     merge     checks (passed/failed/waiting)\n"+
+		"  #7     failure  approved  has_hooks 12/2/3\n"+
+		"  #8     pending  pending   clean     0/0/0\n"+
+		"  #9     pending  pending   clean     unknown\n")
 }
