@@ -103,6 +103,11 @@ type Worker struct {
 	Pane   Pane
 }
 
+// NamedFor reports whether this seat binds id and bears its agent name (A30).
+func (w Worker) NamedFor(id string) bool {
+	return w.Bound && w.ID == id && w.Pane.Name == id
+}
+
 // Pane is what the model reads of a herdr pane.
 type Pane struct {
 	ID string
@@ -302,6 +307,19 @@ func Bindings(workers []store.Worker) map[string]string {
 		}
 	}
 	return ids
+}
+
+// BoundWorkers joins rows and names as Build does, including workers that
+// moved outside the configured tabs. The result is keyed by logical id.
+func (l Layout) BoundWorkers(rows []store.Worker) map[string]Worker {
+	ids, names := Bindings(rows), agentNames(l.Agents)
+	out := make(map[string]Worker)
+	for _, p := range l.Panes {
+		if id, ok := ids[p.TerminalID]; ok {
+			out[id] = worker(p, Target{}, ids, names)
+		}
+	}
+	return out
 }
 
 // agentNames gives each pane agent.list's name for its agent: an empty name

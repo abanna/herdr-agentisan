@@ -122,7 +122,7 @@ type SendResult struct {
 	State string `json:"state"`
 	To    Party  `json:"to"`
 	From  Party  `json:"from"`
-	// Warnings describe held boss mail or refused board access on a worker's pane.
+	// Warnings describe name mismatches, held boss mail or refused board access.
 	Warnings []string `json:"warnings,omitempty"`
 	// Queued is when the message was queued, its row's created time: its
 	// queued event's time, not part of the answer.
@@ -133,6 +133,7 @@ type SendResult struct {
 type MessageCaller func([]herdr.PaneInfo) (string, error)
 
 type messageView struct {
+	layout layout
 	teams  []settings.Team
 	placed []placed
 	rows   []store.Worker
@@ -163,7 +164,7 @@ func (s *Service) messageView(ctx context.Context, req SendRequest) (messageView
 	if err != nil {
 		return messageView{}, fmt.Errorf("read workers: %w", err)
 	}
-	v := messageView{teams: teams, placed: teamsIn(teams, l, rows), rows: rows}
+	v := messageView{layout: l, teams: teams, placed: teamsIn(teams, l, rows), rows: rows}
 	v.from, v.home, err = sender(req, v.placed, l, rows)
 	if v.home != nil {
 		v.origin.Project = v.home.Project
@@ -222,8 +223,48 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendResult, error)
 	// Read after the queue, so the count includes this message.
 	if i := slices.IndexFunc(placedTeams, func(p placed) bool { return tabsOf(p.Team).BossTab() == to.ID }); to.Kind == store.KindBoss && i >= 0 {
 		res.Warnings = s.bossUnnamed(ctx, placedTeams[i].Team, placedTeams[i].pr)
+	} else if to.Kind == store.KindWorker {
+		res.Warnings = v.layout.workerNameWarnings(v.rows, m.Project, &m)
 	}
 	return res, nil
+}
+
+// workerNameWarnings checks the project's live bindings in logical id order.
+// For send, only the binding the store actually queued the message for counts.
+// A terminal identifies the pane, never the session now running there.
+func (l layout) workerNameWarnings(rows []store.Worker, project string, sent *store.Message) []string {
+	bound := l.BoundWorkers(rows)
+	var warnings []string
+	for _, r := range rows {
+		if r.Project != project || r.Status != store.StatusActive || r.HandoffPending {
+			continue
+		}
+		id := r.LogicalID
+		if sent != nil && (sent.To.ID != id || sent.Generation != r.Generation) {
+			continue
+		}
+		w, ok := bound[id]
+		// A move, exit or pane ID reuse can separate pane.list and agent.list.
+		if !ok || w.NamedFor(id) || !slices.ContainsFunc(l.Agents, func(a herdr.AgentInfo) bool {
+			return a.PaneID == w.Pane.ID && a.TerminalID == r.TerminalID
+		}) {
+			continue
+		}
+		msg := fmt.Sprintf("Messages for %s wait while the agent on its bound pane lacks that name.", id)
+		if w.Pane.Name == "" && safeWorkerName(id) && !slices.ContainsFunc(l.Agents, func(a herdr.AgentInfo) bool { return a.Name == id }) {
+			msg += fmt.Sprintf(" Only if you verify that this unnamed session belongs to %[1]s and the name is still free, replace <pane> with its current pane ID and run herdr agent rename <pane> %[1]s", id)
+		}
+		warnings = append(warnings, msg)
+	}
+	return warnings
+}
+
+// safeWorkerName checks the command argument independently of tab placement.
+// Store ids can contain shell punctuation. Use the spawn and tab grammars.
+func safeWorkerName(id string) bool {
+	short, _, _ := strings.Cut(id, "-")
+	_, worker := (team.Tabs{Short: short}).Type(id)
+	return worker && agentName.MatchString(id)
 }
 
 // placed is a configured team and its project in the model one read builds.
