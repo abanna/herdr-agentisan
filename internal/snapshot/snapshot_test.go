@@ -854,3 +854,27 @@ func TestBoardUnreadIsLeftOutUnlessSet(t *testing.T) {
 	require.NotNil(t, got.Project)
 	assert.Equal(t, snapshot.Project{BoardUnread: 7}, *got.Project, "no PRs reported stays not reported")
 }
+
+func TestDecodeCheckCounts(t *testing.T) {
+	t.Parallel()
+	with := func(counts string) string {
+		return strings.Replace(valid, `"number": 878`, `"number": 878, "checks":`+counts, 1)
+	}
+	for _, counts := range []string{`{"passed":2,"failed":0,"waiting":1}`, `{"passed":0,"failed":0,"waiting":0}`} {
+		s, err := snapshot.Decode(strings.NewReader(with(counts)))
+		require.NoError(t, err)
+		raw, err := json.Marshal(s)
+		require.NoError(t, err)
+		assert.JSONEq(t, with(counts), string(raw))
+	}
+	for _, counts := range []string{
+		`{"passed":9223372036854775808,"failed":0,"waiting":0}`, `{"passed":0,"failed":0,"waiting":1.5}`,
+		`null`, `{}`, `{"passed":1,"failed":0}`, `{"passed":1,"waiting":0}`, `{"failed":1,"waiting":0}`,
+		`{"passed":-1,"failed":0,"waiting":0}`, `{"passed":1,"failed":-1,"waiting":0}`, `{"passed":0,"failed":0,"waiting":-1}`,
+		`{"passed":null,"failed":0,"waiting":0}`, `{"passed":1,"failed":null,"waiting":0}`, `{"passed":0,"failed":0,"waiting":null}`,
+		`{"passed":1,"failed":0,"waiting":0,"extra":1}`, `{"passed":1,"failed":0,"waiting":0,"passed":2}`,
+	} {
+		_, err := snapshot.Decode(strings.NewReader(with(counts)))
+		assert.ErrorIs(t, err, snapshot.ErrInvalid, counts)
+	}
+}
