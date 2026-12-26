@@ -219,17 +219,13 @@ func TestFocusIgnoresAServerReplacedWhileSubscribing(t *testing.T) {
 	h := &fakeHerdr{t: t, path: filepath.Join(herdrDir(t), "h.sock"), streams: make(chan *stream, 64)}
 	h.focus("w1:p0")
 	normal := h.serve(22)
-	swap, swapped := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(swapped) })
-	var first sync.Once
+	pause, wait, release := pauseServer(t, "events.subscribe")
+	defer release()
 	h.h = func(r herdrtest.Request) herdrtest.Reply {
 		if r.Method != "events.subscribe" {
 			return normal(r)
 		}
-		first.Do(func() {
-			close(swap)
-			<-swapped
-		})
+		pause()
 		lines := make(chan []byte, 1)
 		lines <- herdrtest.PaneFocused("w9:streamed", "w9")
 		return herdrtest.Reply{Result: herdrtest.SubscriptionStarted(), Stream: lines}
@@ -239,13 +235,8 @@ func TestFocusIgnoresAServerReplacedWhileSubscribing(t *testing.T) {
 	o := opts(t, dir, h)
 	o.Poll = time.Hour // the poll never runs: only the collector can react
 	r := serving(t, o, h)
-	t.Cleanup(release)
 
-	select {
-	case <-swap:
-	case <-time.After(ready):
-		t.Fatal("the daemon did not subscribe")
-	}
+	wait()
 	require.NoError(t, os.Remove(h.path))
 	replacement := &fakeHerdr{t: t, path: h.path, streams: make(chan *stream, 64)}
 	replacement.focus("w2:replacement")
@@ -281,14 +272,13 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 			h := &fakeHerdr{t: t, path: filepath.Join(herdrDir(t), "h.sock"), streams: make(chan *stream, 64)}
 			h.focus("w1:listed")
 			normal := h.serve(22)
-			swap, swapped := make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(swapped) })
+			pause, wait, release := pauseServer(t, "pane.list")
+			defer release()
 			var lists atomic.Int32
 			h.h = func(r herdrtest.Request) herdrtest.Reply {
 				if r.Method == "pane.list" && int(lists.Add(1)) == tc.swapAt {
 					h.focus("w1:across")
-					close(swap)
-					<-swapped
+					pause()
 				}
 				return normal(r)
 			}
@@ -297,7 +287,6 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 			o := opts(t, dir, h)
 			o.Poll = time.Hour // the poll never runs: only the collector can react
 			r := serving(t, o, h)
-			t.Cleanup(release)
 
 			s := h.nextStream(t)
 			if tc.swapAt == 2 {
@@ -306,11 +295,7 @@ func TestFocusIgnoresAPaneListAnsweredAcrossASwap(t *testing.T) {
 				close(s.lines)
 				s = h.nextStream(t)
 			}
-			select {
-			case <-swap:
-			case <-time.After(ready):
-				t.Fatal("the daemon did not read the focused pane")
-			}
+			wait()
 			require.NoError(t, os.Remove(h.path))
 			replacement := &fakeHerdr{t: t, path: h.path, streams: make(chan *stream, 64)}
 			replacement.focus("w2:replacement")
@@ -339,15 +324,11 @@ func TestFocusNeverDialsAReplacement(t *testing.T) {
 	h := &fakeHerdr{t: t, path: filepath.Join(herdrDir(t), "h.sock"), streams: make(chan *stream, 64)}
 	h.focus("w1:p0")
 	normal := h.serve(22)
-	swap, swapped := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(swapped) })
-	var first sync.Once
+	pause, wait, release := pauseServer(t, "ping")
+	defer release()
 	h.h = func(r herdrtest.Request) herdrtest.Reply {
 		if r.Method == "ping" {
-			first.Do(func() {
-				close(swap)
-				<-swapped
-			})
+			pause()
 		}
 		return normal(r)
 	}
@@ -358,13 +339,8 @@ func TestFocusNeverDialsAReplacement(t *testing.T) {
 	o.Poll = time.Hour // the poll never runs: only the collector can react
 	o.Logger = zerolog.New(&logs)
 	r := run(t, o)
-	t.Cleanup(release)
 
-	select {
-	case <-swap:
-	case <-time.After(ready):
-		t.Fatal("the daemon did not ping herdr")
-	}
+	wait()
 	require.NoError(t, os.Remove(h.path))
 	replacement := &fakeHerdr{t: t, path: h.path, streams: make(chan *stream, 64)}
 	replacement.focus("w2:replacement")

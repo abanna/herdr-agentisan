@@ -1752,6 +1752,27 @@ func TestUnwritableStateDir(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrPermission)
 }
 
+// pauseServer holds matching calls until the test swaps the server. Defer
+// release immediately so a failed startup or wait unblocks the handler
+// before the server's cleanup waits for it (#246).
+func pauseServer(t *testing.T, method string) (pause, wait, release func()) {
+	t.Helper()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	pause = sync.OnceFunc(func() {
+		close(entered)
+		<-resume
+	})
+	wait = func() {
+		t.Helper()
+		select {
+		case <-entered:
+		case <-time.After(ready):
+			t.Fatalf("server did not pause on %s", method)
+		}
+	}
+	return pause, wait, sync.OnceFunc(func() { close(resume) })
+}
+
 // swapIn removes h's socket, keeping its server serving the connections it
 // has, and starts a replacement at the same path answering the same layout:
 // herdr's live handoff, with the old server not yet gone.

@@ -145,6 +145,9 @@ func TestStatusListsARecordedWorkerWhereverItsTabIs(t *testing.T) {
 	assert.Equal(t, 0, got.Groups[1].Occupied)
 	assert.Empty(t, got.Groups[1].Members)
 	assert.Empty(t, got.Unbound)
+
+	_, err = f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Count: got.Groups[0].Open + 1})
+	require.ErrorIs(t, err, workforce.ErrSlotCap)
 }
 
 // TestStatusLeavesOutAnotherTeamsWorker (#254): a pane another team's live
