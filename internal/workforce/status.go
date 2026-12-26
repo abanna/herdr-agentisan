@@ -210,6 +210,8 @@ func (s *Service) retireLabel(ctx context.Context, p team.Pane, teams []settings
 // member reports one worker of the model, with the provider its row among
 // rows records.
 func (s *Service) member(w team.Worker, rows []store.Worker) Member {
+	start := s.Starts.Start(w.Pane.ID, w.Pane.TerminalID)
+	w.Pane.GateWork(start)
 	m := Member{
 		ID: w.ID, Recorded: w.Bound, PaneID: w.Pane.ID, Agent: w.Pane.Agent, Status: string(w.Pane.Status),
 		Item: w.Pane.Item, Stage: w.Pane.Stage,
@@ -219,7 +221,7 @@ func (s *Service) member(w team.Worker, rows []store.Worker) Member {
 		m.Generation = new(rows[i].Generation)
 	}
 	// The poll's last starts gate it as they gate the snapshot's (A61).
-	if n, ok := team.ParseCtx(team.CurrentCtx(w.Pane, s.Starts.Start(w.Pane.ID, w.Pane.TerminalID))); ok {
+	if n, ok := team.ParseCtx(team.CurrentCtx(w.Pane, start)); ok {
 		m.Ctx = &n
 	}
 	if since, ok := s.Idle.Since(w.Pane.ID); ok {

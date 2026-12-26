@@ -199,12 +199,12 @@ Agentisan runs `report stage` on every pipeline step transition once
 herdr-agentisan report stage --item=NERD-5253 --stage=build_test
 ```
 
-It sets the pane's `item` and `stage` tokens, and `stage_at`, the report's
-time, source `agentisan`, with a 24 h TTL renewed by every report; they also
-leave with the pane. A value is at most 80 printable characters, and anything
-else is refused rather than cut short. Like `report statusline`, it prints
-nothing and exits 0 whether or not it reported; only a malformed command line
-(an unknown flag, an extra argument) fails.
+It sets the pane's `item` and `stage` tokens and their report times,
+`item_at` and `stage_at`, in whole Unix seconds. The source is `agentisan`.
+The tokens expire after 24 h or when the pane closes. A value is at most
+80 printable characters. The command refuses longer values. Like
+`report statusline`, it prints nothing and exits 0 whether or not it reported.
+Only a malformed command line (an unknown flag, an extra argument) fails.
 
 Run by Codex (it carries `CODEX_THREAD_ID`), `report stage` reports only from
 the pane's own Codex started as `codex --no-daemon --sandbox danger-full-access`.
@@ -266,9 +266,14 @@ what the turn's text states, and sets the same tokens as `report stage`:
 - **The item** is an `item: <id>` line: the first one in a prompt, as a
   dispatch carries it (behind the header a `send` message is typed with,
   too), or the last one in the final message's closing paragraph, beside
-  the status line. A new item stated with no stage clears the old stage. An
-  item alone never sets `stage_at`, so it never makes an old stage look
-  reported again.
+  the status line. A new item stated with no stage clears the old stage.
+  Repeating an item alone updates `item_at` and leaves `stage_at` alone.
+  A stage alone leaves `item_at` alone.
+
+On a team pane, the dashboard, sidebar, `team status` and notices hide each
+value whose report predates the current agent's start. A report in the same
+second counts as current. If either time is unknown, the value stays visible
+and the usual [stage ageing rules](#an-old-stage-ages) still apply.
 
 Markdown bold and code ticks around a line are fine; a value over 80
 characters is cut to 79 and `…`. A turn that states neither changes neither,
@@ -413,10 +418,14 @@ a handoff. If two agents are blocked, the token adds ` · 2 blocked`.
 The daemon pushes every agent pane its context use as well, seven
 characters wide (`ctx  9%`, `ctx 56%`; `ctx  --` when the agent reports
 none), in one of three tokens by band: `$ctx_ok` up to 55%, `$ctx_warn` above
-55% and `$ctx_hot` above 65%, and its stage, in `$stage_now` while it is
-current and in `$stage_old`, with its age, once it is
-[old](#an-old-stage-ages). They go with source `agentisan` and a 9 s TTL,
+55% and `$ctx_hot` above 65%. It also pushes the item in `$item_now` and
+the stage in `$stage_now` while it is current and in `$stage_old`, with its
+age, once it is [old](#an-old-stage-ages). All use source `agentisan` and a 9 s TTL,
 so they clear themselves within 9 s of the daemon stopping. See ADR-001 A28.
+
+If you installed an earlier sidebar sample, replace `$item` with `$item_now`
+and reload herdr's config. The raw `$item` can still show a previous agent's
+work until its 24 h TTL expires.
 
 The agents panel shows the team you are in: the daemon sets herdr's agent
 view to its workspace and any blocked agent, labelled with the project and

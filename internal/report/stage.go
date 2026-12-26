@@ -21,6 +21,8 @@ const (
 	// ItemKey is the pane token holding the ticket the agent works on, such
 	// as NERD-5253.
 	ItemKey = "item"
+	// ItemAtKey dates the item independently of the stage, in Unix seconds.
+	ItemAtKey = "item_at"
 	// StageKey is the pane token holding the agentisan pipeline step the
 	// agent is in, such as build_test.
 	StageKey = "stage"
@@ -102,7 +104,7 @@ func CheckValue(v string) error {
 	return nil
 }
 
-// Stage pushes the item and stage tokens, and stage_at from pane's clock, to
+// Stage pushes the item and stage with both times from pane's clock to
 // the pane the reporting process runs in, in one report with source
 // agentisan and the StageTTL, and returns what it pushed where. Outside a pane it returns ErrNotInPane, and for a
 // value CheckValue refuses it returns ErrInvalidValue prefixed with the key;
@@ -134,10 +136,11 @@ func Stage(ctx context.Context, rep Reporter, pane Pane, item, stage string) (St
 	if err != nil {
 		return StageResult{}, err
 	}
+	at := FormatStageAt(pane.now())
 	err = rep.ReportPaneMetadata(ctx, herdr.PaneMetadata{
 		PaneID:    target,
 		Source:    Source,
-		Tokens:    map[string]string{ItemKey: item, StageKey: stage, StageAtKey: FormatStageAt(pane.now())},
+		Tokens:    map[string]string{ItemKey: item, ItemAtKey: at, StageKey: stage, StageAtKey: at},
 		TTLMillis: uint64(StageTTL / time.Millisecond),
 	})
 	if err != nil {

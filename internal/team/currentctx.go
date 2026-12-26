@@ -22,14 +22,26 @@ func CurrentCtx(p Pane, start time.Time) string {
 	return p.Ctx
 }
 
+// GateWork drops each report known to predate the current agent. The
+// stamps have only second precision, so the start second is current.
+func (p *Pane) GateWork(start time.Time) {
+	if at := p.ItemAt.Unix(); at > 0 && at < start.Unix() {
+		p.Item, p.ItemAt = "", time.Time{}
+	}
+	if at := p.StageAt.Unix(); at > 0 && at < start.Unix() {
+		p.Stage, p.StageAt = "", time.Time{}
+	}
+}
+
 // GateCtx sets, in place, the ctx of every boss and worker pane of m's teams
 // to CurrentCtx's, by its agent's start as started holds it by pane id, so
-// every reader of the model's ctx sees the same gate (A61). Usage
+// every reader sees the same gate (A61). It also gates item and stage. Usage
 // reported before that start goes too, as currentModel drops the model (#280).
 func GateCtx(m *Model, started map[string]time.Time) {
 	gate := func(ws []Worker) {
 		for i := range ws {
 			start := started[ws[i].Pane.ID]
+			ws[i].Pane.GateWork(start)
 			ws[i].Pane.Ctx = CurrentCtx(ws[i].Pane, start)
 			if ws[i].Pane.ModelAt.Before(start) {
 				ws[i].Pane.Usage = nil

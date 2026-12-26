@@ -61,6 +61,8 @@ func StageOf(p Pane, clock *IdleClock, now time.Time) StageState {
 // age. A colour rule cannot tell them apart: herdr gives no token a time.
 // They go with `$team`'s source and TTL, renewed every poll.
 const (
+	// ItemNowKey holds the item after GateWork, cleared when none remains.
+	ItemNowKey = "item_now"
 	// StageNowKey holds a current stage, as the pane's stage token holds it.
 	StageNowKey = "stage_now"
 	// StageOldKey holds a stale stage and its age, "build_test · 3h".
@@ -106,15 +108,18 @@ func StageAge(at, now time.Time) string {
 	}
 }
 
-// stageTokens is the stage display of every pane in l, by pane id, as
+// stageTokens shows each pane's gated item and its stage as
 // StageOf finds it at now with clock: both keys, the one not in use empty,
 // which clears it, so a stage going stale never shows twice.
-func stageTokens(l Layout, clock *IdleClock, now time.Time) map[string]map[string]string {
+func stageTokens(l Layout, gated map[string]Pane, clock *IdleClock, now time.Time) map[string]map[string]string {
 	names := agentNames(l.Agents)
 	out := make(map[string]map[string]string, len(l.Panes))
 	for _, p := range l.Panes {
-		pane := worker(p, Target{}, nil, names).Pane
-		tokens := map[string]string{StageNowKey: "", StageOldKey: ""}
+		pane, ok := gated[p.PaneID]
+		if !ok || pane.TerminalID != p.TerminalID {
+			pane = worker(p, Target{}, nil, names).Pane
+		}
+		tokens := map[string]string{ItemNowKey: pane.Item, StageNowKey: "", StageOldKey: ""}
 		if key, value := StageDisplay(pane.Stage, StageOf(pane, clock, now), now); key != "" {
 			tokens[key] = value
 		}

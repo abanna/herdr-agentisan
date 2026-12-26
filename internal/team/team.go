@@ -122,7 +122,7 @@ type Pane struct {
 	// Ctx, Item and Stage are the pane's ctx, item and stage tokens as
 	// their writers left them (ADR-001 token contract); "" when absent, and
 	// Ctx "" too when herdr detects no agent in the pane (A27). The poll
-	// clears a ctx an agent before the current one left (GateCtx, A61).
+	// drops reports from previous agents (GateCtx, A61 and A42).
 	Ctx, Item, Stage string
 	// CtxAt is when the ctx was reported, from its ctx_at token (A61); zero
 	// when absent, not a value the report writes, or with no agent.
@@ -130,6 +130,8 @@ type Pane struct {
 	// CtxWindow is capacity in tokens from the same report. Use only
 	// with a valid, current Ctx. Zero means unknown.
 	CtxWindow int64
+	// ItemAt is the item's own report time, zero when unknown.
+	ItemAt time.Time
 	// StageAt is when the stage was last reported, from its stage_at token
 	// (A42); zero when absent or not a time report.ParseStageAt reads.
 	StageAt time.Time
@@ -323,9 +325,8 @@ func worker(p herdr.PaneInfo, t Target, ids, names map[string]string) Worker {
 	if id, ok := ids[p.TerminalID]; ok {
 		w.ID, w.Bound = id, true
 	}
-	if at, ok := report.ParseStageAt(p.Tokens[report.StageAtKey]); ok {
-		w.Pane.StageAt = at
-	}
+	w.Pane.ItemAt, _ = report.ParseStageAt(p.Tokens[report.ItemAtKey])
+	w.Pane.StageAt, _ = report.ParseStageAt(p.Tokens[report.StageAtKey])
 	w.Pane.Model, w.Pane.ModelAt = reportedModel(p)
 	if w.Pane.Model != "" {
 		w.Pane.Usage = report.ParseUsage(p.Tokens[report.UsageKey])

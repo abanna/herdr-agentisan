@@ -623,26 +623,44 @@ func TestStatusGatesALastAgentsCtx(t *testing.T) {
 	f.h.mu.Lock()
 	terminal := f.h.pane(w.PaneID).terminal
 	f.h.mu.Unlock()
-	ctxAt := func(at time.Time) *int {
+	memberAt := func(at time.Time) workforce.Member {
 		t.Helper()
 		f.h.setPane(w.PaneID, func(p *fakePane) {
-			p.tokens = map[string]string{report.CtxKey: "70", report.CtxAtKey: report.FormatModelAt(at)}
+			p.tokens = map[string]string{
+				report.CtxKey: "70", report.CtxAtKey: report.FormatModelAt(at),
+				"item": "task", "item_at": report.FormatStageAt(at),
+				"stage": "review", "stage_at": report.FormatStageAt(at),
+			}
 		})
 		got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
 		require.NoError(t, err)
 		require.Len(t, got.Groups[0].Members, 1)
-		return got.Groups[0].Members[0].Ctx
+		return got.Groups[0].Members[0]
 	}
-	require.NotNil(t, ctxAt(start.Add(-time.Hour)), "no starts: counted, as before")
+	require.NotNil(t, memberAt(start.Add(-time.Hour)).Ctx, "no starts: counted, as before")
 
 	f.svc.Starts = &team.StartClock{}
 	f.svc.Starts.Observe(team.Model{Projects: []team.Project{{Groups: []team.Group{{Workers: []team.Worker{
 		{Pane: team.Pane{ID: w.PaneID, TerminalID: terminal}},
 	}}}}}}, map[string]time.Time{w.PaneID: start})
-	assert.Nil(t, ctxAt(start.Add(-time.Hour)), "the last agent's 70%")
-	got := ctxAt(start.Add(time.Second))
-	require.NotNil(t, got)
-	assert.Equal(t, 70, *got)
+	old := memberAt(start.Add(-time.Hour))
+	assert.Empty(t, old.Item)
+	assert.Empty(t, old.Stage)
+	assert.Nil(t, old.StageAt)
+	assert.Nil(t, old.Ctx, "the last agent's 70%")
+	got := memberAt(start.Add(time.Second))
+	require.NotNil(t, got.Ctx)
+	assert.Equal(t, 70, *got.Ctx)
+	assert.Equal(t, "task", got.Item)
+	assert.Equal(t, "review", got.Stage)
+
+	// A reissued pane ID on a different terminal cannot borrow this start.
+	f.svc.Starts.Observe(team.Model{Projects: []team.Project{{Boss: []team.Worker{
+		{Pane: team.Pane{ID: w.PaneID, TerminalID: "other"}},
+	}}}}, map[string]time.Time{w.PaneID: start})
+	other := memberAt(start.Add(-time.Hour))
+	assert.Equal(t, "task", other.Item)
+	assert.Equal(t, "review", other.Stage)
 }
 
 // TestFixtureWorkerUsesTheConfiguredKind pins the fixture itself: worker

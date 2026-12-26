@@ -208,7 +208,7 @@ type TurnResult struct {
 // Turn pushes the item and stage a turn hook's payload on r states (Stated)
 // to the pane the reporting process runs in, with source agentisan and the
 // StageTTL, and returns what it pushed where. Only the keys stated are set,
-// a stage with stage_at from pane's clock, but an item stated with no stage
+// each with its own report time from pane's clock, but an item with no stage
 // that is not the item the pane carries also clears the stage and its
 // stage_at, since the stage belonged to the old item. An item alone never
 // sets stage_at: the boss's dispatch would otherwise renew every old stage at
@@ -249,12 +249,13 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		return TurnResult{}, err
 	}
 	res := TurnResult{Item: item, Stage: stage, PaneID: target}
+	at := FormatStageAt(pane.now())
 	tokens := map[string]string{}
 	if stage != "" {
-		tokens[StageKey], tokens[StageAtKey] = stage, FormatStageAt(pane.now())
+		tokens[StageKey], tokens[StageAtKey] = stage, at
 	}
 	if item != "" {
-		tokens[ItemKey] = item
+		tokens[ItemKey], tokens[ItemAtKey] = item, at
 		if stage == "" {
 			current, listed, err := paneItem(ctx, rep, target)
 			if err != nil {

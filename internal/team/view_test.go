@@ -197,7 +197,7 @@ func TestSidebarTokens(t *testing.T) {
 	for _, pt := range team.SidebarTokens(m, l, nil, time.Time{}) {
 		got[pt.PaneID] = pt.Tokens
 	}
-	ctx := map[string]string{"ctx_ok": "ctx  --", "ctx_warn": "", "ctx_hot": "", "stage_now": "", "stage_old": ""}
+	ctx := map[string]string{"ctx_ok": "ctx  --", "ctx_warn": "", "ctx_hot": "", "item_now": "", "stage_now": "", "stage_old": ""}
 	with := func(key, value string) map[string]string {
 		out := map[string]string{key: value}
 		maps.Copy(out, ctx)

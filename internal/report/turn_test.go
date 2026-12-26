@@ -170,7 +170,7 @@ func TestTurnPushesTheTokenContract(t *testing.T) {
 		"a Codex boss's Stop": {
 			payload: codexStop(strconv.Quote("item: NERD-5334\nSTATUS: waiting on QA")),
 			want:    report.TurnResult{Item: "NERD-5334", Stage: "waiting on QA", PaneID: "w14:p1"},
-			tokens:  `{"item":"NERD-5334","stage":"waiting on QA","stage_at":"1761066000"}`,
+			tokens:  `{"item":"NERD-5334","item_at":"1761066000","stage":"waiting on QA","stage_at":"1761066000"}`,
 		},
 	}
 	for name, tc := range tests {
@@ -202,18 +202,18 @@ func TestTurnANewItemClearsTheStage(t *testing.T) {
 		cleared                bool
 		tokens                 map[string]string
 	}{
-		"a dispatch of another item":      {carried: "NERD-5260", payload: claudePrompt("item: NERD-5334\nRead the Stage 3."), cleared: true, tokens: map[string]string{"item": "NERD-5334", "stage": "", "stage_at": ""}},
-		"a pane with no item yet":         {payload: claudePrompt("item: NERD-5334"), cleared: true, tokens: map[string]string{"item": "NERD-5334", "stage": "", "stage_at": ""}},
-		"a dispatch of the same item":     {carried: "NERD-5334", payload: claudePrompt("item: NERD-5334\nFix QA's findings."), tokens: map[string]string{"item": "NERD-5334"}},
-		"a closing item line, no status":  {carried: "NERD-1", payload: claudeStop("Moving on.\nitem: NERD-2"), cleared: true, tokens: map[string]string{"item": "NERD-2", "stage": "", "stage_at": ""}},
-		"the same item, closing, no line": {carried: "NERD-2", payload: claudeStop("item: NERD-2"), tokens: map[string]string{"item": "NERD-2"}},
+		"a dispatch of another item":      {carried: "NERD-5260", payload: claudePrompt("item: NERD-5334\nRead the Stage 3."), cleared: true, tokens: map[string]string{"item": "NERD-5334", "item_at": "1761066000", "stage": "", "stage_at": ""}},
+		"a pane with no item yet":         {payload: claudePrompt("item: NERD-5334"), cleared: true, tokens: map[string]string{"item": "NERD-5334", "item_at": "1761066000", "stage": "", "stage_at": ""}},
+		"a dispatch of the same item":     {carried: "NERD-5334", payload: claudePrompt("item: NERD-5334\nFix QA's findings."), tokens: map[string]string{"item": "NERD-5334", "item_at": "1761066000"}},
+		"a closing item line, no status":  {carried: "NERD-1", payload: claudeStop("Moving on.\nitem: NERD-2"), cleared: true, tokens: map[string]string{"item": "NERD-2", "item_at": "1761066000", "stage": "", "stage_at": ""}},
+		"the same item, closing, no line": {carried: "NERD-2", payload: claudeStop("item: NERD-2"), tokens: map[string]string{"item": "NERD-2", "item_at": "1761066000"}},
 		// Compared byte for byte, as herdr stores a value: another spelling
 		// is another item.
-		"the item re-cased":        {carried: "NERD-5334", payload: claudePrompt("item: nerd-5334"), cleared: true, tokens: map[string]string{"item": "nerd-5334", "stage": "", "stage_at": ""}},
-		"the item in NFD, not NFC": {carried: "caf\u00e9", payload: claudePrompt("item: cafe\u0301"), cleared: true, tokens: map[string]string{"item": "cafe\u0301", "stage": "", "stage_at": ""}},
+		"the item re-cased":        {carried: "NERD-5334", payload: claudePrompt("item: nerd-5334"), cleared: true, tokens: map[string]string{"item": "nerd-5334", "item_at": "1761066000", "stage": "", "stage_at": ""}},
+		"the item in NFD, not NFC": {carried: "caf\u00e9", payload: claudePrompt("item: cafe\u0301"), cleared: true, tokens: map[string]string{"item": "cafe\u0301", "item_at": "1761066000", "stage": "", "stage_at": ""}},
 		// With no lineage HERDR_PANE_ID is trusted, and may be an alias that
 		// pane.list never shows: its item is unknown, so the stage stays.
-		"a pane pane.list does not show": {carried: "NERD-5334", pane: "w9:p1", payload: claudePrompt("item: NERD-5334"), tokens: map[string]string{"item": "NERD-5334"}},
+		"a pane pane.list does not show": {carried: "NERD-5334", pane: "w9:p1", payload: claudePrompt("item: NERD-5334"), tokens: map[string]string{"item": "NERD-5334", "item_at": "1761066000"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -229,3 +229,44 @@ func TestWorkerCtxUsesTheNoticeThresholdsUntilRestart(t *testing.T) {
 	waitLine(t, &after, "pee01 is at 40% context (soft: 35%)")
 	assert.JSONEq(t, `{"ctx":40,"age_s":null,"soft":35,"hard":50,"ceiling":70}`, workerCtx(t, sock, "wN:p1"))
 }
+
+// The first poll after a daemon restart has no stretch history. The agent
+// started at boot+10.02 s on a pane still holding the previous pair.
+func TestRunHidesPreviousAgentsItemAndStage(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	th.setAgents(named("wN:p1", "pee01"))
+	th.setProcs("wN:p1", agentProc(1002, "claude"))
+	old := report.FormatStageAt(boot.Add(time.Second))
+	th.setToken("wN:p1", "item", "task")
+	th.setToken("wN:p1", "item_at", old)
+	th.setToken("wN:p1", "stage", "review")
+	th.setToken("wN:p1", "stage_at", old)
+	dir := shortDir(t)
+	o := teamOpts(t, dir, th, noticesConfig(t, "gap = 0\n"))
+	o.Hooks.StartTime = (&procs{start: map[int]uint64{os.Getpid(): 77, 1002: 1002}}).startTime
+	var logs lockedLog
+	ctxRun(t, o, &logs)
+	waitLine(t, &logs, "the daemon started")
+	sock := socketPath(t, dir, th.path)
+	row := stagedRow(served(t, sock, anySnapshot))
+	require.Equal(t, "wN:p1", row.PaneID)
+	assert.Empty(t, row.Item)
+	assert.Empty(t, row.Stage)
+	assert.Nil(t, row.StageAt)
+	assert.Nil(t, row.StageStartedAt)
+	polled(t, th.srv, 2)
+	assert.Equal(t, [2]string{}, stagePushed(t, th))
+
+	th.setPane("wN:p1", "agent_status", "blocked")
+	waitLine(t, &logs, "pee01 is blocked")
+	assert.Contains(t, noticeLines(&logs), "pee01 is blocked · ctx 40%")
+
+	// A stage-only Stop must not restore the earlier item.
+	th.setToken("wN:p1", "stage_at", report.FormatStageAt(boot.Add(time.Minute)))
+	polled(t, th.srv, 3)
+	row = stagedRow(served(t, sock, anySnapshot))
+	assert.Equal(t, "review", row.Stage)
+	assert.Empty(t, row.Item)
+	assert.Equal(t, [2]string{"review", ""}, stagePushed(t, th))
+}

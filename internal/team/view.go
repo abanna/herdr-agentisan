@@ -72,7 +72,7 @@ func OrderKey(pr Project) string {
 }
 
 // SidebarTokens are CtxTokens, a team's pane's from m's ctx, which the poll
-// gated (GateCtx, A61), each pane also carrying its stage display at
+// gated (GateCtx, A61), each pane also carrying its item and stage display at
 // now, by the stretches idle saw (StageDisplay, A42), and each agent pane a
 // team places its place in the team under the team's OrderKey: the boss
 // first, then the groups in the order the snapshot shows them, each group's
@@ -84,14 +84,14 @@ func OrderKey(pr Project) string {
 func SidebarTokens(m Model, l Layout, idle *IdleClock, now time.Time) []PaneTokens {
 	type place struct{ key, value string }
 	places := map[string]place{}
-	ctxs := map[string]string{}
+	gated := map[string]Pane{}
 	for _, pr := range m.Projects {
 		var panes []string
 		add := func(ws []Worker) {
 			for _, w := range ws {
 				if w.Pane.IsAgent() {
 					panes = append(panes, w.Pane.ID)
-					ctxs[w.Pane.ID] = w.Pane.Ctx
+					gated[w.Pane.ID] = w.Pane
 				}
 			}
 		}
@@ -105,13 +105,13 @@ func SidebarTokens(m Model, l Layout, idle *IdleClock, now time.Time) []PaneToke
 		}
 	}
 	out := CtxTokens(l)
-	stages := stageTokens(l, idle, now)
+	stages := stageTokens(l, gated, idle, now)
 	for _, pt := range out {
 		if p, ok := places[pt.PaneID]; ok {
 			pt.Tokens[p.key] = p.value
 		}
-		if c, ok := ctxs[pt.PaneID]; ok {
-			maps.Copy(pt.Tokens, bandTokens(c))
+		if pane, ok := gated[pt.PaneID]; ok {
+			maps.Copy(pt.Tokens, bandTokens(pane.Ctx))
 		}
 		maps.Copy(pt.Tokens, stages[pt.PaneID])
 	}

@@ -159,3 +159,54 @@ func TestStartClock(t *testing.T) {
 	none.Observe(m, map[string]time.Time{"wN:p1": start})
 	assert.True(t, none.Start("wN:p1", "term_a").IsZero())
 }
+
+// A report belongs to this agent unless its own stamp proves otherwise.
+// Even after a long rest, the start second counts as this agent's.
+func TestGateItemAndStage(t *testing.T) {
+	t.Parallel()
+	start := modelAt.Truncate(time.Second).Add(900 * time.Millisecond)
+	now := start.Add(20 * time.Hour)
+	old, current := report.FormatStageAt(start.Add(-time.Second)), report.FormatStageAt(start)
+	for name, tc := range map[string]struct {
+		itemAt, stageAt     string
+		wantItem, wantStage string
+	}{
+		"previous agent":      {old, old, "", ""},
+		"item alone renewed":  {current, old, "task", ""},
+		"stage alone renewed": {old, current, "", "review"},
+		"same second":         {current, current, "task", "review"},
+		"missing stamps":      {"", "", "task", "review"},
+		"unknown item time":   {"0" + old, old, "task", ""},
+		"unknown stage time":  {old, "bad", "", "review"},
+		"future stamps":       {report.FormatStageAt(now.Add(time.Hour)), report.FormatStageAt(now.Add(time.Hour)), "task", "review"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tokens := map[string]string{"item": "task", "item_at": tc.itemAt, "stage": "review", "stage_at": tc.stageAt}
+			l := teamOf([]herdr.PaneInfo{
+				inTeam(pane("wJ:p1", "", "codex", "idle", tokens), "boss"),
+				inTeam(pane("wN:p1", "", "claude", "idle", tokens), "coder-1"),
+			})
+			m := team.Build(l, liveTeam, nil)
+			team.GateCtx(&m, map[string]time.Time{"wJ:p1": start})
+			s := team.Snapshot(m, liveProject, now, nil, nil)
+			require.NotNil(t, s.Boss)
+			assert.Equal(t, tc.wantItem, s.Boss.Item)
+			assert.Equal(t, tc.wantStage, s.Boss.Stage)
+			assert.False(t, s.Boss.StageStale)
+			if tc.stageAt != current {
+				assert.Nil(t, s.Boss.StageAt)
+			}
+			assert.Equal(t, "task", s.Groups[0].Agents[0].Item, "unknown start")
+			assert.Equal(t, "review", s.Groups[0].Agents[0].Stage)
+			display := map[string]map[string]string{}
+			for _, pt := range team.SidebarTokens(m, l, nil, now) {
+				display[pt.PaneID] = pt.Tokens
+			}
+			assert.Equal(t, tc.wantItem, display["wJ:p1"]["item_now"])
+			assert.Equal(t, tc.wantStage, display["wJ:p1"]["stage_now"])
+			assert.Empty(t, display["wJ:p1"]["stage_old"])
+			assert.Equal(t, "task", display["wN:p1"]["item_now"])
+		})
+	}
+}

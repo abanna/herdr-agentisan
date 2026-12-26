@@ -277,7 +277,8 @@ func newReportTurnCmd() *cobra.Command {
 			"the item from an \"item: <id>\" line in the prompt or in the final message's\n" +
 			"closing paragraph, and the stage from the final message's closing\n" +
 			"\"BOSS: <status>\" or \"STATUS: <status>\" line. A new item stated with no\n" +
-			"stage clears the stage. Run it as an async hook, as in\n" +
+			"stage clears the stage. Each value has its own report time.\n" +
+			"Run it as an async hook, as in\n" +
 			"docs/config/claude-hooks.example.json and\n" +
 			"docs/config/codex-turn-hooks.example.toml. worker spawn and team up pass\n" +
 			"the Claude ones to each Claude worker they start, and\n" +
@@ -318,7 +319,7 @@ func newReportStageCmd() *cobra.Command {
 			"step transition, passing each value as --flag=value so that one\n" +
 			"starting with a dash stays a value.\n\n" +
 			"A value is at most 80 printable characters; anything else is refused,\n" +
-			"never cut short. The tokens expire 24 h after the last report.\n\n" +
+			"never cut short. Both values carry their report time and expire after 24 h.\n\n" +
 			"It prints nothing and exits 0 whether or not it reported; only a\n" +
 			"malformed command line (an unknown flag, an extra argument) fails. Why\n" +
 			"nothing was reported goes to the debug log (HERDR_AGENTISAN_LOG_LEVEL=debug).",

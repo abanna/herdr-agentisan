@@ -48,7 +48,7 @@ func TestStagePushesTheTokenContract(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, "pane.report_metadata", reqs[0].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","stage":"build_test","stage_at":"1761066000"},"ttl_ms":86400000}`, string(reqs[0].Params))
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"1761066000","stage":"build_test","stage_at":"1761066000"},"ttl_ms":86400000}`, string(reqs[0].Params))
 	assert.Equal(t, uint64(86_400_000), uint64(report.StageTTL/time.Millisecond), "herdr's maximum TTL")
 }
 
@@ -76,6 +76,7 @@ func TestStageTimesEveryReport(t *testing.T) {
 	for _, r := range srv.Requests() {
 		var p stageParams
 		require.NoError(t, json.Unmarshal(r.Params, &p))
+		assert.Equal(t, p.Tokens[report.StageAtKey], p.Tokens["item_at"])
 		got = append(got, p.Tokens[report.StageAtKey])
 	}
 	require.Len(t, got, 4)
