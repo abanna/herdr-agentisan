@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -62,6 +63,7 @@ type teams struct {
 	snaps map[string]json.RawMessage
 	// teamOf is the project each team workspace belongs to.
 	teamOf map[string]string
+	weekly map[string]snapshot.Week
 }
 
 // snapshotCache is the snapshot op's state: the last poll's teams, each
@@ -69,6 +71,16 @@ type teams struct {
 type snapshotCache struct {
 	mu  sync.Mutex
 	cur *teams
+}
+
+// weekly returns the shared A88 reports without decoding a team's snapshot.
+func (c *snapshotCache) weekly() map[string]snapshot.Week {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cur == nil {
+		return nil
+	}
+	return maps.Clone(c.cur.weekly)
 }
 
 // store serves every team in m from now on, each snapshot built at at with
@@ -86,6 +98,7 @@ func (c *snapshotCache) store(m team.Model, at time.Time, clock *team.StageClock
 		snap := team.Snapshot(m, p.Name, at, clock, idle)
 		if fill != nil {
 			fill(p.Name, &snap)
+			next.weekly = snap.Weekly // identical for every team in the poll
 		}
 		raw, err := encodeSnapshot(snap)
 		if err != nil {

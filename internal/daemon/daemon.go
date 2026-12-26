@@ -310,6 +310,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	var ops map[string]op
 	svc := o.newWorkforce(st, ident, idle, starts, in, paths.Dir)
 	if svc != nil {
+		svc.Weekly = snapshots.weekly
 		ops = workforceOps(svc, ready, o.queued(in), o.marked)
 		maps.Copy(ops, o.noticeOps(in, mutes))
 		maps.Copy(ops, o.newBoardOps(st, in.view))

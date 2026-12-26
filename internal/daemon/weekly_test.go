@@ -108,3 +108,31 @@ func TestWeeklyCannotClaimWarning(t *testing.T) {
 	ctxRun(t, restarted(o), &lockedLog{})
 	require.Empty(t, weeks(t, th, dir, liveProject))
 }
+
+// Status must date the poll's reports again even if no later poll has run.
+func TestStatusReadsWeeklyLimits(t *testing.T) {
+	t.Parallel()
+	th, dir := newTeamHerdr(t), shortDir(t)
+	withTeam(th)
+	o := teamOpts(t, dir, th, workforceConfig(t))
+	now := &clock{now: time.Unix(4000000179, 0)}
+	o.Now = now.Now
+	reportLimits(th, "w14:p2", "- 94@4000010000")
+	th.setPane("w14:p1", "agent", "codex")
+	th.setToken("w14:p1", "codex_week", "95@4000010000@4000000001000")
+	ctxRun(t, o, &lockedLog{})
+	require.Len(t, weeks(t, th, dir, "ha"), 2)
+	sock := socketPath(t, dir, th.path)
+	line := haStatus(t, sock).ProviderAdvice
+	require.Contains(t, line, "Workers — Claude 1, Codex 0, unknown 0")
+	require.Contains(t, line, "Claude 6% (179s ago), Codex 5% (178s ago)")
+	require.Contains(t, line, "Suggest Claude next because Codex has 5% or less left")
+	now.advance(time.Second)
+	line = haStatus(t, sock).ProviderAdvice
+	require.Contains(t, line, "Claude 6% (stale, 180s ago), Codex 5% (179s ago)")
+	require.Contains(t, line, "Suggest Claude next because Codex has 5% or less left")
+	now.advance(time.Second)
+	line = haStatus(t, sock).ProviderAdvice
+	require.Contains(t, line, "Codex 5% (stale, 180s ago)")
+	require.Contains(t, line, "Suggest Claude next because Codex has 5% or less left")
+}
