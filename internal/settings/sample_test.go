@@ -62,12 +62,12 @@ func TestSampleConfigResolves(t *testing.T) {
 	assert.Equal(t, settings.LayerShared, all.Sources["routing.enabled"], "the sample sets routing.enabled itself")
 	assert.Equal(t, []settings.Team{
 		{Project: "agentisan", Short: "ag", Layout: settings.LayoutTabs, Color: "#7c3aed", Descriptions: map[string]string{
-			"precheck": "a pre-Codex adversarial pass on finalized heads",
-			"qa":       "runs the pre-PR test gates and owns the test-slot queue",
-			"coder":    "write fixes + new code · run their own review loop",
+			"precheck": "challenge the plan or find flaws before review",
+			"qa":       "test the finished change on an independent copy",
+			"coder":    "code, test and refactor until the user merges",
 		}},
 		{Project: "assay", Short: "as", Layout: settings.LayoutTabs, Color: "#0ea5e9", Descriptions: map[string]string{
-			"precheck": "a pre-Codex adversarial pass on finalized heads",
+			"precheck": "challenge the plan or find flaws before review",
 		}},
 	}, all.Teams, "two tabs teams, each with its group descriptions")
 
