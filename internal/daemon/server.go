@@ -146,7 +146,7 @@ type server struct {
 	// ops are the ops that take args and a budget of their own: the
 	// workforce's (A23). They run under opsCtx, which the daemon cancels
 	// before it closes the socket, never under the connection: an op whose
-	// client went still finishes.
+	// client went still finishes, but an attended one.
 	ops    map[string]op
 	opsCtx context.Context
 	log    zerolog.Logger
@@ -160,6 +160,10 @@ type op struct {
 	run    func(ctx context.Context, args json.RawMessage) (any, error)
 	// code is the refusal code for one of run's errors.
 	code func(error) string
+	// attended ends the op when its caller hangs up or closes its sending
+	// side, which look the same from here; any other runs on, as it may be
+	// halfway through a change.
+	attended bool
 }
 
 // listen binds the daemon socket, replacing a stale one: only the lock holder
@@ -220,7 +224,7 @@ func (s *server) handle(conn net.Conn) {
 	// An op with a budget of its own gets it, and an exchange more to
 	// answer in; reading the request keeps the 5 s. It is told its caller
 	// as the kernel knows it (A60).
-	resp := s.dispatch(line, err, peerOf(conn), func(budget time.Duration) { _ = conn.SetDeadline(time.Now().Add(budget + ioTimeout)) })
+	resp := s.dispatch(conn, line, err, peerOf(conn), func(budget time.Duration) { _ = conn.SetDeadline(time.Now().Add(budget + ioTimeout)) })
 	raw, _ := json.Marshal(resp)
 	// A stalled reader must not keep a large reply open for the wait budget.
 	_ = conn.SetWriteDeadline(time.Now().Add(ioTimeout))
@@ -229,7 +233,7 @@ func (s *server) handle(conn net.Conn) {
 	}
 }
 
-func (s *server) dispatch(line []byte, readErr error, peer Peer, extend func(time.Duration)) response {
+func (s *server) dispatch(conn io.Reader, line []byte, readErr error, peer Peer, extend func(time.Duration)) response {
 	if readErr != nil {
 		return refuse(codeBadRequest, readErr.Error())
 	}
@@ -248,7 +252,7 @@ func (s *server) dispatch(line []byte, readErr error, peer Peer, extend func(tim
 		return refuse(codeUnsupportedVersion, fmt.Sprintf("request version %d, this daemon speaks %d", req.V, protocolVersion))
 	}
 	if o, ok := s.ops[req.Op]; ok {
-		return s.run(req.Op, o, req.Args, peer, extend)
+		return s.run(conn, req.Op, o, req.Args, peer, extend)
 	}
 	switch req.Op {
 	case "health":
@@ -283,12 +287,17 @@ func (s *server) dispatch(line []byte, readErr error, peer Peer, extend func(tim
 	}
 }
 
-// run runs one op with a budget of its own, its context carrying peer.
-func (s *server) run(name string, o op, args json.RawMessage, peer Peer, extend func(time.Duration)) response {
+// run runs one op with a budget of its own, its context carrying peer. An
+// attended op's context ends with conn: a client sends nothing after its
+// request, so conn's end is its caller's.
+func (s *server) run(conn io.Reader, name string, o op, args json.RawMessage, peer Peer, extend func(time.Duration)) response {
 	budget := o.budget(args)
 	extend(budget)
 	ctx, cancel := context.WithTimeout(withPeer(s.opsCtx, peer), budget)
 	defer cancel()
+	if o.attended {
+		go func() { _, _ = io.Copy(io.Discard, conn); cancel() }()
+	}
 	res, err := o.run(ctx, args)
 	if err != nil {
 		s.log.Info().Err(err).Str("op", name).Msg("op refused")

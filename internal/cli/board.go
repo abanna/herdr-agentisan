@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
+	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
+	"github.com/abanna/herdr-agentisan/internal/plugin"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
@@ -16,12 +19,25 @@ import (
 // post: the command exits 3, to be started again (ADR-001 A60).
 var ErrWaitTimedOut = errors.New("no post came before the timeout")
 
+// PrintError prints a command's error as fang does, but a wake's bare: that
+// line is what Claude Code hands the boss (ADR-001 A90).
+func PrintError(w io.Writer, styles fang.Styles, err error) {
+	if errors.Is(err, daemon.ErrPostsWait) {
+		_, _ = fmt.Fprintln(w, err)
+		return
+	}
+	fang.DefaultErrorHandler(w, styles, err)
+}
+
 // ExitCode is the exit status a command's error ends the process with: 3
-// for a board wait that timed out, 1 for any other error, 0 for none.
+// for a board wait that timed out, 2 for a wake with posts waiting, which
+// Claude Code wakes the boss for, 1 for any other error, 0 for none.
 func ExitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
+	case errors.Is(err, daemon.ErrPostsWait):
+		return 2
 	case errors.Is(err, ErrWaitTimedOut):
 		return 3
 	}
@@ -113,6 +129,7 @@ func newBoardWaitCmd() *cobra.Command {
 		after   int64
 		timeout time.Duration
 		skip    []string
+		wake    bool
 	)
 	c := &cobra.Command{
 		Use:   "wait",
@@ -121,9 +138,20 @@ func newBoardWaitCmd() *cobra.Command {
 			"there already. --after is your read mark when not given, so a post made between\n" +
 			"a read and the next wait is never missed. It exits 3 when --timeout passes with\n" +
 			"none: start it again. A later wait for the same boss across panes or the same\n" +
-			"dashboard pane ends this one (superseded). A daemon stop ends it (daemon_gone).",
+			"dashboard pane ends this one (superseded). A daemon stop ends it (daemon_gone).\n" +
+			"--wake is for a boss's Claude Code hook (README): it waits behind the boss's own wait.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if wake {
+				if flags := cmd.Flags(); len(args) > 0 || flags.Changed("after") || flags.Changed("skip") || flags.Changed("timeout") {
+					return badRequest(cmd, errors.New("--wake takes no argument, --after, --skip or --timeout"))
+				}
+				lookup := lookupEnvFrom(cmd.Context())
+				dir, _ := plugin.StateDir(f.stateDir, lookup)
+				// No socket outside herdr, where a Claude runs this hook too.
+				paths, _ := daemon.PathsFor(dir, plugin.EnvFrom(lookup).SocketPath)
+				return daemon.BoardWake(cmd.Context(), paths.Socket, cmd.InOrStdin(), daemon.WakeRetry)
+			}
 			req := daemon.BoardWaitRequest{Timeout: timeout}
 			if cmd.Flags().Changed("skip") {
 				if cmd.Flags().Changed("after") {
@@ -155,6 +183,7 @@ func newBoardWaitCmd() *cobra.Command {
 	f.add(c, false)
 	c.Flags().Int64Var(&after, "after", 0, "answer once a post past this seq is on the board (default: your read mark)")
 	c.Flags().DurationVar(&timeout, "timeout", daemon.DefaultBoardWait, "how long to wait, at most "+daemon.MaxBoardWait.String())
+	c.Flags().BoolVar(&wake, "wake", false, "for a Claude Code hook: exit 2 when posts wait")
 	c.Flags().StringSliceVar(&skip, "skip", nil, "boss only: skip ci_passed, approved or both and mark matching posts seen after printing")
 	return c
 }

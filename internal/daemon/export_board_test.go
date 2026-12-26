@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
+	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/team"
@@ -25,12 +28,20 @@ type BoardCaller = boardCaller
 // ServeBoard serves the board ops alone on st, each caller placed with
 // place, on a socket of its own in dir. stop ends it as a daemon stops:
 // the ops' context first, then the server, once every op has answered.
-// waiting reports how many board waits are in force.
+// waiting reports how many board waits are in force. Every boss's mail is
+// posted on its board.
 func ServeBoard(t testing.TB, dir string, st *store.Store, place func(context.Context, Peer) (BoardCaller, error)) (socket string, stop func(), waiting func() int) {
+	t.Helper()
+	return ServeWakes(t, dir, st, place, func(string) notice.Delivery { return notice.DeliverBoard })
+}
+
+// ServeWakes is ServeBoard for bosses whose mail goes where delivery says.
+func ServeWakes(t testing.TB, dir string, st *store.Store, place func(context.Context, Peer) (BoardCaller, error), delivery func(string) notice.Delivery) (socket string, stop func(), waiting func() int) {
 	t.Helper()
 	opsCtx, stopOps := context.WithCancel(context.Background())
 	socket = filepath.Join(dir, "d.sock")
 	b := newBoard(st, place)
+	b.delivery = delivery
 	srv, err := listen(opsCtx, socket, func() HealthInfo { return HealthInfo{} }, nil, nil, b.ops(), zerolog.Nop())
 	if err != nil {
 		stopOps()
@@ -53,6 +64,31 @@ func ServeBoard(t testing.TB, dir string, st *store.Store, place func(context.Co
 // PlaceBoardCaller is the daemon's placement of a board op's caller (A60).
 func PlaceBoardCaller(view func() (*team.Model, map[string]string), c herdr.Client, stat report.StatFunc, uid int) func(context.Context, Peer) (BoardCaller, error) {
 	return placeBoardCaller(view, c, stat, uid)
+}
+
+// ServeWaits serves board.wait alone at path: answer is given each request
+// and returns the result, or the code it is refused with.
+func ServeWaits(t testing.TB, path string, answer func(BoardWaitRequest) (BoardStateResult, string)) {
+	t.Helper()
+	srv, err := listen(context.Background(), path, func() HealthInfo { return HealthInfo{} }, nil, nil, map[string]op{OpBoardWait: {
+		budget: boardWaitBudget,
+		run: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req BoardWaitRequest
+			if err := json.Unmarshal(args, &req); err != nil {
+				return nil, err
+			}
+			res, code := answer(req)
+			if code != "" {
+				return nil, errors.New(code)
+			}
+			return res, nil
+		},
+		code: func(err error) string { return err.Error() },
+	}}, zerolog.Nop())
+	if err != nil {
+		t.Fatalf("serve board.wait: %v", err)
+	}
+	t.Cleanup(srv.close)
 }
 
 // WaitOn is a board wait on st with ctx, its caller placed with place.
