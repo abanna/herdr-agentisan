@@ -257,3 +257,30 @@ func TestDigestShowsCheckCounts(t *testing.T) {
 		"  #8     pending  pending   clean     0/0/0\n"+
 		"  #9     pending  pending   clean     unknown\n")
 }
+
+func TestShortReadInDigest(t *testing.T) {
+	t.Parallel()
+	const notice = " (PR and seat details omitted to fit the byte limit)\n"
+	const cache = "PRs cached, possibly incomplete. Snapshot time does not date checks.\n"
+	s := snapshot.Snapshot{Team: "a\nb", At: digestNow}
+	short, limit := dashboard.ShortReadInDigest(s)
+	require.Equal(t, "a b · snapshot 2026-12-14T22:06:00Z\nPRS    not reported\nSEATS  0"+notice+"SLOTS  not reported\n"+cache, short)
+	s.Project = &snapshot.Project{PRs: []snapshot.PR{}, Slots: &snapshot.Slots{Used: 1, Total: 2}}
+	s.Boss = &snapshot.Boss{Agent: digestSeat("boss")}
+	s.Groups = []snapshot.Group{{Agents: []snapshot.Agent{digestSeat("a")}}, {Agents: []snapshot.Agent{digestSeat("b")}}}
+	short, next := dashboard.ShortReadInDigest(s)
+	require.Equal(t, limit, next)
+	require.Equal(t, "a b · snapshot 2026-12-14T22:06:00Z\nPRS    0\nSEATS  3"+notice+"SLOTS  1/2 used\n"+cache, short)
+
+	// With 88 letters, crossing into UTC year 10000 forces a 120-rune
+	// cut. Replacing the last two ASCII characters with … costs a byte.
+	s = snapshot.Snapshot{
+		Team:    strings.Repeat("a", 88),
+		At:      time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("west", -3600)),
+		Project: &snapshot.Project{PRs: make([]snapshot.PR, 501)},
+	}
+	short, limit = dashboard.ShortReadInDigest(s)
+	header := s.Team + " · snapshot 10000-01-01T00:00:0…\n"
+	require.Equal(t, header+"PRS    501\nSEATS  0"+notice+"SLOTS  not reported\n"+cache, short)
+	require.Equal(t, 358, limit)
+}

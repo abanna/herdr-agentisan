@@ -453,3 +453,79 @@ func TestTeamDigestReadInFlags(t *testing.T) {
 		require.Contains(t, out, "bad_request")
 	}
 }
+
+func TestTeamDigestReadInSize(t *testing.T) {
+	t.Parallel()
+	const (
+		head   = "project: herdr-agentisan\n"
+		at     = "herdr-agentisan · snapshot 2026-10-21T06:00:00Z\n"
+		cache  = "PRs cached, possibly incomplete. Snapshot time does not date checks.\n"
+		end    = "\n<!-- end read-in -->\n"
+		claim  = "Progress (handoff claim):\n"
+		notice = " (PR and seat details omitted to fit the byte limit)\n"
+		empty  = `{"ok":true,"data":{"v":1,"at":"2026-10-21T06:00:00Z","team":"herdr-agentisan","groups":[]}}`
+	)
+	dir := t.TempDir()
+	rules, progress := filepath.Join(dir, "rules"), filepath.Join(dir, "progress")
+	cfg := fmt.Sprintf("schema_version=1\n[projects.herdr-agentisan.read_in]\nrules=%q\nprogress=%q\n", rules, progress)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, settings.FileName), []byte(cfg), 0o600))
+	policy := head + strings.Repeat("r", 16653-len("Rules:\n"+head+"\n")) + "\n"
+	body := head + "attempt: shift1\n界"
+	// 284 bytes for the largest short form and 55 for the footer leave 8008 for progress.
+	body += strings.Repeat("x", 8008-len(claim+body+end))
+	run := func(t *testing.T, reply, note string) (string, error) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(progress, []byte(note+end+"history"), 0o600))
+		e := newDaemonEnv(t)
+		asked := fakeDaemon(t, e, reply)
+		env := e.lookup(map[string]string{"HERDR_PLUGIN_CONFIG_DIR": dir})
+		out, _, err := runOut(t, env, "team", "digest", "--project", "herdr-agentisan", "--read-in", "shift1")
+		require.Contains(t, received(t, asked), "snapshot")
+		return out, err
+	}
+	check := func(t *testing.T, out, state, rules, progress string) {
+		t.Helper()
+		footer := fmt.Sprintf("Bytes: state=%d rules=%d progress=%d total=%05d\n", len(state), len(rules), len(progress), len(out))
+		require.LessOrEqual(t, len(out), 25000)
+		require.True(t, out == state+rules+progress+footer, "wrong read-in, first lines %.260s", out)
+	}
+	refused := func(t *testing.T, reply, note string, excess int) {
+		t.Helper()
+		out, err := run(t, reply, note)
+		require.Error(t, err)
+		require.True(t, json.Valid([]byte(out)))
+		require.Contains(t, out, fmt.Sprintf("bytes to remove from rules and progress: %d)", excess))
+		require.NotContains(t, out, "handoff claim")
+	}
+	agent := `{"name":"coder","pane_id":"w1:p2","status":"idle","model":"` + strings.Repeat("界", 9000) + `"}`
+	large := strings.Replace(restSnapshot, `"agents":[`, `"agents":[`+agent+",", 1)
+	t.Run("missing first", func(t *testing.T) {
+		out, err := run(t, large, body)
+		require.NoError(t, err)
+		check(t, out, "Rules: missing (file not found)\n"+at+"PRS    not reported\nSEATS  2"+notice+"SLOTS  not reported\n"+cache, "", claim+body+end)
+	})
+	t.Run("missing warning one byte over", func(t *testing.T) {
+		// 284 summary + 32 warning + 52 footer leave 24,632 progress bytes.
+		refused(t, large, body+strings.Repeat("x", 24633-8008), 1)
+	})
+	require.NoError(t, os.WriteFile(rules, []byte(policy), 0o600))
+	full := strings.Replace(statusSnapshot, `"groups":[]`, `"boss":`+agent+`,"groups":[{"name":"coder","agents":[`+strings.Repeat(agent+",", 8)+agent+`]}]`, 1)
+	full = strings.Replace(full, `"total":2`, `"total":20,"held":10`, 1)
+	for _, tc := range []struct{ name, reply, state string }{
+		{"empty", empty, at + "PRS    not reported\nSEATS  none\nSLOTS  not reported\n" + cache},
+		{"full", full, at + "PRS    1\nSEATS  10" + notice + "SLOTS  1/20 used, 10 held\n" + cache},
+		{"no open PRs", strings.Replace(empty, `"groups"`, `"project":{"prs":[]},"groups"`, 1), at + "PRS    none open\nSEATS  none\nSLOTS  not reported\n" + cache},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := run(t, tc.reply, body)
+			require.NoError(t, err)
+			check(t, out, tc.state, "Rules:\n"+policy, claim+body+end)
+		})
+		t.Run(tc.name+" one byte over", func(t *testing.T) {
+			refused(t, tc.reply, body+"x", 1)
+		})
+	}
+	t.Run("combined reduction", func(t *testing.T) {
+		refused(t, full, body+strings.Repeat("x", 219), 219)
+	})
+}

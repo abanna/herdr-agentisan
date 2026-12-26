@@ -53,3 +53,31 @@ func TestReadInByteLimit(t *testing.T) {
 		require.True(t, strings.HasSuffix(got, fmt.Sprintf("total=%d\n", n)))
 	}
 }
+
+func TestReadInShortAtLimit(t *testing.T) {
+	t.Parallel()
+	r := bossshift.ReadIn{Project: "app", Attempt: "a1"}
+	// A full digest at the byte limit survives intact. One byte more
+	// switches to the short digest, including its own smaller footer.
+	short := "short\n"
+	r.Short, r.ShortLimit = short, 284
+	state := strings.Repeat("界", 7000)
+	out, err := r.Format("app", state)
+	require.NoError(t, err)
+	state += strings.Repeat("x", 24999-len(out)) + "\n"
+	out, err = r.Format("app", state)
+	require.NoError(t, err)
+	require.Len(t, out, 25000)
+	require.True(t, strings.HasPrefix(out, state))
+	full := out
+	out, err = r.Format("app", state+"x")
+	require.NoError(t, err)
+	require.Equal(t, short+"Rules: missing (not configured)\nProgress: missing (not configured)\n"+
+		fmt.Sprintf("Bytes: state=6 rules=32 progress=35 total=%05d\n", len(out)), out)
+
+	// The same 25,000 bytes must also be accepted on the fallback path.
+	r.Short, r.ShortLimit = state, len(state)
+	out, err = r.Format("app", state+"x")
+	require.NoError(t, err)
+	require.Equal(t, full, out)
+}

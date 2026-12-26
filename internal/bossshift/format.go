@@ -11,6 +11,8 @@ const readInLimit = 25000
 type ReadIn struct {
 	Project, Attempt string
 	Rules, Progress  string
+	Short            string // Count-only snapshot.
+	ShortLimit       int    // Maximum short form for this team, even when empty.
 }
 
 // Format combines the snapshot text and complete sections. A refusal
@@ -32,15 +34,25 @@ func (r ReadIn) Format(team, state string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read Progress: %w", err)
 	}
+	var warning string
 	if len(missing) != 0 {
-		state = strings.Join(missing, " | ") + "\n" + state
+		warning = strings.Join(missing, " | ") + "\n"
 	}
 
-	// The total includes its own line. State includes any leading warning.
-	counts := fmt.Sprintf("Bytes: state=%d rules=%d progress=%d total=", len(state), len(rules), len(progress))
-	total := len(state) + len(rules) + len(progress) + len(counts) + len("00000\n")
-	if total > readInLimit {
-		return "", fmt.Errorf("%w: %s%d exceeds %d bytes", ErrRecord, counts, total, readInLimit)
+	// Count the warning and the size line itself in each form.
+	size := func(n int) (string, int) {
+		n += len(warning)
+		counts := fmt.Sprintf("Bytes: state=%d rules=%d progress=%d total=", n, len(rules), len(progress))
+		return counts, n + len(rules) + len(progress) + len(counts) + len("00000\n")
 	}
-	return state + rules + progress + counts + fmt.Sprintf("%05d\n", total), nil
+	counts, total := size(len(state))
+	if total > readInLimit && r.Short != "" {
+		state = r.Short
+		counts, total = size(len(state))
+	}
+	_, ceiling := size(r.ShortLimit)
+	if excess := max(total, ceiling) - readInLimit; excess > 0 {
+		return "", fmt.Errorf("%w: exceeds %d bytes allowing for the summary (bytes to remove from rules and progress: %d)", ErrRecord, readInLimit, excess)
+	}
+	return warning + state + rules + progress + counts + fmt.Sprintf("%05d\n", total), nil
 }
