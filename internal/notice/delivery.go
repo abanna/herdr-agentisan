@@ -27,7 +27,7 @@ func BossAgent(m *team.Model, project, boss string) string {
 			continue
 		}
 		for _, b := range p.Boss {
-			if b.Pane.Name == boss && !b.Bound && b.Pane.Agent != "" { // nor a live worker's pane (#264)
+			if b.Pane.Name == boss && !b.Bound && !m.MaybeWorker[b.Pane.ID] && b.Pane.Agent != "" { // nor a live worker's pane (#264, #370)
 				return b.Pane.Agent
 			}
 		}

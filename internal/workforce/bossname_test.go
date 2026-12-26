@@ -369,3 +369,58 @@ func TestTheBosssNameOnALiveWorkersPaneIsWarned(t *testing.T) {
 		})
 	}
 }
+
+// TestAPossibleWorkersPaneIsWarned (#370): while the poll holds the boss's mail
+// because the pane that bears its name may be a live worker's, send and status
+// name the pane and the count. Where the mail is posted they say so, with no
+// count, however the daemon came to remember the boss's agent.
+func TestAPossibleWorkersPaneIsWarned(t *testing.T) {
+	t.Parallel()
+	const (
+		held   = "ha-boss is on pane %s, which may still belong to a live worker, so nothing reaches the boss: %s. If this lasts, remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name."
+		posted = "ha-boss is on pane %s, which may still belong to a live worker, so board commands there are refused for the boss. The boss's messages are posted on the board. If this lasts, remove the name from the old pane first. Start the boss in its own pane in the boss's tab and give it the name."
+	)
+	for name, tc := range map[string]struct {
+		delivery notice.Delivery
+		agent    string
+		posted   bool
+		other    bool // the mark is on another pane
+	}{
+		"typed":                          {delivery: notice.DeliverTyped, agent: "claude"},
+		"board, remembered Codex: typed": {delivery: notice.DeliverTyped, agent: "codex"},
+		"board, never seen: held":        {delivery: notice.DeliverHeld, agent: "claude"},
+		"held, no agent detected":        {delivery: notice.DeliverHeld},
+		"board, remembered Claude":       {delivery: notice.DeliverBoard, agent: "codex", posted: true},
+		"typed, another pane's mark":     {delivery: notice.DeliverTyped, agent: "claude", other: true},
+		"board, another pane's mark":     {delivery: notice.DeliverBoard, agent: "claude", other: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			f.svc.Delivery = func(string) notice.Delivery { return tc.delivery }
+			f.svc.MaybeWorker = func(pane string) bool { return (pane == f.boss) != tc.other }
+			f.h.setPane(f.boss, func(p *fakePane) { p.name, p.agent = "ha-boss", tc.agent })
+			worker := f.h.addPane(f.boss, "claude", "idle")
+			f.h.setPane(worker, func(p *fakePane) { p.name = "ha-coder-8" })
+			f.bindRow(t, "ha-coder-8", "coder", worker)
+			for _, count := range []string{"1 message waits", "2 messages wait"} {
+				sent, err := f.svc.Send(t.Context(), workforce.SendRequest{To: "boss", Body: "one", CallerPane: worker})
+				require.NoError(t, err)
+				status, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+				require.NoError(t, err)
+				var want []string
+				switch {
+				case tc.other:
+				case tc.posted:
+					want = []string{fmt.Sprintf(posted, f.boss)}
+				default:
+					want = []string{fmt.Sprintf(held, f.boss, count)}
+				}
+				got, _ := warningsOf(t, sent)
+				assert.Equal(t, want, got, "send")
+				got, _ = warningsOf(t, status)
+				assert.Equal(t, want, got, "status")
+			}
+		})
+	}
+}

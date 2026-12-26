@@ -444,6 +444,9 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 					if m.WorkerRowsUnread {
 						return boardCaller{}, fmt.Errorf("%w: the team poll could not read the worker rows", ErrNotReady)
 					}
+					if m.MaybeWorker[b.Pane.ID] {
+						return boardCaller{}, fmt.Errorf("%w: pane %s may be a live worker's", ErrNotReady, b.Pane.ID)
+					}
 					return boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}, nil
 				}
 			}

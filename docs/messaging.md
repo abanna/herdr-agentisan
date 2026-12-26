@@ -252,15 +252,23 @@ the flush to a fresh inbox row for dispatch under A74.
 
 The daemon looks for an agent named `<short>-boss` in the `<short>-boss`
 tab. A pane labelled as a dashboard never counts, even under that name.
-If the latest poll ties the pane to a worker, even one still starting, the
-daemon skips it for typed boss mail and for remembering the boss's agent (#264).
+If the latest poll ties the pane to a worker, even one still starting, or
+cannot rule a worker out, the daemon skips it for typed boss mail and for
+remembering the boss's agent (#264, #370). After herdr renews its terminals,
+in a live handoff or a restart, the daemon proves a worker's pane by the shell
+it recorded earlier. While that check cannot finish, the pane is held. With no
+shell recorded, nothing is held (see the limits).
 Ordinary `board` commands there fail with `not_allowed`, `herdr_failed`
-if a lookup fails, or `not_ready` if the poll has no model.
+if a lookup fails, or `not_ready` if the poll has no model or cannot rule a
+worker out.
 
 A real boss in a worker's pane faces the same limits. Mail waits unless
 the team uses the board and the daemon remembers Claude. Then mail still
-posts. In the boss tab, `team status` and `send` to the boss name the worker
-and pane, with a count for waiting mail or an access warning for posted mail.
+posts. In the boss tab, `team status` and `send` to the boss name the pane,
+and the worker if it is proven, with a count for waiting mail or an access
+warning for posted mail. While a check keeps failing, the wait has no limit.
+If a poll could not list the panes, workspaces or tabs, the warning about a
+possible worker can be missing until the next good poll.
 If the worker is in its own tab and the boss is unnamed, the boss warning
 gives general rename advice for waiting mail and stays silent for posted
 mail. A warning about the worker's own name is separate.
@@ -277,16 +285,18 @@ fails to list panes, workspaces or tabs, the rest wait for a good poll.
   normally about three seconds. A slow poll stretches that window. A claim
   or prompt already in progress can still land. A brief socket error can
   stop polling while mail keeps going to the last known name.
-- If a poll cannot read the worker list, even held mail can reach the named
-  worker. The same can happen after a live herdr handoff if herdr cannot
-  describe the pane or the daemon cannot record its new terminal.
 - Any session in the boss tab without a worker binding can get mail under
   the boss's name, including a lost or retired worker's old session or a
   worker resumed without its mark.
+- The daemon records a worker's shell in a poll after the start. If herdr
+  renews its terminals before that, or the first look failed, mail under the
+  boss's name can reach that worker's pane, even with its row still active
+  and no warning.
 - If another project takes over the short code, its boss gets waiting mail.
 - If the model includes a boss pane in the tab, any session there can read
   through the foreground dashboard as the user. Any unbound pane the model
-  lists under the boss can read as the boss under any name.
+  lists under the boss can read as the boss under any name, unless the last
+  poll could not rule a worker out there.
   With a shared Codex app-server another session can open the dashboard
   and mark the boss's posts read.
 

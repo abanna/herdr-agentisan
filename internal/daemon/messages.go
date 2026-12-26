@@ -213,6 +213,12 @@ func (in *inbox) view() (*team.Model, map[string]string) {
 	return in.model, in.bosses
 }
 
+// maybeWorker reports whether the last poll found pane possibly a worker's.
+func (in *inbox) maybeWorker(pane string) bool {
+	m, _ := in.view()
+	return m != nil && m.MaybeWorker[pane]
+}
+
 // dispatcher delivers state.db's queued messages, one prompt in flight at a
 // time (Q2). Only its goroutine touches it.
 type dispatcher struct {
@@ -335,6 +341,9 @@ func targetOf(m team.Model, bosses map[string]string, to store.Address) (target,
 				}
 				for _, b := range p.Boss {
 					if b.Pane.Name == to.ID && !b.Bound { // a live worker's pane is not the boss's (#264)
+						if m.MaybeWorker[b.Pane.ID] {
+							return "", "messages wait: the pane with the boss's name may be a live worker's"
+						}
 						return to.ID, ""
 					}
 				}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -236,7 +237,7 @@ func (p *procs) startTime(pid int) (uint64, error) {
 	defer p.mu.Unlock()
 	s, ok := p.start[pid]
 	if !ok {
-		return 0, errors.New("no such process")
+		return 0, fmt.Errorf("no such process: %w", fs.ErrNotExist)
 	}
 	return s, nil
 }
