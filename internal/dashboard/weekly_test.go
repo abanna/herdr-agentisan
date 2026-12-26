@@ -78,7 +78,7 @@ func TestWeeklyLayoutAndHits(t *testing.T) {
 			m := started(t, config(&script{steps: []func() (snapshot.Snapshot, error){serve(s)}}, rec), 80, h)
 			assert.Equal(t, h >= 13, strings.Contains(view(m), "Claude  100%"), h)
 			assert.NotContains(t, view(m), "effort", h)
-			assert.Equal(t, !boss, strings.Contains(view(m), "boss ▸ not running"), h)
+			assert.Equal(t, !boss, strings.Contains(view(m), "boss ▸ not found"), h)
 			header := strings.Split(view(m), "\n")
 			if h >= 13 {
 				assert.Contains(t, header[3], "Claude  100%")

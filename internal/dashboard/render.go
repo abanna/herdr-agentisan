@@ -76,7 +76,7 @@ const (
 	noTeamHere   = "no team in this workspace"
 	noTeamToShow = "no team to show"
 	noAgents     = "no agents"
-	noBoss       = "not running"
+	noBoss       = "not found"
 )
 
 // Options tune the renderer. The zero value renders with DefaultThresholds

@@ -551,7 +551,7 @@ func TestRenderContents(t *testing.T) {
 			match: []string{`│ boss ▸ ◐ working · opus 4.1 · #867 release · ctx ▓▓░░░░░░ 23% +17:19 │`},
 			not:   []string{"watchers", "up 2h"},
 		},
-		"no boss": {frame: from("blocked", 80, 24), match: []string{`│ boss ▸ not running +17:19 │`}},
+		"no boss": {frame: from("blocked", 80, 24), match: []string{`│ boss ▸ not found +17:19 │`}},
 		// Nothing counts watchers, so the boss line never draws them, even
 		// where a fixture carries the v1 key (ADR-001 A38).
 		"watchers are never drawn": {frame: from("full", 200, 60), not: []string{"watchers"}},
