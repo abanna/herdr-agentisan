@@ -191,17 +191,13 @@ func (o Options) alert(ctx context.Context, c herdr.Client, toast herdr.Notifica
 	return res.Shown
 }
 
-// endPoll ends a poll: it remembers the agent on each tabs team's boss pane
-// (A74), flushes the poll's notices, then gives the dispatcher the poll's
-// model, which wakes it. In that order, so the flush and the dispatcher read
-// one memory, already updated with this poll, and a boss in its place is
-// typed a notice in the pass the poll that queued it wakes (A44); the other
-// way round, that pass could read the inbox first and leave the notice for
-// the next poll's.
+// endPoll publishes placement with the remembered agents before the flush
+// so a drain can check the latest boss pane even during a slow flush (#264).
+// After the flush, request a dispatcher pass for any queued mail (A44).
 func (o Options) endPoll(ctx context.Context, n *notices, in *inbox, built *team.Model) {
 	in.remember(built, o.Now())
 	o.flushNotices(ctx, n, in)
-	in.polled(built)
+	in.Wake()
 }
 
 // flush sends every boss whose gap has passed its waiting notices. A

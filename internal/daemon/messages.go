@@ -134,17 +134,16 @@ func (in *inbox) setConfigs(cfgs notice.Configs) {
 	in.cfgs = cfgs
 }
 
-// remember records, for each tabs team, the agent this poll's model m shows
-// on the pane in its boss place that bears its boss's name (A74). A nil
-// model, a failed agent.list, no named pane and an empty agent each change
-// nothing remembered. It takes route first, so a pass deciding for a
-// board-mode boss finishes its claim or its post before the remembered
-// agent changes (claimTyped, untyped).
+// remember publishes m alongside the last agent seen on each tabs team's
+// named, unbound boss pane (A74). Even a nil model replaces the previous
+// placement (A30), but only a sighting changes the remembered agent.
+// Taking route first orders the update with claimTyped and untyped.
 func (in *inbox) remember(m *team.Model, now time.Time) {
 	in.route.Lock()
 	defer in.route.Unlock()
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	in.model = m
 	for project, boss := range in.bosses {
 		if a := notice.BossAgent(m, project, boss); a != "" && a != in.last[project] {
 			in.at[project] = new(now)
@@ -185,21 +184,6 @@ func (in *inbox) boardKey(project string) bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return in.cfgs.For(project).Board
-}
-
-// polled replaces the model with a poll's, nil when the poll built none, and
-// wakes the dispatcher. Every poll replaces it, so a list that fails holds
-// every message until it answers again: a model built without agent.list
-// names no agent, and one built without the workers rows binds no worker.
-// A model that binds and names a worker is one whose poll reconciled the
-// rows first, so no worker is prompted before the first reconcile since the
-// daemon started (B1): a row a herdr restart left behind still names a
-// terminal no pane has.
-func (in *inbox) polled(m *team.Model) {
-	in.mu.Lock()
-	in.model = m
-	in.mu.Unlock()
-	in.Wake()
 }
 
 // queued is what send does with each message it queues (A30): it wakes the

@@ -123,7 +123,7 @@ func NewPoller(o Options, st *store.Store, teams []settings.Team, cfgs notice.Co
 }
 
 // EndPoll ends a poll on m as pollTeam does: o.endPoll, which remembers
-// m's boss agents, flushes, and gives the dispatcher m.
+// m's boss agents with m, flushes, and wakes the dispatcher.
 func (p *Poller) EndPoll(m *team.Model) {
 	p.o.endPoll(context.Background(), p.n, p.in, m)
 }
