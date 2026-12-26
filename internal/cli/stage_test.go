@@ -38,11 +38,12 @@ func runStage(ctx context.Context, args ...string) (stdout, stderr string, err e
 // test's clock, and leaves any other value as it is, so a wrong one fails.
 const stageAtNow = "(now)"
 
-// nowStageAt replaces tokens' stage_at with stageAtNow when it is the real
-// clock's.
+// nowStageAt normalizes both report times when they match the real clock.
 func nowStageAt(tokens map[string]string) {
-	if at, ok := report.ParseStageAt(tokens[report.StageAtKey]); ok && time.Since(at).Abs() < time.Minute {
-		tokens[report.StageAtKey] = stageAtNow
+	for _, key := range []string{"item_at", report.StageAtKey} {
+		if at, ok := report.ParseStageAt(tokens[key]); ok && time.Since(at).Abs() < time.Minute {
+			tokens[key] = stageAtNow
+		}
 	}
 }
 
@@ -100,7 +101,7 @@ func TestReportStagePushesItemAndStage(t *testing.T) {
 	require.Len(t, reqs, 2, "check the pane runs this process, then report")
 	assert.Equal(t, "pane.process_info", reqs[0].Method)
 	assert.Equal(t, "pane.report_metadata", reqs[1].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","stage":"build_test","stage_at":"(now)"},"ttl_ms":86400000}`, reportParams(t, reqs[1].Params))
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"(now)","stage":"build_test","stage_at":"(now)"},"ttl_ms":86400000}`, reportParams(t, reqs[1].Params))
 	assert.Contains(t, logs.String(), `"reported_to":"w14:p1"`)
 	assert.Contains(t, logs.String(), `"item":"NERD-5253"`)
 	assert.Contains(t, logs.String(), `"stage":"build_test"`)
@@ -137,7 +138,7 @@ func TestReportStageValuesThatLookLikeFlags(t *testing.T) {
 			stdout, _, err := runStage(reportCtx(t, srv.Path, "w14:p1", &logs), tc.args...)
 			require.NoError(t, err)
 			assert.Empty(t, stdout, "no help, no version, nothing")
-			assert.Equal(t, []map[string]string{{"item": tc.item, "stage": tc.stage, "stage_at": stageAtNow}}, stageTokens(t, srv.Requests()))
+			assert.Equal(t, []map[string]string{{"item": tc.item, "item_at": stageAtNow, "stage": tc.stage, "stage_at": stageAtNow}}, stageTokens(t, srv.Requests()))
 		})
 	}
 }
@@ -164,7 +165,7 @@ func TestReportStageSendsValuesAsGiven(t *testing.T) {
 
 			_, _, err := runStage(reportCtx(t, srv.Path, "w14:p1", &logs), "--item="+v, "--stage="+v)
 			require.NoError(t, err)
-			assert.Equal(t, []map[string]string{{"item": v, "stage": v, "stage_at": stageAtNow}}, stageTokens(t, srv.Requests()))
+			assert.Equal(t, []map[string]string{{"item": v, "item_at": stageAtNow, "stage": v, "stage_at": stageAtNow}}, stageTokens(t, srv.Requests()))
 		})
 	}
 }
@@ -438,7 +439,7 @@ func TestReportStageSurvivesACd(t *testing.T) {
 		assert.Equal(t, []string{"pane_id", "source", "tokens", "ttl_ms"}, keys, "nothing but the pane keys the tokens")
 	}
 	require.Len(t, params, 2)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","stage":"review","stage_at":"(now)"},"ttl_ms":86400000}`, params[0])
+	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"(now)","stage":"review","stage_at":"(now)"},"ttl_ms":86400000}`, params[0])
 	assert.Equal(t, params[0], params[1], "the report made after the cd is the same report")
 }
 

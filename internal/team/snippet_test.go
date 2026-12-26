@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/team"
 )
 
@@ -187,7 +186,7 @@ func TestSidebarSnippet(t *testing.T) {
 		fgs = append(fgs, tok.Fg)
 	}
 	assert.Len(t, slices.Compact(slices.Sorted(slices.Values(fgs))), 3, "each band has its own colour")
-	require.Equal(t, []string{"$" + report.ItemKey, "$" + team.StageNowKey, "$" + team.StageOldKey}, names(agents[1]))
+	require.Equal(t, []string{"$item_now", "$" + team.StageNowKey, "$" + team.StageOldKey}, names(agents[1]))
 	now, old := agents[1][1], agents[1][2]
 	assert.Empty(t, old.Rules, "a stale stage takes no stage colour")
 	assert.NotEmpty(t, old.Fg)

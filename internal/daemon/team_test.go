@@ -369,7 +369,7 @@ func ctxPush(pane, key, value, place string) string {
 	if place != "" {
 		order = fmt.Sprintf(`,"order_%s":%q`, liveShort, place)
 	}
-	return fmt.Sprintf(`{"pane_id":%q,"source":"agentisan","tokens":{"ctx_ok":%q,"ctx_warn":%q,"ctx_hot":%q%s,"stage_now":"","stage_old":""},"ttl_ms":9000}`,
+	return fmt.Sprintf(`{"pane_id":%q,"source":"agentisan","tokens":{"ctx_ok":%q,"ctx_warn":%q,"ctx_hot":%q,"item_now":""%s,"stage_now":"","stage_old":""},"ttl_ms":9000}`,
 		pane, bands["ctx_ok"], bands["ctx_warn"], bands["ctx_hot"], order)
 }
 
