@@ -122,7 +122,7 @@ type SendResult struct {
 	State string `json:"state"`
 	To    Party  `json:"to"`
 	From  Party  `json:"from"`
-	// Warnings are set when the recipient is a boss nothing reaches (#216).
+	// Warnings describe held boss mail or refused board access on a worker's pane.
 	Warnings []string `json:"warnings,omitempty"`
 	// Queued is when the message was queued, its row's created time: its
 	// queued event's time, not part of the answer.

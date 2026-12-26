@@ -1,8 +1,10 @@
 package daemon_test
 
 import (
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,6 +159,119 @@ func TestFlushDuringADrainQueuesItsNoticeLast(t *testing.T) {
 	assert.Empty(t, r.pr.all(), "the old pass cannot type newly eligible rows")
 	assert.Equal(t, append(ids, tail[len(tail)-1]), query(t, r.db, "SELECT id FROM board_posts ORDER BY seq"))
 	assert.Zero(t, warnings(r.logs.String(), notPostedMsg))
+}
+
+func (r *boardRig) bossNameOnWorker(t *testing.T) *team.Model {
+	t.Helper()
+	r.bind(t, "ha-coder-9", "ha", "w14:p3")
+	r.th.setAgents(named("w14:p3", "ha-boss"), named("w14:p2", "ha-coder-1"))
+	moved := haModel()
+	moved.Projects[0].Boss = []team.Worker{{
+		ID: "ha-coder-9", Bound: true,
+		Pane: team.Pane{ID: "w14:p3", TerminalID: "term_w14:p3", Name: haBoss.ID, Agent: "claude"},
+	}}
+	return moved
+}
+
+// Resume a typed turn inside the sink, after remember but before the poll
+// can finish flushing or wake a new pass (#264).
+func TestBossDrainStopsDuringFlush(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"bound namesake", "nil model"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := boardOn("ha")
+			b := notice.NewBatcher(cfg)
+			r := newBoardRig(t, []settings.Team{haTabs}, cfg, b)
+			var resume func()
+			flushed := false
+			r.p = daemon.NewPoller(r.o, r.st, r.teams, cfg, b, sinkFunc(func(notice.Message) error {
+				flushed = true
+				resume()
+				return nil
+			}))
+			boss := haModel(bossPane("ha-boss", "codex"))
+			r.p.EndPoll(boss)
+			m := sent(t, r.st, haBoss, coder, "for the boss")
+			resume = r.p.TypedTurn(haBoss)
+			require.NotNil(t, resume)
+
+			var next *team.Model
+			if name == "bound namesake" {
+				next = r.bossNameOnWorker(t)
+			}
+			batch(b, nil, blocked("ha", "ha-coder-1"))
+			r.p.EndPoll(next)
+			require.True(t, flushed)
+			assert.Empty(t, r.pr.all())
+			assert.Empty(t, r.posts(t, "ha"))
+			require.Equal(t, store.MessageQueued, stateOf(t, r.st, m.ID).State)
+
+			r.th.setAgents(named("w14:p1", "ha-boss"), named("w14:p2", "ha-coder-1"))
+			r.poll(boss)
+			assert.Equal(t, store.MessageDelivered, stateOf(t, r.st, m.ID).State)
+			assert.Len(t, r.pr.to("w14:p1"), 1)
+		})
+	}
+}
+
+// Run alone so only this poll and claim can appear in the waiting stacks.
+func TestBossClaimRechecksPlacementAfterWaitingForRoute(t *testing.T) {
+	r := newBoardRig(t, []settings.Team{haTabs}, boardOn("ha"), nil)
+	r.p.EndPoll(haModel(bossPane("ha-boss", "codex")))
+	m := sent(t, r.st, haBoss, coder, "for the boss")
+	resume := r.p.TypedTurn(haBoss)
+	require.NotNil(t, resume)
+	moved := r.bossNameOnWorker(t)
+
+	var turns sync.WaitGroup
+	defer turns.Wait()
+	release := r.p.HoldRoute()
+	defer release()
+	start := r.p.RouteHolds()
+	var claimHold uint64
+	r.p.SetDeliveryProbe(func() { claimHold = r.p.RouteHolds() })
+	wait := func(method string) {
+		t.Helper()
+		buf := make([]byte, 1<<20)
+		require.Eventually(t, func() bool {
+			for stack := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+				if strings.Contains(stack, method) && strings.Contains(stack, "routelock.(*Mutex).Lock") {
+					return true
+				}
+			}
+			return false
+		}, ready, time.Millisecond)
+	}
+	turns.Go(func() { r.p.EndPoll(moved) })
+	wait("(*inbox).remember")
+	turns.Go(resume)
+	wait("(*dispatcher).claimTyped")
+	release()
+	turns.Wait()
+	r.p.SetDeliveryProbe(nil)
+	require.Equal(t, start+2, claimHold, "the poll published before the claim")
+	require.Equal(t, notice.DeliverTyped, r.p.Delivery("ha"))
+	assert.Empty(t, r.pr.all())
+	assert.Equal(t, store.MessageQueued, stateOf(t, r.st, m.ID).State)
+}
+
+func TestNewCodexBossGetsWaitingMailDuringFlush(t *testing.T) {
+	t.Parallel()
+	cfg := boardOn("ha")
+	b := notice.NewBatcher(cfg)
+	r := newBoardRig(t, []settings.Team{haTabs}, cfg, b)
+	r.p = daemon.NewPoller(r.o, r.st, r.teams, cfg, b, sinkFunc(func(notice.Message) error {
+		require.Equal(t, notice.DeliverTyped, r.p.Delivery("ha"))
+		r.p.Pass()
+		return nil
+	}))
+	r.p.EndPoll(haModel())
+	m := sent(t, r.st, haBoss, coder, "waiting")
+	batch(b, nil, blocked("ha", "ha-coder-1"))
+	r.p.EndPoll(haModel(bossPane("ha-boss", "codex")))
+	assert.Len(t, r.pr.to("w14:p1"), 1)
+	assert.Equal(t, store.MessageDelivered, stateOf(t, r.st, m.ID).State)
 }
 
 func TestBoardModeCodexBossIsTyped(t *testing.T) {

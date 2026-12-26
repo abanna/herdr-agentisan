@@ -85,7 +85,12 @@ func (d *dispatcher) claimTyped(ctx context.Context, bosses map[string]string, t
 	}
 	d.in.route.Lock()
 	defer d.in.route.Unlock()
-	if d.in.delivery(project) != notice.DeliverTyped {
+	// A poll can see the name move to a worker while serve waits for route (#264).
+	last, _ := d.in.view()
+	if d.in.delivery(project) != notice.DeliverTyped || last == nil {
+		return store.Message{}, false, nil
+	}
+	if _, held := targetOf(*last, bosses, to); held != "" {
 		return store.Message{}, false, nil
 	}
 	m, ok, err := d.claim(ctx, to)
@@ -141,7 +146,7 @@ func (o Options) boardWriter(st *store.Store) boardWriter {
 // the rows it has posted and says more remain; but a statement once
 // started, and the commit, run to their end. untyped runs it under route,
 // so a poll can wait behind one post as long as it takes, which delays
-// that poll's remember, its flush and its model hand-off (polled).
+// that poll's remember, its flush and its wake.
 func (w boardWriter) postQueued(ctx context.Context, to store.Address, project string) (store.PostedQueue, error) {
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()

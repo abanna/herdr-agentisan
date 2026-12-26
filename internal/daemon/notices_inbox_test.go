@@ -59,9 +59,8 @@ func noticeLog(t *testing.T, logs *lockedLog) []map[string]any {
 	return out
 }
 
-// TestEndPollQueuesBeforeItWakes pins M7 (A44): a poll queues its notices
-// before it gives the dispatcher its model, which wakes it, so the pass that
-// wake starts finds them.
+// TestEndPollQueuesBeforeItWakes pins M7 (A44): the poll requests a
+// dispatcher pass after the flush, even when there were no notices.
 func TestEndPollQueuesBeforeItWakes(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(0, 0)

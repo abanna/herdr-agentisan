@@ -105,7 +105,7 @@ type StatusResult struct {
 	Boss       []Member      `json:"boss"`
 	// Unbound are the team's live rows no pane is bound to, by id.
 	Unbound []UnboundWorker `json:"unbound"`
-	// Warnings are as worker spawn's: here, a boss nothing reaches (#216).
+	// Warnings describe held boss mail or refused board access on a worker's pane.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
