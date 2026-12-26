@@ -17,7 +17,7 @@ import (
 var ErrPostsWait = errors.New("[agentisan]")
 
 // WakeRetry is how long BoardWake pauses before it asks again a daemon that
-// is not there or cannot place it yet.
+// is not there, or that refused it for now.
 const WakeRetry = 10 * time.Second
 
 // readWakeNote reads what the hooks of one Claude session leave each other in
@@ -53,9 +53,12 @@ func BoardWake(ctx context.Context, socket string, payload io.Reader, pause time
 	if hook.Event == "SessionStart" {
 		req.After = nil
 	}
-	for ctx.Err() == nil {
+	for replaced := false; ctx.Err() == nil; {
 		var st BoardStateResult
-		data, err := Workforce(ctx, socket, OpBoardWait, req)
+		// One ask, not Workforce's many: those are for a command that gives up
+		// after NotReadyWindow, and this goes on for as long as it is refused.
+		raw, _ := json.Marshal(req)
+		data, err := callWith(ctx, socket, OpBoardWait, raw, OpBudget(OpBoardWait, raw)+ioTimeout)
 		err = errors.Join(err, json.Unmarshal(data, &st))
 		var refused *RequestError
 		switch {
@@ -75,11 +78,13 @@ func BoardWake(ctx context.Context, socket string, payload io.Reader, pause time
 		}
 		// One hook of a session stays: the one the note names, however late
 		// another reached the daemon. Where it names neither, as it could not be
-		// written, the one that reached the daemon last.
+		// written, the one that reached the daemon last. One that a newer hook
+		// replaced asks once more, as that one may have died.
 		last, _, _ := readWakeNote(note)
-		if last > began || last < began && refused != nil && refused.Code == codeSuperseded {
+		if last > began && replaced || last != began && refused != nil && refused.Code == codeSuperseded {
 			return nil
 		}
+		replaced = last > began
 		_ = sleep(ctx, pause)
 	}
 	return nil
