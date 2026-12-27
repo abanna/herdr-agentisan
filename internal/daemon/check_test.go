@@ -171,6 +171,8 @@ func TestTeamCheckAnswers(t *testing.T) {
 				return
 			}
 			assert.EqualValues(t, 1, checks.Load())
+			assert.Contains(t, rows[0].Next, "Before starting workers")
+			assert.Contains(t, rows[0].Next, "unchecked")
 			assert.Contains(t, rows[0].Detail, "short name ha")
 			assert.Contains(t, rows[0].Detail, repo)
 			assert.Contains(t, rows[1].Detail, "ha-boss")
@@ -205,6 +207,7 @@ func TestTeamCheckAnswers(t *testing.T) {
 				assert.Contains(t, rows[0].Next, "bundle")
 				assert.Contains(t, rows[0].Next, "agentisan-skills")
 				assert.Contains(t, rows[0].Next, "Cold start")
+				assert.Contains(t, rows[0].Next, "daemon-restart\nBefore starting workers")
 				assert.Contains(t, rows[4].Next, "skill install --project-dir")
 				assert.NoDirExists(t, filepath.Join(repo, ".claude"))
 			} else {

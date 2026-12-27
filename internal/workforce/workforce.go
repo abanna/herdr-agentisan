@@ -606,6 +606,16 @@ func (s *Service) Check(ctx context.Context, project string) ([]CheckRow, error)
 	if repo == "" {
 		return rows, nil
 	}
+	const before = "Before starting workers, verify these unchecked items. " +
+		"Missing tracker access can stop coding. Verify the installed coding skill can read the named issue. " +
+		"A rejected test command can leave suites unverified. Check the exact wrapper with the installed coding skill. " +
+		"A heavy job can exhaust memory. Verify its launcher enforces a limit before running it. " +
+		"For the dashboard, set up the turn hooks and tell each worker to end every turn with " +
+		"item: <id> followed immediately by BOSS: <stage> on the last line. With no boss, the last line is STATUS: <stage>."
+	if rows[0].Next != "" {
+		rows[0].Next += "\n"
+	}
+	rows[0].Next += before
 	td, skill := &rows[3], &rows[4]
 	if err := s.preflight(ctx, repo); err != nil {
 		td.Detail, td.Next = err.Error(), ""

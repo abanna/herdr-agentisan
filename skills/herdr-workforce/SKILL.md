@@ -30,6 +30,18 @@ skills with `/skills` in Claude. For Codex, check `.agents/skills` in the
 repo and `~/.agents/skills` yourself. Back up local edits outside
 `.claude/skills` before reinstalling.
 
+Before assigning work, read the project row's `next` even on `fine`.
+Tell the user the task's tracker, whether the coding skill can read that issue, whether
+it accepts the exact test command, and the heavy job's own memory cap.
+In a trusted project, if the installed bundle offers `workflow.probe`,
+ask it once at the project root through its MCP server. Supply `tracker`
+only when the task names it. Give the result and next step separately
+for the tracker mapping and Basic's test command form. A mapping cannot
+prove access. Basic cannot speak for other skills. If unavailable, check
+the installed instructions and say what remains unknown. Keep the test
+wrapper. A lock alone cannot prove a cap. Give each worker the dashboard
+closing lines.
+
 The boss owns the size and makeup of its team. The herdr-agentisan daemon
 executes the boss's commands and never spawns, retires or replaces an agent on
 its own (ADR-001 D1). The user and herdr can still close panes or rename tabs,

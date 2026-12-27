@@ -34,6 +34,11 @@ herdr runs the plugin from `herdr-plugin.toml`; see
    Claude files with this plugin. If a personal copy may take precedence,
    check `/skills` in Claude. For Codex, check `.agents/skills` in the repo
    and `~/.agents/skills` yourself. The command reports Codex as unchecked.
+   Read the project row's `next` even when it says `fine`. Check the tracker
+   and exact test command with the installed coding skill. Verify the heavy
+   job's own memory limit. A test lock only limits concurrency.
+   Include the [turn endings](#report-item-and-stage-from-every-turn) in the
+   first assignment so the dashboard can show the item and stage.
    Read
    `herdr-agentisan team status --project P` before filling empty slots with
    `herdr-agentisan team up --project P`.
