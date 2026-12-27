@@ -22,7 +22,9 @@ running route before starting workers. Typed mail can answer an open form.
 For Claude, set `delivery = "board"` under `[projects.P.notices]`, validate
 with `herdr-agentisan config resolve --config-dir DIR --project P` and run
 herdr's `daemon-restart` action after changes. Check again and follow the
-[board loop](#board-loop) when delivery is `board`. In Go, fix any tdaddy
+[board loop](#board-loop) when delivery is `board`. That row then says how
+to test the wake-up hooks by hand; the check does not judge them. Do the test
+once when the hooks are set up. In Go, fix any tdaddy
 refusal. The skill check compares the project's Claude copy. Check personal
 skills with `/skills` in Claude. For Codex, check `.agents/skills` in the
 repo and `~/.agents/skills` yourself. Back up local edits outside
