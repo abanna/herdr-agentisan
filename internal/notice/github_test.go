@@ -41,10 +41,23 @@ func TestGitHubEvents(t *testing.T) {
 		{PR: 50, Kind: notice.CIFailed, Key: headA, Text: "#50 CI failed at 1e0fb1b (2 of 7 checks)"},
 		{PR: 50, Kind: notice.Dirty, Key: headA, Text: "#50 has a merge conflict at 1e0fb1b"},
 		{PR: 51, Kind: notice.CIPassed, Key: headB, Text: "#51 CI passed at 38926d5"},
-		{PR: 51, Kind: notice.Approved, Text: "#51 got a 👍"},
-		{PR: 54, Kind: notice.Approved, Text: "#54 got a 👍"},
+		{PR: 51, Kind: notice.Approved, Text: "#51 got a 👍, maybe for an earlier commit (head now 38926d5)"},
+		{PR: 54, Kind: notice.Approved, Text: "#54 got a 👍, maybe for an earlier commit (head unknown)"},
 	}, got)
 	assert.Empty(t, notice.GitHubEvents(nil))
+}
+
+// A narrow board row can cut off the end of the line.
+func TestThumbsUpWarnsBeforeTheHead(t *testing.T) {
+	t.Parallel()
+	for _, head := range []string{headA, ""} {
+		pr := openPR(50, head, snapshot.CIPending, snapshot.CodexApproved, snapshot.MergeClean)
+		events := notice.GitHubEvents([]github.OpenPR{pr})
+		require.Len(t, events, 1)
+		before, _, found := strings.Cut(events[0].Text, "(head")
+		require.True(t, found)
+		assert.Contains(t, before, "maybe for an earlier commit")
+	}
 }
 
 // TestGitHubEventsCountTheChecks follows the same rollup to the dashboard

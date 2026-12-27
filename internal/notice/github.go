@@ -47,7 +47,12 @@ func GitHubEvents(prs []github.OpenPR) []GitHubEvent {
 			}
 		}
 		if p.Codex == snapshot.CodexApproved {
-			out = append(out, GitHubEvent{p.Number, Approved, "", fmt.Sprintf("#%d got a 👍", p.Number)})
+			head := "head unknown"
+			if p.Head != "" {
+				head = "head now " + short(p.Head)
+			}
+			text := fmt.Sprintf("#%d got a 👍, maybe for an earlier commit (%s)", p.Number, head)
+			out = append(out, GitHubEvent{p.Number, Approved, "", text})
 		}
 	}
 	return out
