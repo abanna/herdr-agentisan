@@ -192,7 +192,7 @@ func (s *Service) MessageStatus(ctx context.Context, id string, prove MessageCal
 // herdr's layout and the workers rows (A35: an op acts only on what it read
 // together). The sender is, in order (B4): the worker a live row binds to
 // the caller pane's terminal; a team's boss, on a pane in that team's boss
-// place; else the pane itself, by its terminal (B3), since herdr reissues
+// place if permitted by #365, else a pane by terminal (B3). Herdr reissues
 // pane ids but never terminals. With no pane confirmed it is the worker
 // req.Worker names, if a live row has that id, else ErrUnknownSender. The
 // recipient BossAlias is the sender's own team's boss.
@@ -306,12 +306,13 @@ func sender(req SendRequest, teams []placed, l layout, rows []store.Worker) (sto
 	for i, t := range teams {
 		if j := slices.IndexFunc(t.pr.Boss, func(w team.Worker) bool { return w.Pane.ID == pane.PaneID }); j >= 0 {
 			boss, from := tabsOf(t.Team).BossTab(), t.pr.Boss[j].Pane
-			isAgent := func(p team.Pane) bool {
-				return p.IsAgent() || slices.ContainsFunc(l.Agents, func(a herdr.AgentInfo) bool { return a.PaneID == p.ID })
-			}
-			other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != from.ID && isAgent(w.Pane) }
-			if from.Name != boss && isAgent(from) && slices.ContainsFunc(t.pr.Boss, other) {
-				return store.Address{}, nil, fmt.Errorf("%w: two agents share the boss's tab, so only the session named %s can send as the boss or check its messages", ErrUnknownSender, boss)
+			other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != from.ID }
+			if from.Name != boss && slices.ContainsFunc(t.pr.Boss, other) {
+				if k := slices.IndexFunc(t.pr.Boss, func(w team.Worker) bool { return other(w) && w.Pane.Name == boss }); k >= 0 {
+					return store.Address{}, nil, fmt.Errorf("%w: another session holds %q in pane %q", ErrUnknownSender, boss, t.pr.Boss[k].Pane.ID)
+				}
+				return store.Address{}, nil, fmt.Errorf("%w: no unbound pane here holds %q. Run: herdr agent rename %s %s",
+					ErrUnknownSender, boss, unnamedPane, boss)
 			}
 			return store.Address{Kind: store.KindBoss, ID: boss}, &teams[i].Team, nil
 		}

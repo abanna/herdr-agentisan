@@ -31,15 +31,21 @@ func TestASessionBesideTheBossIsNotTheBoss(t *testing.T) {
 		undetect   bool
 		fail       bool
 		foreground bool
+		argv       []string
 	}{
-		"named <boss>-next":              {beside: []map[string]any{named("w14:p1", "ha-boss-next")}},
-		"another candidate name":         {beside: []map[string]any{named("w14:p1", "successor")}},
-		"listed with no name yet":        {beside: []map[string]any{named("w14:p1", "")}},
-		"not listed yet":                 {},
-		"not detected yet, a hook only":  {undetect: true},
-		"Claude started since the poll":  {undetect: true, foreground: true},
-		"agent.list fails":               {beside: []map[string]any{named("w14:p1", "ha-boss-next")}, fail: true},
-		"agent.list fails, with no name": {fail: true},
+		"named <boss>-next":                   {beside: []map[string]any{named("w14:p1", "ha-boss-next")}},
+		"another candidate name":              {beside: []map[string]any{named("w14:p1", "successor")}},
+		"listed with no name yet":             {beside: []map[string]any{named("w14:p1", "")}},
+		"not listed yet":                      {},
+		"no foreground processes":             {undetect: true},
+		"listed after pane.list without argv": {undetect: true, beside: []map[string]any{named("w14:p1", "")}, foreground: true},
+		"undetected without argv":             {undetect: true, foreground: true},
+		"unknown foreground":                  {undetect: true, foreground: true, argv: []string{"wrapper"}},
+		"shell":                               {undetect: true, foreground: true, argv: []string{"-zsh"}},
+		"shell command, failed list":          {undetect: true, fail: true, foreground: true, argv: []string{"herdr-agentisan", "board", "read"}},
+		"Claude started since the poll":       {undetect: true, foreground: true, argv: []string{"/bin/claude"}},
+		"agent.list fails":                    {beside: []map[string]any{named("w14:p1", "ha-boss-next")}, fail: true},
+		"agent.list fails, with no name":      {fail: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -51,25 +57,25 @@ func TestASessionBesideTheBossIsNotTheBoss(t *testing.T) {
 			lb.th.failAgents(tc.fail)
 			polled(t, lb.th.srv, 3)
 			if tc.foreground {
-				lb.th.setProcs("w14:p1", agentProc(os.Getpid(), "/bin/claude"))
+				lb.th.setProcs("w14:p1", agentProc(os.Getpid(), tc.argv...))
 			}
 			// A single request distinguishes a final refusal from a retry loop.
 			refused := decodeReply(t, askLine(t, lb.sock, `{"v":1,"op":"board.wait","args":{"wake":"beside"}}`))
 			require.NotNil(t, refused.Error)
 			require.Equal(t, "not_allowed", refused.Error.Code)
 			require.NoError(t, daemon.BoardWake(t.Context(), lb.sock, payload("beside", "SessionStart"), 10*time.Millisecond))
-			if !tc.undetect || tc.foreground {
-				for _, ask := range []string{
-					peek,
-					`{"v":1,"op":"board.read","args":{"all":true}}`,
-					`{"v":1,"op":"board.seen","args":{"upto":1}}`,
-					`{"v":1,"op":"board.wait","args":{"timeout":100000000}}`,
-				} {
-					r := decodeReply(t, askLine(t, lb.sock, ask))
-					require.NotNil(t, r.Error, "the second session ran %s", ask)
-					assert.Equal(t, "not_allowed", r.Error.Code)
-					assert.Contains(t, r.Error.Message, "only the session named ha-boss")
-				}
+
+			for _, ask := range []string{
+				peek,
+				`{"v":1,"op":"board.read","args":{"all":true}}`,
+				`{"v":1,"op":"board.seen","args":{"upto":1}}`,
+				`{"v":1,"op":"board.wait","args":{"timeout":100000000}}`,
+			} {
+				r := decodeReply(t, askLine(t, lb.sock, ask))
+				require.NotNil(t, r.Error, "the second session ran %s", ask)
+				assert.Equal(t, "not_allowed", r.Error.Code)
+				assert.Contains(t, r.Error.Message, `another session holds "ha-boss" in pane "w14:p3"`)
+				assert.NotContains(t, r.Error.Message, "\n")
 			}
 
 			lb.th.setPane("w14:p1", "agent", "claude")
@@ -98,6 +104,7 @@ type besideHerdr struct {
 	herdr.Client
 	holder atomic.Pointer[herdr.Agent]
 	asked  atomic.Int32
+	list   []herdr.AgentInfo
 }
 
 func (h *besideHerdr) GetAgent(_ context.Context, name string) (herdr.Agent, error) {
@@ -106,6 +113,13 @@ func (h *besideHerdr) GetAgent(_ context.Context, name string) (herdr.Agent, err
 		return *a, nil
 	}
 	return herdr.Agent{}, errors.New("herdr unavailable")
+}
+
+func (h *besideHerdr) ListAgents(context.Context) ([]herdr.AgentInfo, error) {
+	if h.list == nil {
+		return nil, errors.New("list unavailable")
+	}
+	return h.list, nil
 }
 
 // besideTeam is team ha whose last poll saw the boss in w1:pB (pid 101) and
@@ -127,7 +141,7 @@ func besideTeam(t *testing.T, other team.Worker) (*besideHerdr, func(pid int) (d
 
 // TestTheNameDecidesBesideTheBoss (#365): the poll's model still has the old
 // names, so only a fresh agent.get can answer; it is asked only when another
-// unbound pane shares the boss's place with the calling agent.
+// unbound pane shares the boss's place with the caller.
 func TestTheNameDecidesBesideTheBoss(t *testing.T) {
 	t.Parallel()
 	next := team.Worker{Pane: team.Pane{Name: "ha-boss-next", Agent: "claude"}}
@@ -152,7 +166,8 @@ func TestTheNameDecidesBesideTheBoss(t *testing.T) {
 		"boss beside a shell, lookup failed":    {team.Worker{}, "", boss, nil, 1},
 		"boss beside a shell, lookup works":     {team.Worker{}, "w1:pB", boss, nil, 1},
 		"undetected holder beside an agent":     {team.Worker{}, "w1:pE", boss, daemon.ErrNotAllowed, 1},
-		"a shell beside the boss reads":         {team.Worker{}, "", other, nil, 0},
+		"a shell beside the boss":               {team.Worker{}, "w1:pB", other, daemon.ErrNotAllowed, 1},
+		"shell lookup failed":                   {team.Worker{}, "", other, daemon.ErrNotReady, 1},
 		"a worker's pane is no other boss":      {bound, "", boss, nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -328,6 +343,7 @@ func TestProbeBossUnseenInModel(t *testing.T) {
 	} {
 		r := decodeReply(t, askLine(t, lb.sock, line))
 		if assert.NotNil(t, r.Error, "candidate ran %s: %s", line, r.Data) {
+			assert.Contains(t, r.Error.Message, `another session holds "ha-boss" in pane "w14:p3"`)
 			assert.Equal(t, "not_allowed", r.Error.Code)
 		}
 	}
@@ -347,4 +363,30 @@ func TestLoneBossSkipsNameLookup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, store.ReaderBoss, who.Reader)
 	assert.Zero(t, h.asked.Load())
+}
+
+// A broken name lookup need not interrupt either boss. A fresh list can
+// establish a takeover even when the last poll still names the old pane.
+func TestBossListAfterFailedLookup(t *testing.T) {
+	t.Parallel()
+	for _, holder := range []string{"w1:pB", "w1:pE", "w1:pF", "w2:pB", ""} {
+		t.Run("holder="+holder, func(t *testing.T) {
+			t.Parallel()
+			h, place := besideTeam(t, team.Worker{Pane: team.Pane{Agent: "claude"}})
+			h.list = []herdr.AgentInfo{{PaneID: "w1:pE", Name: "next"}}
+			if holder != "" {
+				h.list = append(h.list, herdr.AgentInfo{PaneID: holder, Name: "ha-boss"})
+			}
+			for pid, other := range map[int]string{101: "w1:pE", 501: "w1:pB"} {
+				who, err := place(pid)
+				if holder == other {
+					require.ErrorIs(t, err, daemon.ErrNotAllowed)
+					assert.ErrorContains(t, err, holder)
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, store.ReaderBoss, who.Reader)
+				}
+			}
+		})
+	}
 }

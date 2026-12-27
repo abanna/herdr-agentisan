@@ -13,8 +13,8 @@ import (
 
 // TestASessionBesideTheBossDoesNotSendAsTheBoss (#365): while another pane of
 // the boss's tab has the boss's name, an agent beside it, under any name or
-// none, sends nothing and reads no message's status; a shell there still
-// sends as the boss, and the agent does once the name is its own.
+// none, sends nothing and reads no message's status; a shell there gets the
+// same refusal. The agent can send once the name is its own.
 func TestASessionBesideTheBossDoesNotSendAsTheBoss(t *testing.T) {
 	t.Parallel()
 	for name, own := range map[string]string{"named next": "ha-boss-next", "another name": "successor", "no name": ""} {
@@ -28,19 +28,21 @@ func TestASessionBesideTheBossDoesNotSendAsTheBoss(t *testing.T) {
 			send := func(pane string) (workforce.SendResult, error) {
 				return f.svc.Send(t.Context(), workforce.SendRequest{To: coder.ID, Body: "hi", CallerPane: pane})
 			}
-			status := func(id string) error {
-				_, err := f.svc.MessageStatus(t.Context(), id, func([]herdr.PaneInfo) (string, error) { return beside, nil })
+			status := func(id, caller string) error {
+				_, err := f.svc.MessageStatus(t.Context(), id, func([]herdr.PaneInfo) (string, error) { return caller, nil })
 				return err
 			}
-			for _, pane := range []string{f.boss, shell} {
-				m, err := send(pane)
-				require.NoError(t, err)
-				assert.Equal(t, store.KindBoss, m.From.Kind)
-				require.ErrorIs(t, status(m.ID), workforce.ErrUnknownSender)
+			m, err := send(f.boss)
+			require.NoError(t, err)
+			assert.Equal(t, store.KindBoss, m.From.Kind)
+			for _, pane := range []string{beside, shell} {
+				_, sendErr := send(pane)
+				for _, refusal := range []error{sendErr, status(m.ID, pane)} {
+					require.ErrorIs(t, refusal, workforce.ErrUnknownSender)
+					assert.ErrorContains(t, refusal, `another session holds "ha-boss" in pane "`+f.boss+`"`)
+					assert.NotContains(t, refusal.Error(), "\n")
+				}
 			}
-			_, err := send(beside)
-			require.ErrorIs(t, err, workforce.ErrUnknownSender)
-			assert.ErrorContains(t, err, "only the session named ha-boss")
 			f.h.fail["agent.list"] = "busy"
 			_, err = send(beside)
 			require.ErrorIs(t, err, workforce.ErrHerdr)
@@ -49,11 +51,14 @@ func TestASessionBesideTheBossDoesNotSendAsTheBoss(t *testing.T) {
 			f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
 			_, err = send(beside)
 			require.ErrorIs(t, err, workforce.ErrUnknownSender, "neither agent has the name")
+			_, err = send(shell)
+			require.ErrorIs(t, err, workforce.ErrUnknownSender)
+			assert.ErrorContains(t, err, `no unbound pane here holds "ha-boss"`)
 			f.h.setPane(beside, func(p *fakePane) { p.name = "ha-boss" })
-			m, err := send(beside)
+			m, err = send(beside)
 			require.NoError(t, err)
 			assert.Equal(t, workforce.Party{Kind: store.KindBoss, ID: "ha-boss"}, m.From)
-			require.NoError(t, status(m.ID))
+			require.NoError(t, status(m.ID, beside))
 		})
 	}
 }
@@ -66,6 +71,7 @@ func TestAWorkerWithTheBossesNameIsNoBossBeside(t *testing.T) {
 	coder := f.worker(t, "ha-coder-1", "coder")
 	worker := f.h.addPane(f.boss, "claude", "idle")
 	f.bindRow(t, "ha-coder-7", "coder", worker)
+	f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
 	f.h.setPane(worker, func(p *fakePane) { p.name = "ha-boss" })
 	m, err := f.svc.Send(t.Context(), workforce.SendRequest{To: coder.ID, Body: "hi", CallerPane: f.boss})
 	require.NoError(t, err)
@@ -132,6 +138,30 @@ func TestUnnamedNeighbourBesideTheBossBetweenLists(t *testing.T) {
 				_, err = f.svc.MessageStatus(t.Context(), m.ID, func([]herdr.PaneInfo) (string, error) { return f.boss, nil })
 			}
 			require.ErrorIs(t, err, workforce.ErrUnknownSender)
+			assert.ErrorContains(t, err, `no unbound pane here holds "ha-boss"`)
 		})
+	}
+}
+
+// Even if neither list reports an agent beside an unnamed boss, no
+// program in either pane gets to send or check the boss's sent messages.
+func TestNoNameWithAShellSplit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, sendConfig)
+	coder := f.worker(t, "ha-coder-1", "coder")
+	f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
+	req := workforce.SendRequest{To: coder.ID, Body: "hi", CallerPane: f.boss}
+	m, err := f.svc.Send(t.Context(), req)
+	require.NoError(t, err)
+	split := f.h.addPane(f.boss, "", "")
+	const refusal = `no sender can be found: no unbound pane here holds "ha-boss". Run: herdr agent rename <the boss's pane> ha-boss`
+	for _, pane := range []string{split, f.boss} {
+		req.CallerPane = pane
+		_, err = f.svc.Send(t.Context(), req)
+		require.ErrorIs(t, err, workforce.ErrUnknownSender)
+		assert.EqualError(t, err, refusal)
+		_, err = f.svc.MessageStatus(t.Context(), m.ID, func([]herdr.PaneInfo) (string, error) { return pane, nil })
+		require.ErrorIs(t, err, workforce.ErrUnknownSender)
+		assert.EqualError(t, err, refusal)
 	}
 }
