@@ -48,6 +48,8 @@ type launchModel struct {
 	// (A47).
 	startedAt time.Time
 	model     string
+	// A poll saw the clock go behind this process's cached start.
+	rolledBack bool
 	// asked is when the pane was asked.
 	asked time.Time
 }
@@ -109,6 +111,10 @@ func (lm *launchModels) refresh(ctx context.Context, c herdr.Client, pp paneProc
 	for _, p := range panes {
 		listed[p.PaneID] = true
 		if e, ok := lm.byPane[p.PaneID]; ok && e.holds(p, startTime, now) {
+			if !e.rolledBack && now.Before(e.startedAt) {
+				e.rolledBack = true
+				lm.byPane[p.PaneID] = e
+			}
 			if e.model != "" {
 				out[p.PaneID] = e.model
 			}
@@ -206,6 +212,18 @@ func (lm *launchModels) started(wall func(start uint64) (time.Time, error)) map[
 			lm.byPane[id] = e
 		}
 		out[id] = e.startedAt
+	}
+	return out
+}
+
+// reportStarts keeps the runtime fixed (A47) but treats a start crossed
+// by the clock as unknown for reports, even after the clock catches up.
+func (lm *launchModels) reportStarts(starts map[string]time.Time) map[string]time.Time {
+	out := make(map[string]time.Time, len(starts))
+	for id, at := range starts {
+		if !lm.byPane[id].rolledBack {
+			out[id] = at
+		}
 	}
 	return out
 }
