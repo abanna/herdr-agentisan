@@ -292,7 +292,8 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 		return nil, "", err
 	}
 	// The boss's runtime is its agent process's (A47).
-	started := tp.models.started(o.Hooks.StartedAt)
+	runtimeStarts := tp.models.started(o.Hooks.StartedAt)
+	started := tp.models.reportStarts(runtimeStarts)
 	team.GateCtx(&m, started)
 	weekly := tp.weeks(seats, started, now)
 	tp.cache.mu.Lock()
@@ -319,7 +320,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 			tp.header.fill(project, s, now)
 			setSlots(s, slots(project))
 			team.FillModels(s, models)
-			team.FillBossStart(s, started)
+			team.FillBossStart(s, runtimeStarts)
 			team.Describe(s, tp.descriptions.of(project))
 			o.fillBoardUnread(ctx, st, project, s)
 		}
