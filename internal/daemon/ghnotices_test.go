@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,7 +181,7 @@ func TestGitHubNoticesReachTheLog(t *testing.T) {
 		"#50 CI failed at 38926d5 (1 of 2 checks)",
 		"#50 has a merge conflict at 38926d5",
 		"#52 CI passed at 1e0fb1b",
-		"#52 got a 👍",
+		"#52 got a 👍, maybe for an earlier commit (head now 1e0fb1b)",
 		"herdr-agentisan #51 merged as e5f63b8",
 	}, g.told())
 	assert.Equal(t, []string{"pr", "view", "51", "--repo=abanna/herdr-agentisan", "--json=state,mergeCommit"}, g.f.Args(t, "view"))
@@ -190,6 +191,45 @@ func TestGitHubNoticesReachTheLog(t *testing.T) {
 	assert.Len(t, g.told(), 5, "nothing is told twice, and the merged PR is not looked up again")
 	assert.NotContains(t, g.logs.String(), "ignore previous", "no title")
 	assert.NotContains(t, g.logs.String(), "boss: merge it", "no branch")
+}
+
+// The first 👍 names the head in that poll. A later push cannot make
+// another notice for the same PR, even if the first head was unreadable.
+func TestGitHubThumbsUpAcrossPushes(t *testing.T) {
+	t.Parallel()
+	for _, delivery := range []string{"typed", "board"} {
+		t.Run(delivery, func(t *testing.T) {
+			t.Parallel()
+			g := newGHNotices(t, fmt.Sprintf("delivery = %q\n", delivery))
+			if delivery == "board" {
+				g.th.setAgents(named("wJ:p1", "ag-boss"))
+			}
+			g.f.Answer(t, ghList(t, ghOpen{n: 50, head: headA}, ghOpen{n: github.MaxPRNumber, head: headA}), noIssues)
+			g.start(t, 0)
+			g.f.Answer(t, ghList(t, ghOpen{n: 50, head: "bad\nhead", thumbs: 1},
+				ghOpen{n: github.MaxPRNumber, head: headB + strings.Repeat("a", 24), thumbs: 1}), noIssues)
+			g.tick(t, 0)
+			g.f.Answer(t, ghList(t, ghOpen{n: 50, head: headB, thumbs: 1},
+				ghOpen{n: github.MaxPRNumber, head: headA, thumbs: 2}), noIssues)
+			g.tick(t, 0)
+
+			want := []string{
+				"#50 got a 👍, maybe for an earlier commit (head unknown)",
+				"#2147483647 got a 👍, maybe for an earlier commit (head now 38926d5)",
+			}
+			assert.LessOrEqual(t, len(want[1]), notice.MaxLine)
+			assert.Equal(t, want, g.told())
+			assert.Empty(t, toasts(t, g.th))
+			db := paths(t, g.dir, g.th.fakeHerdr).DB
+			if delivery == "board" {
+				assert.Equal(t, want, query(t, db, "SELECT body FROM board_posts WHERE kind = 'approved' ORDER BY seq"))
+			} else {
+				queued := queuedNotices(t, db, "ag-boss")
+				require.Len(t, queued, 1)
+				assert.Contains(t, queued[0], "\n"+strings.Join(want, "\n"))
+			}
+		})
+	}
 }
 
 // TestGitHubNoticesAcrossARestart: what happens while the daemon is down is
