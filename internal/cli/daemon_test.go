@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -266,6 +267,15 @@ func TestCommandsRunInAWorktreeWorkspace(t *testing.T) {
 // is this line, so a restart that spawned nothing fails at its own step
 // (QA debt Draft 8).
 var spawnedLine = regexp.MustCompile(`(?m)^daemon running \(pid \d+\)$`)
+
+// TestDaemonHealthHelpSaysNoEnvelope: the team commands answer --json in an
+// {ok, data} envelope and health does not, so its help says so (#362).
+func TestDaemonHealthHelpSaysNoEnvelope(t *testing.T) {
+	t.Parallel()
+	out, err := runCtx(t.Context(), "daemon", "health", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(strings.Fields(out), " "), "no {ok, data} envelope")
+}
 
 // TestDaemonHealthText: the human form names the pid, the herdr protocol, the
 // socket and the state database's schema version and focus rows.

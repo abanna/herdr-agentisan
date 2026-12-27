@@ -301,12 +301,12 @@ func TestConfigResolveConfigDir(t *testing.T) {
 		},
 		"neither": {
 			wantErr: settings.ErrNoConfigDir,
-			wantIn:  []string{"--config-dir", "HERDR_PLUGIN_CONFIG_DIR"},
+			wantIn:  []string{"--config-dir", "HERDR_PLUGIN_CONFIG_DIR", "herdr/plugins/config/nerdsrun.agentisan under $XDG_CONFIG_HOME if set, else ~/.config"},
 		},
 		"HERDR_PLUGIN_CONFIG_DIR empty": {
 			env:     map[string]string{"HERDR_PLUGIN_CONFIG_DIR": ""},
 			wantErr: settings.ErrNoConfigDir,
-			wantIn:  []string{"--config-dir", "HERDR_PLUGIN_CONFIG_DIR"},
+			wantIn:  []string{"--config-dir", "HERDR_PLUGIN_CONFIG_DIR", "herdr/plugins/config/nerdsrun.agentisan under $XDG_CONFIG_HOME if set, else ~/.config"},
 		},
 	}
 	for name, tc := range tests {

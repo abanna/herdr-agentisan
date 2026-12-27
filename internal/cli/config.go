@@ -95,7 +95,7 @@ func newConfigResolveCmd() *cobra.Command {
 				ConfigDir: dir, Project: project, Set: sets, LookupEnv: lookup,
 			})
 			if errors.Is(err, settings.ErrNoConfigDir) {
-				return fmt.Errorf("pass --config-dir or set HERDR_PLUGIN_CONFIG_DIR: %w", err)
+				return fmt.Errorf("pass --config-dir or set HERDR_PLUGIN_CONFIG_DIR (herdr/plugins/config/nerdsrun.agentisan under $XDG_CONFIG_HOME if set, else ~/.config): %w", err)
 			}
 			if err != nil {
 				return fmt.Errorf("config resolve: %w", err)
