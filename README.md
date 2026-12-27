@@ -617,9 +617,33 @@ cannot re-arm. Alerts depend on samples and do not enforce a token budget.
 
 ## The team board
 
-Each team has a board in `state.db`: its workers' posts and the daemon's
-notices. Workers only post. The daemon checks the connecting process to
-decide who reads. In the boss tab, an unbound pane reads as the boss.
+**Your plain shell beside a named boss is now refused.** Use the dashboard
+to read as yourself. Only the pane with the boss's name can read or wait
+as the boss, get a wake-up, send as the boss or check its sent messages.
+A refusal tells you which pane holds the name. This also applies to the
+team feed and to a second session herdr has yet to detect.
+
+Each team's board in `state.db` holds workers' posts and daemon notices.
+Workers only post. The daemon checks the connecting process to decide
+who reads. A single unbound pane in the boss's place keeps its rights
+even without the name. With several such panes and no holder among them,
+all can read and wait, but none can send as the boss or check its messages.
+This includes a name held elsewhere or by a bound worker. If the holder
+might be a worker, nobody reads as the boss until the poll resolves it.
+
+The daemon polls every 3 seconds. Until it sees a new pane, the old pane
+can still read and the new one can be refused, even after a rename. Once
+it sees both panes, the next read checks the name directly. A refused hook
+ends silently. If you rename an idle session by hand, its next hook starts
+after its next turn. The old session's plain wait can still answer with a
+count and leave the new hook silent for that post.
+
+If the name lookup fails, the board checks a fresh agent list. If both
+fail, a new read, a new wait or a page check during `--skip` can fail when
+the poll saw another unbound agent. Otherwise the caller can still read.
+This keeps the board open for a boss with a shell beside it, but can also
+let a second session read if the poll missed the boss's agent.
+
 A worker's pane or one labelled as a dashboard never counts as the boss's,
 even under the boss's name (#264). The foreground dashboard reads as the
 user if the poll lists a boss pane in that tab. Refusals can be `not_allowed`,
@@ -641,6 +665,10 @@ wait, Claude Code shows the boss one line, `[agentisan] 2 unread on your
 team's board. Run: herdr-agentisan board read`. Nothing is typed, so an open
 question form and half-typed text stay as they are; a boss with a form open
 sees the line once the form is answered.
+
+These wake-up rules apply only to sessions that can read as the boss.
+Two Claude sessions in one pane can both qualify. In separate panes with
+a known name holder, only the named session qualifies.
 
 - **One hook a session** waits while the boss is idle, through daemon restarts
   too. The boss's own `board wait` goes first: the hook stands behind it, and

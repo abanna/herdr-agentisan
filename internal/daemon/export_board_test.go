@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog"
 	"modernc.org/sqlite"
 
-	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/store"
@@ -62,7 +61,7 @@ func ServeWakes(t testing.TB, dir string, st *store.Store, place func(context.Co
 }
 
 // PlaceBoardCaller is the daemon's placement of a board op's caller (A60).
-func PlaceBoardCaller(view func() (*team.Model, map[string]string), c herdr.Client, stat report.StatFunc, uid int) func(context.Context, Peer) (BoardCaller, error) {
+func PlaceBoardCaller(view func() (*team.Model, map[string]string), c paneProber, stat report.StatFunc, uid int) func(context.Context, Peer) (BoardCaller, error) {
 	return placeBoardCaller(view, c, stat, uid)
 }
 

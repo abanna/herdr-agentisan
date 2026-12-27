@@ -37,7 +37,7 @@ const (
 const (
 	// BoardBudget bounds a read: the caller's placement, at most
 	// a pane.list and a pane.process_info a pane in a boss's tab, and one
-	// transaction.
+	// name check for a split (with a fallback list), then one transaction.
 	BoardBudget = 10 * time.Second
 	// DefaultBoardWait is how long a board wait waits when it is given no
 	// timeout.
@@ -442,6 +442,8 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 
 // paneProber is what placing a caller asks herdr.
 type paneProber interface {
+	GetAgent(ctx context.Context, target string) (herdr.Agent, error)
+	ListAgents(ctx context.Context) ([]herdr.AgentInfo, error)
 	ListPanes(ctx context.Context) ([]herdr.PaneInfo, error)
 	PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
 }
@@ -459,8 +461,8 @@ func (o Options) newBoardOps(st *store.Store, view func() (*team.Model, map[stri
 
 // placeBoardCaller places a caller (A60): in a team's boss place, for a tabs
 // team each pane of its tab but the dashboard's split or a live worker's, it reads
-// that team's board as the boss; in a pane of that place or of the boss's
-// tab whose foreground runs the plugin's dashboard, as the user. A dashboard
+// as the boss subject to the name check below. In that place or the boss's
+// tab, the foreground dashboard reads as the user. A dashboard
 // started in an unlabelled split can be among the boss's panes. Anything else is
 // ErrNotAllowed, a caller the kernel told nothing of or that runs as
 // another user included: the check fails closed. Its process is matched to
@@ -474,7 +476,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 		case int64(p.UID) != int64(uid):
 			return boardCaller{}, fmt.Errorf("%w: the caller runs as another user", ErrNotAllowed)
 		}
-		m, _ := view()
+		m, bosses := view()
 		if m == nil {
 			return boardCaller{}, fmt.Errorf("%w: the team poll has no model to place the caller in", ErrNotReady)
 		}
@@ -507,7 +509,28 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 					if m.MaybeWorker[b.Pane.ID] {
 						return boardCaller{}, fmt.Errorf("%w: pane %s may be a live worker's", ErrNotReady, b.Pane.ID)
 					}
-					return boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}, nil
+					// Check the name even for a shell. Detection can lag a split (#365).
+					other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != b.Pane.ID }
+					who := boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}
+					if !slices.ContainsFunc(pr.Boss, other) {
+						return who, nil
+					}
+					boss := bosses[pr.Name]
+					holder, err := c.GetAgent(ctx, boss)
+					if err != nil && !errors.Is(err, herdr.ErrAgentNotFound) {
+						agents, listErr := c.ListAgents(ctx)
+						// If both calls fail, a shell split alone must not lock the boss out.
+						if listErr != nil && slices.ContainsFunc(pr.Boss, func(w team.Worker) bool { return other(w) && w.Pane.IsAgent() }) {
+							return boardCaller{}, fmt.Errorf("%w: retry once herdr can find %s: %w", ErrNotReady, boss, err)
+						}
+						if i := slices.IndexFunc(agents, func(a herdr.AgentInfo) bool { return a.Name == boss }); i >= 0 {
+							holder.PaneID = agents[i].PaneID
+						}
+					}
+					if slices.ContainsFunc(pr.Boss, func(w team.Worker) bool { return other(w) && w.Pane.ID == holder.PaneID }) {
+						return boardCaller{}, fmt.Errorf("%w: another session holds %q in pane %q", ErrNotAllowed, boss, holder.PaneID)
+					}
+					return who, nil
 				}
 			}
 		}

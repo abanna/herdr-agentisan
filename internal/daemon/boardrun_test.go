@@ -153,17 +153,19 @@ func TestBoardOpsOnTheRealDaemon(t *testing.T) {
 	assert.Contains(t, string(r.Data), `"timed_out":true`, "every post is marked, so the wait times out")
 }
 
-// TestBoardReadsAsTheBossInAnyPaneOfTheBossTab (A60, QA #133 F0): for a tabs
-// team the boss's place is the boss's tab, as the real resolver builds it, so
-// a process in another pane of it, such as the team feed or the old boss
-// during a handoff, reads as the boss. Every such pane is the boss's or the
-// user's; workers each have a tab of their own.
-func TestBoardReadsAsTheBossInAnyPaneOfTheBossTab(t *testing.T) {
+// TestBoardFeedBesideTheBoss (#365, A60) exercises the real tabs resolver.
+// The feed shares the boss's mark only while no pane here holds the name.
+func TestBoardFeedBesideTheBoss(t *testing.T) {
 	t.Parallel()
 	pid := uint32(os.Getpid()) //nolint:gosec // G115: a pid fits
 	feed := map[string]any{"pane_id": "w14:p1G", "terminal_id": "term_w14:p1G", "workspace_id": "w14", "tab_id": "w14:t1", "agent": nil}
-	_, sock, place := boardTeam(t, "a post", feed)
+	th, sock, place := boardTeam(t, "a post", feed)
 	place(map[string]uint32{"w14:p1G": pid})
+	refused := readsOnce(t, sock)
+	require.NotNil(t, refused.Error)
+	assert.Equal(t, "not_allowed", refused.Error.Code)
+	assert.Contains(t, refused.Error.Message, "w14:p1")
+	th.setAgents(named("w14:p2", "ha-coder-1"))
 	r := readsOnce(t, sock)
 	require.True(t, r.OK, "%+v", r.Error)
 	assert.Contains(t, string(r.Data), `"reader":"boss"`)

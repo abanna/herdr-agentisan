@@ -52,7 +52,7 @@ draw no boss warning. A refusal exits 1:
 | Code | Why |
 | --- | --- |
 | `unknown_recipient` | No live worker has the id and no team's boss has the name, or `boss` came from a pane in no team |
-| `unknown_sender` | For a plain send, no pane is confirmed and `HERDR_AGENTISAN_WORKER` names no live worker. For `send --message-id` or `message status`, the daemon cannot prove the caller's pane |
+| `unknown_sender` | For a plain send, no pane is confirmed and `HERDR_AGENTISAN_WORKER` names no live worker. For `send --message-id` or `message status`, the daemon cannot prove the caller's pane. For all three, a pane sharing the boss's place lacks the boss's name |
 | `caller_unverified` | The command runs under Codex, but not in its pane's own Codex, so its pane and `HERDR_AGENTISAN_WORKER` may be another session's: start Codex with `--no-daemon`, and run `send` outside its sandbox (A64). Nothing was queued, and the daemon was never asked |
 | `too_large` | The body is over 8 KiB. Save the original in a shared file and run `herdr-agentisan send <to> --file <path>`. If you chose a message ID, [keep it](#sending-a-file-by-reference). The command reads only the first 8,193 bytes of oversized stdin |
 | `bad_request` | No body, an empty one, one with a NUL, or one that is not UTF-8. Quote a body with spaces, put one starting with `-` after `--`, or pass `-` |
@@ -160,9 +160,13 @@ own Codex, `codex --no-daemon` as spawned workers run. On the shared
 app-server both are the session's that started the daemon, so `send` is
 refused `caller_unverified` there (A64).
 
-Any pane in the boss's place sends as the boss: a shell split in the
-`<short>-boss` tab, or a second tab of that name. The boss can also
-`send boss` to itself.
+**Your plain shell beside a named boss is now refused.** When more than one
+unbound pane shares the boss's place, only the pane named `<short>-boss`
+can send as the boss or check sent messages. This includes splits and a
+second tab of the same name. The refusal identifies the pane holding the
+name. If none of those panes has it, all get `unknown_sender`. A lone
+unbound pane still sends as the boss even without the name. The boss can
+also `send boss` to itself.
 
 There is no authentication, as with `herdr agent prompt`. The daemon takes
 the pane the command names, so any process of yours that reaches the
@@ -311,9 +315,14 @@ fails to list panes, workspaces or tabs, the rest wait for a good poll.
   reconcile succeeds.
 - If another project takes over the short code, its boss gets waiting mail.
 - If the model includes a boss pane in the tab, any session there can read
-  through the foreground dashboard as the user. Any unbound pane the model
-  lists under the boss can read as the boss under any name, unless the last
-  poll could not rule a worker out there.
+  through the foreground dashboard as the user. Once the poll sees both
+  panes, only the named boss can read or wait as the boss. The other
+  pane's wake hook ends. If someone renames that session while it is idle,
+  it gets a new hook after its next turn. If the name is free, outside the
+  boss's place or on a bound worker, all unbound panes there can read.
+  The poll must rule out a worker in the reader's pane first. If the name
+  lookup and a fresh agent list both fail, a pane can read unless the poll
+  saw another unbound agent there. See [the board](../README.md#the-team-board).
   With a shared Codex app-server another session can open the dashboard
   and mark the boss's posts read.
 
@@ -337,8 +346,8 @@ agent's input took the text, not that the agent has acted on it.
 
 ## Pane senders
 
-A pane that holds no worker and no boss sends as its terminal: its messages
-arrive `from` the terminal's id, which `send` does not take as a recipient.
+A pane outside the boss's place with no bound worker sends as its terminal.
+Its messages arrive `from` the terminal's id, which `send` does not take as a recipient.
 The daemon types its notices into that pane while an agent runs there. They fail, with
 no further notice, when the pane has closed, or after an hour when no agent
 runs in it. A herdr live handoff or restart gives every pane a new terminal,
