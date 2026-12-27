@@ -663,10 +663,12 @@ herdr-agentisan board wait --skip ci_passed,approved  # boss only, still wakes o
 A boss that runs Claude need not remember the wait once the
 [wake hooks](#report-item-and-stage-from-every-turn) are installed. They run
 `board wait --wake` when a session starts and after each turn. When posts
-wait, Claude Code shows the boss one line, `[agentisan] 2 unread on your
-team's board. Run: herdr-agentisan board read`. Nothing is typed, so an open
-question form and half-typed text stay as they are; a boss with a form open
-sees the line once the form is answered.
+wait, the hook writes one line to stderr with the unread count and the
+command `herdr-agentisan board read`, then exits 2. Claude Code can wake
+an idle boss with that feedback. The terminal may show only `Stop hook
+feedback`. If a turn is already in progress, Claude Code passes the reminder
+to that turn, which can end without the boss reading the posts. The hook
+types nothing and leaves open question forms and half-typed text alone.
 
 These wake-up rules apply only to sessions that can read as the boss.
 Two Claude sessions in one pane can both qualify. In separate panes with
@@ -682,8 +684,8 @@ a known name holder, only the named session qualifies.
 - **A reminder, not a receipt.** Its count is of the posts unread when it was
   taken. The post stays unread on the board whatever happens to the line. Two
   Claude sessions in the boss's tab, `claude -p` included, are each told.
-- **When nothing wakes an idle boss.** If the hook goes while the boss is
-  idle, no post wakes it for as long as it stays idle. That happens when the
+- **When nothing wakes an idle boss.** Without a hook or a running
+  `board wait`, no post wakes an idle boss. The hook can be missing when the
   hook's process is killed, when the turn it woke was interrupted (Esc) or
   failed with an API error such as a usage limit, when the team was switched to
   the board while the boss was idle, and when an update changes the daemon's
@@ -700,8 +702,8 @@ a known name holder, only the named session qualifies.
   but it can repeat after every turn until the boss reads. A failed write puts
   the reason at the end of the line; a file that can be written but not read
   gives none. While the daemon is away too, each turn adds a waiting hook.
-- **Without the hooks** nothing wakes an idle boss: run `board wait` in the
-  background yourself.
+- **Without the hooks**, run `board wait` in the background yourself to
+  wake the boss when a post arrives.
 
 Use `board peek [--after N] [--limit L]` to page through posts without
 moving either read mark or replacing a running wait. Without `--after` it
