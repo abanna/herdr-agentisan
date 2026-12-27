@@ -276,9 +276,10 @@ failures: [messaging.md](references/messaging.md).
 ## Board loop
 
 In board mode the daemon posts your notices and your team's messages on the
-team's board instead of typing them into your input box (ADR-001 A74). You
-learn of a post only through a `board wait` you keep running in the
-background. Workers never use this section.
+team's board instead of typing them into your input box (ADR-001 A74). A
+background `board wait` tells you when posts wait. If you run Claude Code
+with the wake hooks installed, they can also wake you when you are idle.
+Your own wait takes precedence (ADR-001 A90). Workers never use this section.
 
 Read `herdr-agentisan daemon health --json` and find your project under
 `delivery`. Its `mode` is `board`, `typed` or `held`. The daemon remembers the
