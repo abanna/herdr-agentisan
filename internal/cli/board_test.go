@@ -124,7 +124,7 @@ func TestBoardHelp(t *testing.T) {
 	for cmd, want := range map[string][]string{
 		"board read": {"herdr-agentisan board read", "--limit int", "(default 50)", "1 to 200", "--state-dir"},
 		"board peek": {"herdr-agentisan board peek", "--after int", "your read mark", "kept 30 days", "2,000", "200 is the most one page holds"},
-		"board wait": {"herdr-agentisan board wait", "--after int", "--timeout duration", "(default 30m0s)", "at most 6h0m0s", "exits 3", "superseded", "--state-dir"},
+		"board wait": {"herdr-agentisan board wait", "--after int", "--timeout duration", "(default 30m0s)", "at most 6h0m0s", "exits 3", "superseded", "not_allowed", "--state-dir"},
 	} {
 		out, _, err := runOut(t, e.lookup(nil), append(strings.Fields(cmd), "--help")...)
 		require.NoError(t, err)

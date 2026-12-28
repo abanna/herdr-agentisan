@@ -221,6 +221,15 @@ A project's boss has one active wait across all its panes. Starting another
 ends the earlier wait with `superseded`. Each dashboard pane and each
 other project's boss keep their own waits.
 
+A `board wait` places its caller again before it answers with counts or a
+timeout. If its pane has moved to another project, or another pane has taken
+the boss's name, it answers `not_allowed` and says the caller's place changed,
+with the pane that holds the name. Once that pane waits too, the old wait ends
+with `superseded` instead. If herdr cannot say in time where the caller is, the
+wait answers as if nothing changed. Two cases differ: a `--skip` wait with
+posts to check can answer `not_allowed` without that reason, even after the
+new pane waits, and a `--wake` wait that times out is not placed again.
+
 With the wake hooks installed (README, "The team board"), `board wait --wake`
 waits for a Claude boss, one for each session, behind the boss's own wait:
 neither ends the other. Any wait ends when its command is killed or its client

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -9,6 +10,34 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
+
+// stillPlaced places a wait's caller again before it answers with counts or a
+// timeout, since its pane may have changed project or lost the boss's name
+// meanwhile (#359): one now placed otherwise, or nowhere, is not allowed. The
+// daemon's stop or a later wait that came by then ends it first. Where the
+// caller cannot be placed, or not in time to answer inside the op's budget,
+// nothing says it moved, and the wait answers (#365).
+func (b *board) stillPlaced(ctx context.Context, who boardCaller, gone <-chan struct{}) error {
+	end, _ := ctx.Deadline() // every op has one
+	probe, cancel := context.WithDeadline(ctx, end.Add(-ioTimeout/2))
+	defer cancel()
+	now, err := b.place(probe, peerFrom(ctx))
+	if ctx.Err() != nil {
+		return ErrStopping
+	}
+	select {
+	case <-gone:
+		return ErrSuperseded
+	default:
+	}
+	if err == nil && now != who {
+		err = ErrNotAllowed
+	}
+	if errors.Is(err, ErrNotAllowed) {
+		return fmt.Errorf("the caller's place changed during the wait: %w", err)
+	}
+	return nil
+}
 
 // Subscribe before each preview. Only a page with no hits is safe to
 // acknowledge here. The CLI acknowledges a hit page after printing it.
@@ -59,6 +88,9 @@ pages:
 		if _, err := b.st.MarkSeen(ctx, who.Project, who.Reader, through); err != nil {
 			return BoardStateResult{}, fmt.Errorf("mark routine page seen: %w", err)
 		}
+	}
+	if err := b.stillPlaced(ctx, who, gone); err != nil {
+		return BoardStateResult{}, err
 	}
 	st, err := b.state(ctx, who)
 	st.TimedOut = true

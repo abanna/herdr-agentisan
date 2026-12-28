@@ -139,6 +139,8 @@ func newBoardWaitCmd() *cobra.Command {
 			"a read and the next wait is never missed. It exits 3 when --timeout passes with\n" +
 			"none: start it again. A later wait for the same boss across panes or the same\n" +
 			"dashboard pane ends this one (superseded). A daemon stop ends it (daemon_gone).\n" +
+			"A pane that no longer reads this board, as after another took the boss's name,\n" +
+			"is refused (not_allowed).\n" +
 			"--wake is for a boss's Claude Code hook (README): it waits behind the boss's own wait.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -539,8 +539,14 @@ func boardWaiters(t *testing.T) (*store.Store, func(daemon.BoardCaller) <-chan e
 	t.Helper()
 	st := boardStore(t)
 	callers := make(chan daemon.BoardCaller, 1)
-	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, func(context.Context, daemon.Peer) (daemon.BoardCaller, error) {
-		return <-callers, nil
+	var placed sync.Map // each request's caller, for when it is placed again
+	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, func(ctx context.Context, _ daemon.Peer) (daemon.BoardCaller, error) {
+		if who, ok := placed.Load(daemon.BoardRequest(ctx)); ok {
+			return who.(daemon.BoardCaller), nil
+		}
+		who := <-callers
+		placed.Store(daemon.BoardRequest(ctx), who)
+		return who, nil
 	})
 	return st, func(who daemon.BoardCaller) <-chan error {
 		callers <- who
