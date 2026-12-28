@@ -84,8 +84,8 @@ thresholds = [55, 65, 75]
 # (A45): a PR merged, its CI failed or passed, it has a merge conflict, it
 # got its first 👍, it got a review, with the review's P-badge counts. skip
 # names the kinds not told: turn_ended, blocked, unblocked, unknown, gone,
-# started, the context levels ctx_soft and ctx_hard, and merged, ci_failed,
-# ci_passed, dirty, approved and review; ctx_ceiling always goes. A boss gets at most one message every
+# name_missing, started, the context levels ctx_soft and ctx_hard, and merged,
+# ci_failed, ci_passed, dirty, approved and review; ctx_ceiling always goes. A boss gets at most one message every
 # gap seconds (0 to 3600). Within repeat seconds (0 to 86400), drop only
 # a match for the worker and kind of the last blocked, unblocked, unknown
 # or gone notice accepted for this team and pane. Read once when the daemon

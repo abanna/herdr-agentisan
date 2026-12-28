@@ -510,6 +510,11 @@ ADR-001 A21.
 The daemon tells each team's boss what its team poll sees (ADR-001 A44):
 - a worker finished a turn: herdr's `completion_seq` for its terminal changed;
 - it turned blocked, and when it is no longer blocked;
+- an active worker has an unnamed agent and its name is free (`name_missing`).
+  Inspect the pane first. A different session would receive the worker's mail.
+  If the recorded and running agents differ, the notice omits the rename command.
+  A failed list preserves the previous observation. A successful poll that no
+  longer finds the condition lets the next occurrence through, as does a restart.
 - it turned unknown and still is at the next poll;
 - it left the team: its pane closed or moved away, or its agent exited and
   left a shell.
