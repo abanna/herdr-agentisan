@@ -287,6 +287,20 @@ daemon-restart advice.
 
 Any agent, a boss, QA or research pane included, pushes its own `item` and
 `stage` at the edges of its turns, with no command typed by hand.
+`report turn` and `report stage` take turns writing to the same pane, in the
+order they take their place. They need a writable folder beside herdr’s
+socket. They keep one small file per pane there, which grows by one byte with
+each report. A report that has not had its turn within five seconds is
+discarded. One already sent to herdr can still land, even if the reply comes
+too late. A stopped report process blocks its pane until it continues or is
+killed. If reading the hook input takes more than one second, the hook gives
+up its place and discards the report, but still reads its input to the end. If
+a new item is lost, a later stage can appear beside the previous item. State
+both together to correct it.
+
+Each inherited pane ID has its own file. A backup that hard-links this file
+stops reports for that ID while the link exists.
+
 `report turn` runs as an async `UserPromptSubmit` and `Stop` hook, reads
 what the turn's text states, and sets the same tokens as `report stage`:
 

@@ -75,6 +75,17 @@ const (
 	ProviderCodex  = "codex"
 )
 
+// EverHadWorker reports whether project has any worker row, even if the
+// agent failed to start or the boss retired it.
+func (s *Store) EverHadWorker(ctx context.Context, project string) (bool, error) {
+	var had bool
+	const query = "SELECT EXISTS (SELECT 1 FROM workers WHERE project = ?)"
+	if err := s.db.QueryRowContext(ctx, query, project).Scan(&had); err != nil {
+		return false, fmt.Errorf("%w: read worker history for %q: %w", ErrStore, project, err)
+	}
+	return had, nil
+}
+
 // Workers returns every worker not retired, ordered by logical id. Nothing in
 // the schema stops two of them naming one pane; both are returned, and the
 // caller decides.

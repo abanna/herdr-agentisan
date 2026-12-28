@@ -117,6 +117,10 @@ func CheckValue(v string) error {
 // calling herdr. One
 // herdr.CallTimeout bounds the whole report, the resolution included.
 func Stage(ctx context.Context, rep Reporter, pane Pane, item, stage string) (StageResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
+	defer cancel()
+	slot, orderErr := pane.reserve()
+	defer slot.release()
 	if pane.SocketPath == "" || pane.PaneID == "" {
 		return StageResult{}, ErrNotInPane
 	}
@@ -130,14 +134,17 @@ func Stage(ctx context.Context, rep Reporter, pane Pane, item, stage string) (St
 		return StageResult{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
-	defer cancel()
+	seq, err := slot.wait(ctx, orderErr)
+	if err != nil {
+		return StageResult{}, err
+	}
 	target, err := ResolvePane(ctx, rep, pane)
 	if err != nil {
 		return StageResult{}, err
 	}
 	at := FormatStageAt(pane.now())
 	err = rep.ReportPaneMetadata(ctx, herdr.PaneMetadata{
+		Seq:       seq,
 		PaneID:    target,
 		Source:    Source,
 		Tokens:    map[string]string{ItemKey: item, ItemAtKey: at, StageKey: stage, StageAtKey: at},

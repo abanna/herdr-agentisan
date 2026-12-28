@@ -101,6 +101,57 @@ func waitLine(t *testing.T, logs *lockedLog, want string) int {
 	return count()
 }
 
+const startLine = "agentisan: the daemon started; turns that ended while it was down are not reported"
+
+const firstTeamStart = startLine + ". Run herdr-agentisan team check --project " + liveProject
+
+// A different project's history leaves the hint in place on each start.
+func TestStartHintOnEveryStartUntilAWorker(t *testing.T) {
+	t.Parallel()
+	th, p, dir := haTeam(t)
+	execDB(t, dir, th, "UPDATE workers SET project = 'ha-other', status = 'retired', retired_at = 1")
+	o := teamOpts(t, dir, th, haNotices(t, ""))
+	o.Poll = time.Hour
+	for range 2 {
+		r := serving(t, o, th.fakeHerdr)
+		assert.Equal(t, "[agentisan] notices:\n"+startLine+". Run herdr-agentisan team check --project ha", p.next(t).Text)
+		r.cancel()
+		require.NoError(t, r.wait(t, ready))
+	}
+	execDB(t, dir, th, "UPDATE workers SET project = 'ha'")
+	serving(t, o, th.fakeHerdr)
+	assert.Equal(t, "[agentisan] notices:\n"+startLine, p.next(t).Text)
+}
+
+func TestStartHintOnTheBoard(t *testing.T) {
+	t.Parallel()
+	th := newTeamHerdr(t)
+	withTeam(th)
+	th.setAgents(named("w14:p1", "ha-boss"))
+	p, dir := newPrompter(th), shortDir(t)
+	var logs lockedLog
+	o := teamOpts(t, dir, th, haNotices(t, "[projects.ha.notices]\ndelivery = \"board\"\n"))
+	o.Logger, o.Poll = zerolog.New(&logs), time.Hour
+	serving(t, o, th.fakeHerdr)
+	waitLine(t, &logs, "the daemon started")
+	assert.Equal(t, []string{startLine + ". Run herdr-agentisan team check --project ha"},
+		query(t, paths(t, dir, th.fakeHerdr).DB, "SELECT body FROM board_posts"))
+	assert.Empty(t, p.all())
+}
+
+func TestStartHintRequiresReadableWorkerHistory(t *testing.T) {
+	t.Parallel()
+	th, _, dir := haTeam(t)
+	execDB(t, dir, th, "ALTER TABLE workers RENAME TO workers_away")
+	var logs lockedLog
+	o := teamOpts(t, dir, th, haNotices(t, ""))
+	o.Logger, o.Poll = zerolog.New(&logs), time.Hour
+	serving(t, o, th.fakeHerdr)
+	waitLine(t, &logs, "the daemon started")
+	assert.Equal(t, []string{startLine}, noticeLines(&logs))
+	assert.Contains(t, logs.String(), "start notice: cannot read worker history")
+}
+
 // TestNoticesReachTheLog is A44's part 1 end to end on herdrtest: the
 // first poll tells each team the daemon started; a turn's end, a worker
 // turning blocked and one leaving each reach daemon.log as a notice, once,
@@ -114,7 +165,7 @@ func TestNoticesReachTheLog(t *testing.T) {
 
 	waitLine(t, &logs, "the daemon started")
 	polled(t, th.srv, 2)
-	require.Equal(t, []noticeMsg{{Project: liveProject, Notices: []string{"agentisan: the daemon started; turns that ended while it was down are not reported"}}}, noticesIn(&logs),
+	require.Equal(t, []noticeMsg{{Project: liveProject, Notices: []string{firstTeamStart}}}, noticesIn(&logs),
 		"the first poll is the baseline: no blocked pane or ready agent is told")
 
 	th.setPane("wN:p1", "agent_status", "done")
@@ -130,7 +181,7 @@ func TestNoticesReachTheLog(t *testing.T) {
 
 	polled(t, th.srv, 3)
 	assert.Equal(t, []string{
-		"agentisan: the daemon started; turns that ended while it was down are not reported",
+		firstTeamStart,
 		"pee01 finished a turn · ctx 40%",
 		"pee01 is blocked · ctx 40%",
 		"pane wY:p1 left the team",
@@ -248,7 +299,7 @@ func TestNoticesQueueOneNoticePerBoss(t *testing.T) {
 			polled(t, th.srv, 2)
 			assert.Equal(t, []string{"boss ag-boss daemon agentisan queued " + strings.Join([]string{
 				"[agentisan] notices:",
-				"agentisan: the daemon started; turns that ended while it was down are not reported",
+				firstTeamStart,
 				"pee01 finished a turn · ctx 40%",
 				"pee01 is blocked · ctx 40%",
 			}, "\n")}, query(t, paths(t, dir, th.fakeHerdr).DB,
