@@ -119,7 +119,7 @@ func CheckValue(v string) error {
 func Stage(ctx context.Context, rep Reporter, pane Pane, item, stage string) (StageResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
 	defer cancel()
-	slot, orderErr := pane.reserve(ctx)
+	slot, orderErr := pane.reserve()
 	defer slot.release()
 	if pane.SocketPath == "" || pane.PaneID == "" {
 		return StageResult{}, ErrNotInPane

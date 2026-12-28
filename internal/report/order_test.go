@@ -430,7 +430,7 @@ func TestTurnOrderSlotPaths(t *testing.T) {
 			p := startOrderPane(t, nil)
 			p.SocketPath = t.TempDir() + "/sock"
 			p.PaneID = name
-			slot := fmt.Sprintf("%s.%x.1", p.SocketPath, sha256.Sum256([]byte(name)))
+			slot := fmt.Sprintf("%s.%x", p.SocketPath, sha256.Sum256([]byte(name)))
 			target := t.TempDir() + "/missing"
 			require.NoError(t, os.Symlink(target, slot))
 			assert.Error(t, <-asyncReport(t.Context(), p.Pane, p.client, ""))
