@@ -40,6 +40,8 @@ type teamHerdr struct {
 	// agents is agent.list's answer; agentsErr makes it fail instead.
 	agents    []map[string]any
 	agentsErr bool
+	getError  string
+	getName   string
 	refuse    map[string]bool
 	viewErr   string
 	// shells is each pane's shell pid, which pane.process_info answers; a
@@ -108,10 +110,34 @@ func (th *teamHerdr) serveTeam(normal herdrtest.Handler) herdrtest.Handler {
 			_ = json.Unmarshal(r.Params, &params)
 			th.mu.Lock()
 			defer th.mu.Unlock()
+			if th.getError != "" {
+				return errReply(th.getError, "lookup failed")
+			}
+			var match map[string]any
 			for _, a := range th.agents {
-				if a["name"] == params.Target {
-					return herdrtest.Reply{Result: map[string]any{"type": "agent_info", "agent": a}}
+				if a["name"] != params.Target {
+					continue
 				}
+				if match != nil {
+					return errReply("agent_target_ambiguous", "multiple matches")
+				}
+				match = maps.Clone(a)
+				if th.getName != "" {
+					match["name"] = th.getName
+				}
+			}
+			if match != nil {
+				// named uses snapshot terminal ids. The messaging fixtures bind term_<pane>.
+				pane, _ := match["pane_id"].(string)
+				if match["terminal_id"] == "t-"+pane {
+					match["terminal_id"] = "term_" + pane
+					for _, p := range th.panes {
+						if p["pane_id"] == pane {
+							match["terminal_id"] = p["terminal_id"]
+						}
+					}
+				}
+				return herdrtest.Reply{Result: map[string]any{"type": "agent_info", "agent": match}}
 			}
 			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "agent_not_found", Message: "no such name"}}
 		case "agent.list":

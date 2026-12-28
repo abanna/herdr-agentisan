@@ -525,9 +525,9 @@ func warnings(logs, msg string) int {
 
 // TestDispatcherWaitsOutAnAmbiguousWorkerName: a second agent takes the
 // worker's name on another pane. The poll's model still shows the name on
-// the bound pane, so the dispatcher prompts, and herdr refuses the name as
-// ambiguous before typing anything. The message stays queued, tried again
-// each pass and warned of once, and the boss is still served. Once the
+// the bound pane. agent.get refuses the ambiguous name before a prompt.
+// The dispatcher alerts the boss once and retries each pass while
+// the name is ambiguous. The boss's own messages still arrive. Once the
 // duplicate is renamed, the message lands once, in the bound pane (QA #72).
 func TestDispatcherWaitsOutAnAmbiguousWorkerName(t *testing.T) {
 	t.Parallel()
@@ -552,8 +552,8 @@ func TestDispatcherWaitsOutAnAmbiguousWorkerName(t *testing.T) {
 	eventuallyState(t, st, toBoss.ID, store.MessageDelivered)
 	assert.Empty(t, p.to("w14:p2"), "nothing typed into the bound pane")
 	assert.Empty(t, p.to("w14:p3"), "nothing typed into the intruder")
-	assert.Contains(t, stateOf(t, st, m.ID).Reason, "agent_target_ambiguous")
-	assert.Equal(t, 1, warnings(logs.String(), "herdr refused the prompt before typing it"), "warned once")
+	assert.Contains(t, stateOf(t, st, m.ID).Reason, "worker binding could not be verified")
+	assert.Equal(t, 1, warnings(logs.String(), "worker binding could not be verified"), "warned once")
 
 	th.setAgents(named("w14:p1", "ha-boss"), named("w14:p2", "ha-coder-1"), named("w14:p3", "intruder"))
 	eventuallyState(t, st, m.ID, store.MessageDelivered)
@@ -606,6 +606,7 @@ func TestDispatcherHoldsAnUnprovenTarget(t *testing.T) {
 	tests := map[string]struct {
 		to    store.Address
 		setup func(t *testing.T, th *teamHerdr, dir string)
+		alert bool
 		// config, when set, replaces workforceConfig.
 		config func(t *testing.T) string
 	}{
@@ -619,8 +620,8 @@ func TestDispatcherHoldsAnUnprovenTarget(t *testing.T) {
 			defer th.mu.Unlock()
 			th.agentsErr = true
 		}},
-		"the worker's name on an unbound pane": {to: coder, setup: wrongPane},
-		"the worker's name on another worker's pane": {to: coder, setup: func(t *testing.T, th *teamHerdr, dir string) {
+		"the worker's name on an unbound pane": {to: coder, alert: true, setup: wrongPane},
+		"the worker's name on another worker's pane": {to: coder, alert: true, setup: func(t *testing.T, th *teamHerdr, dir string) {
 			wrongPane(t, th, dir)
 			seedRow(t, dir, th, "ha-coder-2", "w14:p3", "term_w14:p3", 0, 0)
 		}},
@@ -656,7 +657,17 @@ func TestDispatcherHoldsAnUnprovenTarget(t *testing.T) {
 			serving(t, teamOpts(t, dir, th, config(t)), th.fakeHerdr)
 
 			polled(t, th.srv, 3)
-			assert.Empty(t, p.all(), "nothing typed")
+			if tc.alert {
+				require.Eventually(t, func() bool { return len(p.all()) > 0 }, ready, 5*time.Millisecond)
+				polled(t, th.srv, 2)
+				all := p.all()
+				require.Len(t, all, 1)
+				assert.Equal(t, "w14:p1", all[0].Pane)
+				assert.Contains(t, all[0].Text, "Mail for "+coder.ID+" waits")
+				assert.NotContains(t, all[0].Text, m.ID)
+			} else {
+				assert.Empty(t, p.all(), "nothing typed")
+			}
 			got := stateOf(t, st, m.ID)
 			assert.Equal(t, store.MessageQueued, got.State)
 			assert.Zero(t, got.Attempts, "never claimed")

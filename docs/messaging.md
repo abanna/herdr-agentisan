@@ -39,6 +39,15 @@ that the current session belongs to that worker and the name is still
 free before replacing `<pane>` with its current pane ID. Renaming the
 wrong session can give it the worker's mail.
 
+For an active worker outside a handoff, if herdr finds the name on
+another terminal or says it is ambiguous, the daemon queues one alert
+for the boss configured under the worker's recorded project. The same
+waiting message does not trigger another alert after a restart.
+Run `herdr-agentisan team status` and inspect the sessions. Resolve the
+name conflict before using the rename command above. Mail retries
+automatically. Do not resend it. See [Limits](#limits) for cases where
+mail can wait silently.
+
 When the daemon warns that mail is waiting for the boss, `warnings` includes
 the count (#216). If only a worker's pane in the boss tab bears the
 boss's name, the warning names the pane and worker, even for posted mail
@@ -184,6 +193,13 @@ too.
   lines cut, `[agentisan] notices (3 earlier dropped):`. It keeps its place
   in your inbox as it grows, so a line in it can be newer than a message
   typed after it.
+  `[agentisan] Mail for <worker> waits.` is a separate alert. It names the
+  worker and gives recovery steps without quoting the held message.
+  After a claim, the first slow or unavailable check is normally quiet.
+  A quiet requeue for a missing name or a handoff that began after the
+  poll uses up that retry. One slow check can then trigger an alert
+  even if the message arrives on the next pass.
+  A missing name stays with the separate `name_missing` notice (#393).
   `[agentisan] message <ulid> to <recipient> may not have been delivered
   (<reason>); resend if needed: <body>` means its prompt timed out, failed
   after the text may have been typed, or the daemon stopped mid-prompt. Such
@@ -364,6 +380,34 @@ so a pane sender's pending notices fail then.
 
 ## Limits
 
+This is an interim improvement of typed delivery. It does not supersede ADR-002 (proposed, #398).
+
+- Before each worker prompt the daemon looks up the name and checks its
+  terminal against the active worker record. The check has 250 ms. If it
+  cannot verify the binding, the message stays queued. A completed handoff
+  or a move with the same terminal can pass before the next poll.
+  A stranger keeping both name and terminal still passes. The name can
+  also move between the check and the prompt, or a dialog can take the text.
+- **Renamed project and a stranger.** A project rename can leave the old
+  name on the worker record and message. If another terminal takes the
+  worker's name and the old project has no configured boss, the mail
+  waits silently. The rename alone does not block delivery.
+- **No lookup answers.** When the poll holds mail before a delivery
+  attempt and every `agent.get` fails or times out, the message stays
+  queued without a binding alert. Checks continue across restarts.
+  Once herdr answers and the poll confirms the right worker, the daemon
+  delivers the message. If herdr finds a stranger on another terminal,
+  the daemon alerts the configured boss once and keeps the mail queued.
+- **Unanswered alert.** If herdr does not answer the prompt that types
+  the alert to the boss, the daemon cannot tell whether it arrived.
+  It never repeats that write (A2). The original message stays queued
+  and its marker prevents a second alert. Board delivery avoids this
+  typed write. Issue #400 tracks durable notification.
+- **Slow herdr.** A lookup taking more than 250 ms counts as unanswered.
+  While every lookup is late, even the right worker waits. Repeated
+  failed checks after a claim trigger one alert. If the poll already
+  holds mail for a stranger, no binding alert goes out until herdr
+  answers in time.
 - A worker `worker spawn` did not start has no logical id the daemon knows,
   so `send <worker>` is refused. Use `herdr agent prompt` for it.
 - A Codex worker in a network sandbox cannot reach a Unix socket. A coder,
