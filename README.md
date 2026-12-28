@@ -835,7 +835,6 @@ live or ended; it refuses a tab label that is no worker's id
 (`unknown_worker`) when that tab holds a recorded worker (ADR-001 A83).
 A project renamed in the config while its workers run no longer counts them, so
 `team up` can open more: retire them before the rename.
-Compare `id` and `generation` with the spawn receipt to spot a reused id.
 `team status` includes `generation` even at zero for recorded members and
 every `unbound` row. Boss panes and unrecorded members omit it.
 Just after the daemon starts, the command waits for its first poll.
@@ -844,11 +843,11 @@ After a herdr restart, a lost worker's tab can come back with only a shell.
 message says so and names the tab by its label, in the row's workspace, for
 you to close by hand once you see it holds nothing. Retiring by a pane id
 still closes that pane. Then spawn or `team up` refills the group.
-`worker spawn` and `team up` reserve a lost worker's id until retirement.
-For retired, failed and gone workers, they reserve the id for 24 hours
-from the recorded end. They then pick the lowest available number, still
-skipping the team's tab labels, agent names anywhere on the server, live
-rows and every other project's ids. A reserved id alone takes no slot.
+`worker spawn` and `team up` give a new worker the lowest available number
+never bound in this `state.db`, still skipping the team's tab labels, agent
+names anywhere on the server and every other project's ids, so no recorded id
+is given out twice. A spawn that fails before it records its worker can show
+the same id again, with only one agent started. An ended id alone takes no slot.
 
 For a shift read-in, set `rules` and `progress` to absolute paths under
 `[projects.P.read_in]` in the plugin's `herdr-agentisan.toml`. Only this

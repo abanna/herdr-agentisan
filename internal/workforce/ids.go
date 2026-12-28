@@ -26,8 +26,7 @@ func checkID(id string) error {
 
 // taken is every name a new worker's id must not be: the labels of the
 // team's tabs, every agent name on the server (herdr's names are global),
-// and the ids the store reserves for live workers (including lost ones),
-// recently ended workers and every other project.
+// and every id a worker of any project ever had (A80).
 func (st state) taken() map[string]bool {
 	out := map[string]bool{}
 	for _, t := range st.layout.Tabs {
