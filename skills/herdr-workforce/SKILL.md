@@ -475,6 +475,13 @@ from an earlier rotation, and no answer shows which checkpoint it stands for, so
 Without `--after-handoff` the pane
 closes at once: use that only for a worker with nothing to hand off.
 
+After a crash or restart, check each `lost` row under `unbound` in
+`team status`: its worker may still be working, in a `"recorded": false` pane.
+First confirm it has stopped and left nothing to hand off. If unsure, retire
+nothing and tell the user. Otherwise run `worker retire <id>` by that row's
+logical id without `--after-handoff`, never by pane id. Close the tab
+`data.message` names by hand only if it is empty.
+
 ## Hand off your own session (D7, A7)
 
 At a configured context boundary, write a checkpoint and stop. Automatic boss

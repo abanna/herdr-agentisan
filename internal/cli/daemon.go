@@ -283,6 +283,7 @@ func newDaemonHealthCmd(opts func(*cobra.Command) (daemon.Options, error)) *cobr
 	c := &cobra.Command{
 		Use:   "health",
 		Short: "Ask the running daemon for its health",
+		Long:  "Asks the running daemon for its health. --json prints the bare object, with no {ok, data} envelope.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := opts(cmd)

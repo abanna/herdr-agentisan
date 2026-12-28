@@ -233,6 +233,19 @@ func TestSkillRetireClearsAnOldMark(t *testing.T) {
 	assert.Contains(t, shrink, fmt.Sprintf("wait %d s", int(settled.Seconds())))
 }
 
+// TestSkillSaysHowLostSeatsAreCleared: after a crash or a restart a dead
+// seat is a lost row, but a lost row's worker can still be working, so the
+// skill has the boss confirm it stopped before retiring the row (#217).
+func TestSkillSaysHowLostSeatsAreCleared(t *testing.T) {
+	t.Parallel()
+	shrink := strings.Join(strings.Fields(skillSection(t, "## Shrink the team")), " ")
+	assert.Contains(t, shrink, "check each `lost` row under `unbound` in `team status`: its worker may still be working")
+	assert.Contains(t, shrink, "First confirm it has stopped and left nothing to hand off. "+
+		"If unsure, retire nothing and tell the user. Otherwise run `worker retire <id>` "+
+		"by that row's logical id without `--after-handoff`, never by pane id.")
+	assert.Contains(t, shrink, "Close the tab `data.message` names by hand only if it is empty.")
+}
+
 // TestSkillBossShiftHoldsNoMessages: nothing holds a boss's messages across
 // a manual shift, so the skill promises no queue; the successor reconciles
 // from the board and the workers, paging the board to its end, and tells the
