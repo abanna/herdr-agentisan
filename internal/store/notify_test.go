@@ -255,3 +255,116 @@ func TestNotifyOnAClosedStore(t *testing.T) {
 	_, _, err = s.Notify(t.Context(), boss, t1, func(string) (string, bool) { return "[agentisan] notices:\na", true })
 	require.ErrorIs(t, err, store.ErrStore)
 }
+
+func TestWorkerHoldAndNoticeCommitTogether(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	to := worker("ha-coder-1")
+	seedWorker(t, s, to.ID, "w14:p2", 0)
+	send(t, s, to, boss, "private")
+	m := claim(t, s, to)
+	hold := func(m store.Message, slow bool) (store.Message, error) {
+		return s.HoldWorker(t.Context(), m, boss.ID, "held", "[agentisan] check the worker", t1, slow, false)
+	}
+	_, err := store.DB(s).ExecContext(t.Context(), "CREATE TRIGGER refuse BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'hold refused'); END")
+	require.NoError(t, err)
+	_, err = hold(m, false)
+	require.ErrorIs(t, err, store.ErrStore)
+	assert.Equal(t, 1, count(t, s), "alert rolled back")
+	assert.Equal(t, store.MessageDispatching, message(t, s, m.ID).State)
+}
+
+func TestWorkerHoldRemembersTheAlert(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	to := worker("ha-coder-1")
+	seedWorker(t, s, to.ID, "w14:p2", 0)
+	m := send(t, s, to, boss, "private")
+	for i, slow := range []bool{true, false, true, false} {
+		got := claim(t, s, to)
+		require.Equal(t, m.ID, got.ID)
+		alert, err := s.HoldWorker(t.Context(), got, boss.ID, "held", "[agentisan] check the worker", t1, slow, false)
+		require.NoError(t, err)
+		if i == 1 {
+			require.Equal(t, boss, alert.To)
+			assert.Equal(t, store.Daemon, alert.From)
+		} else {
+			assert.Empty(t, alert.ID)
+		}
+		assert.Equal(t, store.MessageQueued, message(t, s, m.ID).State)
+	}
+	assert.Equal(t, 2, count(t, s))
+}
+
+func TestWorkerHoldNeedsClaim(t *testing.T) {
+	for _, target := range []store.Address{boss, worker("ha-coder-1")} {
+		t.Run(target.Kind, func(t *testing.T) {
+			t.Parallel()
+			s := open(t, dbPath(t))
+			seedWorker(t, s, "ha-coder-1", "w14:p2", 0)
+			send(t, s, target, store.Daemon, "test")
+			got := claim(t, s, target)
+			if target.Kind == store.KindWorker {
+				require.NoError(t, s.Delivered(t.Context(), got.ID, t1))
+			}
+			_, err := s.HoldWorker(t.Context(), got, boss.ID, "held", "alert", t1, false, false)
+			require.ErrorIs(t, err, store.ErrNoMessage)
+			assert.Equal(t, 1, count(t, s), "no orphan alert")
+		})
+	}
+}
+
+func TestWorkerHoldBossReturns(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	to := worker("ha-coder-1")
+	seedWorker(t, s, to.ID, "w14:p2", 0)
+	send(t, s, to, boss, "private")
+	m := claim(t, s, to)
+	alert, err := s.HoldWorker(t.Context(), m, "", "held", "alert", t1, false, false)
+	require.NoError(t, err)
+	assert.Empty(t, alert.ID)
+	assert.Equal(t, store.MessageQueued, message(t, s, m.ID).State)
+	alert, err = s.HoldWorker(t.Context(), claim(t, s, to), boss.ID, "held", "alert", t1, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, boss, alert.To)
+}
+
+func TestWorkerHoldPollHead(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	to := worker("ha-coder-1")
+	seedWorker(t, s, to.ID, "w14:p2", 0)
+	first := send(t, s, to, boss, "first")
+	second := send(t, s, to, boss, "second")
+	head := store.Message{To: to, Generation: first.Generation}
+	hold := func() (store.Message, error) {
+		return s.HoldWorker(t.Context(), head, boss.ID, "held", "alert", t1, false, false)
+	}
+	head.Generation++
+	_, err := hold()
+	require.ErrorIs(t, err, store.ErrNoMessage)
+	head.Generation--
+	alert, err := hold()
+	require.NoError(t, err)
+	require.Equal(t, boss, alert.To)
+	_, err = hold()
+	require.ErrorIs(t, err, store.ErrNoMessage)
+	assert.Equal(t, "held", message(t, s, first.ID).Reason)
+	assert.Zero(t, message(t, s, first.ID).Attempts)
+	assert.Empty(t, message(t, s, second.ID).Reason)
+	assert.Equal(t, 3, count(t, s))
+}
+
+func TestWorkerHoldRollsBackWhenNoticeFails(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	to := worker("ha-coder-1")
+	seedWorker(t, s, to.ID, "w14:p2", 0)
+	send(t, s, to, boss, "private")
+	m := claim(t, s, to)
+	_, err := s.HoldWorker(t.Context(), m, boss.ID, "held", "", t1, false, false)
+	require.Error(t, err)
+	assert.Equal(t, store.MessageDispatching, message(t, s, m.ID).State)
+	assert.Empty(t, message(t, s, m.ID).Reason)
+}

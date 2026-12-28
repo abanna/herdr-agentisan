@@ -533,6 +533,21 @@ The daemon tells each team's boss what its team poll sees (ADR-001 A44):
 - it left the team: its pane closed or moved away, or its agent exited and
   left a shell.
 
+For an active worker outside a handoff, if a timely lookup finds the
+name on another terminal or says it is ambiguous while mail waits, the
+daemon queues one alert for the boss configured under the worker's
+recorded project. A mute or skip does not hide it. After a claim the
+first slow check is normally quiet. A quiet requeue for a missing name
+or a new handoff uses up that retry, so one later slow check can warn
+even if delivery succeeds on the next pass.
+
+If herdr never answers the prompt that types the alert, the daemon
+does not repeat that write or send a second alert for the same hold.
+The original message stays queued (#400). A board avoids this typed
+write. See [delivery limits and recovery](docs/messaging.md#limits).
+
+This is an interim improvement of typed delivery. It does not supersede ADR-002 (proposed, #398).
+
 From the GitHub collector (A45), it tells each project's boss when one of
 its repo's PRs merged, its CI failed or passed at a head, it has a merge
 conflict at a head, it got its first 👍, or it got a review, with the

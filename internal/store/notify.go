@@ -29,6 +29,24 @@ RETURNING ` + messageColumns
 // are never appended to. Each body is checked as
 // Send checks one. It returns the message, and whether it was appended to.
 func (s *Store) Notify(ctx context.Context, to Address, at time.Time, body func(queued string) (string, bool)) (Message, bool, error) {
+	return s.queueNotice(ctx, to, at, body, Message{}, "")
+}
+
+// HoldWorker warns once per hold. An empty ID marks the queued head without claiming it.
+func (s *Store) HoldWorker(ctx context.Context, m Message, boss, reason, text string, at time.Time, transient, quiet bool) (Message, error) {
+	const waiting = "waiting for worker check"
+	if m.Reason == reason {
+		return Message{}, s.Requeue(ctx, m.ID, reason, at)
+	}
+	if boss == "" || quiet || transient && m.Reason != waiting {
+		return Message{}, s.Requeue(ctx, m.ID, waiting, at)
+	}
+	body := func(string) (string, bool) { return text, false }
+	alert, _, err := s.queueNotice(ctx, Address{Kind: KindBoss, ID: boss}, at, body, m, reason)
+	return alert, err
+}
+
+func (s *Store) queueNotice(ctx context.Context, to Address, at time.Time, body func(string) (string, bool), held Message, reason string) (Message, bool, error) {
 	if to.Kind != KindBoss {
 		return Message{}, false, fmt.Errorf("%w: notices go to a boss, not a %s", ErrInvalid, to.Kind)
 	}
@@ -44,6 +62,19 @@ func (s *Store) Notify(ctx context.Context, to Address, at time.Time, body func(
 		return Message{}, false, fmt.Errorf("%w: notify: %w", ErrStore, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op once committed
+	if held.To.Kind != "" {
+		err = tx.QueryRowContext(ctx, `UPDATE messages SET state = 'queued', updated_at = max(?2, created_at), reason = ?3
+WHERE recipient_kind = 'worker' AND ((id = ?1 AND state = 'dispatching') OR
+  (?1 = '' AND generation = ?5 AND reason <> ?3 AND seq = (
+    SELECT min(seq) FROM messages WHERE recipient_kind = 'worker' AND recipient = ?4 AND state = 'queued')))
+RETURNING id`, held.ID, ns, CleanReason(reason), held.To.ID, held.Generation).Scan(&held.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Message{}, false, ErrNoMessage
+		}
+		if err != nil {
+			return Message{}, false, fmt.Errorf("%w: hold worker message: %w", ErrStore, err)
+		}
+	}
 	m, appended, err := notify(ctx, tx, to, at, ns, body)
 	if err != nil {
 		return Message{}, false, err

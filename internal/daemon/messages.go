@@ -300,6 +300,9 @@ func (d *dispatcher) pass(ctx context.Context) {
 		}
 		if held != "" {
 			d.note(to, held, held, why)
+			if to.Kind == store.KindWorker {
+				d.checkWorker(ctx, store.Message{To: to})
+			}
 			continue
 		}
 		if !d.serve(ctx, bosses, to, target) {
@@ -429,6 +432,38 @@ func (d *dispatcher) claim(ctx context.Context, to store.Address) (store.Message
 	return m, ok, nil
 }
 
+const workerUnverified = "worker binding could not be verified"
+
+func (d *dispatcher) checkWorker(ctx context.Context, m store.Message) bool {
+	deadline := time.Now().Add(250 * time.Millisecond)
+	check, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	a, lookupErr := d.c.GetAgent(check, m.To.ID)
+	rows, err := d.st.Workers(check)
+	quiet, transient := err == nil, err != nil || !time.Now().Before(deadline) || lookupErr != nil && refusal(lookupErr) != "agent_target_ambiguous"
+	for _, w := range rows {
+		if w.LogicalID != m.To.ID || w.Status != store.StatusActive || w.HandoffPending {
+			continue
+		}
+		quiet = errors.Is(lookupErr, herdr.ErrAgentNotFound)
+		if m.ID == "" && !transient && a.TerminalID != w.TerminalID {
+			m.Project, m.Generation = w.Project, w.Generation
+		} else if !transient && w.Generation == m.Generation && w.Project == m.Project && a.Name == m.To.ID && a.TerminalID == w.TerminalID {
+			return true
+		}
+	}
+	_, bosses := d.in.view()
+	sctx, stop := context.WithTimeout(ctx, settleTimeout)
+	defer stop()
+	body := fmt.Sprintf("[agentisan] Mail for %[1]s waits. Run herdr-agentisan team status. Finish any handoff. Only if the session is verified and the name is free, run herdr agent rename <pane> %[1]s. Mail retries automatically.", m.To.ID)
+	alert, err := d.st.HoldWorker(sctx, m, bosses[m.Project], workerUnverified, body, d.now(), transient, quiet)
+	if (m.ID != "" || err == nil) && d.settled(d.log, err, "held") && alert.ID != "" {
+		d.events.MessageQueued(ctx, telemetry.Message{ID: alert.ID, FromKind: alert.From.Kind, From: alert.From.ID, ToKind: alert.To.Kind, To: alert.To.ID, At: alert.CreatedAt})
+		d.in.Wake()
+	}
+	return false
+}
+
 // deliver prompts target with m's text and records how it ended: delivered;
 // queued again after a refusal that typed nothing, for the next pass; or
 // failed, with a notice to its sender, after anything that may have typed it
@@ -441,7 +476,12 @@ func (d *dispatcher) deliver(ctx context.Context, m store.Message, target string
 		defer d.in.typedBoss.Store(nil)
 	}
 	ctx = context.WithoutCancel(ctx)
-	_, err := d.c.PromptAgent(ctx, target, offToken(cleanText(textOf(m))))
+	text := offToken(cleanText(textOf(m)))
+	if m.To.Kind == store.KindWorker && !d.checkWorker(ctx, m) {
+		d.note(m.To, workerUnverified, workerUnverified, nil)
+		return false
+	}
+	_, err := d.c.PromptAgent(ctx, target, text)
 	sctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	log := d.log.With().Str("message", m.ID).Str("recipient", m.To.ID).Str("kind", m.To.Kind).Int("attempts", m.Attempts).Logger()
