@@ -255,16 +255,22 @@ func TestParseOpenPRs(t *testing.T) {
 	pending := func(n int, m snapshot.MergeState) snapshot.PR {
 		return snapshot.PR{Number: n, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: m, Counts: &snapshot.Checks{}}
 	}
+	// A head that is not an object ID is dropped, so only 3 and 7 keep one.
+	withHead := func(p snapshot.PR, head string) snapshot.PR {
+		p.Head = head
+		return p
+	}
 	assert.Equal(t, []github.OpenPR{
-		{PR: pending(3, snapshot.MergeDirty), Head: sha256},
+		{PR: withHead(pending(3, snapshot.MergeDirty), sha256), Head: sha256},
 		{PR: snapshot.PR{Number: 4, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean}},
 		{PR: pending(5, snapshot.MergeClean)},
 		{PR: pending(6, snapshot.MergeClean)},
-		{PR: snapshot.PR{Number: 7, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean, Counts: &snapshot.Checks{Passed: 1, Failed: 2}}, Head: oid1, Checks: 3, Failed: 2},
+		{PR: snapshot.PR{Number: 7, CI: snapshot.CIFailure, Codex: snapshot.CodexPending, Merge: snapshot.MergeClean, Counts: &snapshot.Checks{Passed: 1, Failed: 2}, Head: oid1}, Head: oid1, Checks: 3, Failed: 2},
 		{PR: snapshot.PR{Number: 8, CI: snapshot.CIPending, Codex: snapshot.CodexPending, Merge: snapshot.MergeUnknown}},
 		{PR: pending(9, snapshot.MergeClean)},
 		{PR: pending(10, snapshot.MergeClean)},
 	}, got.PRs)
+	assert.Equal(t, sha256, got.Headers()[0].Head, "the cache keeps the headers only (#267)")
 }
 
 // TestParseOpenPRsFull: a list of PRLimit entries may be cut off, counted

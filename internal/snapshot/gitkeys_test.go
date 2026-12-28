@@ -17,11 +17,12 @@ func gitDoc(project string) string {
 }
 
 // TestDecodeReadsTheGitKeys: the repo, the open issues and each PR's
-// title, draft mark and closed issues decode as sent (#278).
+// title, draft mark and closed issues decode as sent (#278), and its head
+// commit (#267).
 func TestDecodeReadsTheGitKeys(t *testing.T) {
 	t.Parallel()
 	s, err := snapshot.Decode(strings.NewReader(gitDoc(`{"github": "abanna/herdr-agentisan", "prs": [
-		{"number": 263, "ci": "success", "codex": "approved", "merge": "clean", "title": "fix(workforce): Warn", "draft": true, "closes": [216]}],
+		{"number": 263, "ci": "success", "codex": "approved", "merge": "clean", "title": "fix(workforce): Warn", "draft": true, "closes": [216], "head": "e829602aa1b2c3d4e5f60718293a4b5c6d7e8f90"}],
 		"issues": 2, "issue_list": [{"number": 280, "title": "Dashboard: show the boss's model", "labels": ["enhancement"]}, {"number": 278, "title": "a git view"}]}`)))
 	require.NoError(t, err)
 	assert.Equal(t, &snapshot.Project{
@@ -29,6 +30,7 @@ func TestDecodeReadsTheGitKeys(t *testing.T) {
 		PRs: []snapshot.PR{{
 			Number: 263, CI: snapshot.CISuccess, Codex: snapshot.CodexApproved, Merge: snapshot.MergeClean,
 			Title: "fix(workforce): Warn", Draft: true, Closes: []int{216},
+			Head: "e829602aa1b2c3d4e5f60718293a4b5c6d7e8f90",
 		}},
 		Issues:    new(2),
 		IssueList: []snapshot.Issue{{Number: 280, Title: "Dashboard: show the boss's model", Labels: []string{"enhancement"}}, {Number: 278, Title: "a git view"}},
