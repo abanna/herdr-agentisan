@@ -30,7 +30,7 @@
 | How does an idle worker notice a message, and what happens if it doesn't? | The kind of hook that wakes Claude bosses, looking at the worker's own mail. If it fails, the message stays queued, is never typed, and the boss gets one notice after about 5 minutes. | 1.8 |
 | How does a worker prove who it is, so a stranger with its name can't take its messages? | The daemon remembers the exact agent process it started, and hands mail only to the one helper program that process runs for it. A name, a pane or an ID counts for nothing. | 1.5 |
 | What works for Codex workers, and what stays typed? | Codex workers, workers already running, workers whose command brings its own `--settings` or `--mcp-config`, and bosses set to `typed` stay typed, with the planned check before each send (#388). A finished Codex turn cannot be woken by a background hook today. | 1.8, 3.5 |
-| The exact size, and which code can we delete, #388 included? | Estimate, not exact: 2,000 to 3,450 program lines for the first milestone, file by file in 3.3. **It deletes nothing today**, #388 included, because typed delivery still serves everyone else. | 3.3, 3.5 |
+| The exact size, and which code can we delete, #388 included? | Estimate, not exact: 2,050 to 3,600 program lines for the first milestone, file by file in 3.3. **It deletes nothing today**, #388 included, because typed delivery still serves everyone else. | 3.3, 3.5 |
 
 A requirement of this design: start from how Claude bosses read the board, and do not build a second way. This plan reuses the hook, the proof by the kernel, and "show first, mark after". It adds one reader per message, a claim with an ID, and a refusal after a change of process.
 
@@ -253,7 +253,7 @@ A case is one waiting mailbox, until its mail has moved on, or one claim. Each g
 | Receipt reply lost | The same `inbox.ack` again returns the stored receipt and a fresh count of waiting mail |
 | The binding changed in between | No replay. An unconfirmed claim is uncertain, and the boss resolves it. A confirmed one stays received, and the new session's status shows its state, never the text |
 
-**A late retry must not take the next message.** So the daemon gives out a key for each attempt, and a claim must bring the current one. `inbox.status`, an empty answer, every receipt and the refusal of a wrong key carry it, ready to copy, as `next_key`. It is good for one attempt. An empty answer, a receipt, a resolution by the boss and a new binding revision each replace it. The order that matters: a call finds nothing, its answer is lost, message B arrives, and a late copy of the call comes in. Its key is used up, so B stays queued until the worker asks with the new key. The helper never puts a new key into an old call by itself. While a claim is uncertain, every key gets `claim_uncertain`.
+**A late retry must not take the next message.** So the daemon gives out a key for each attempt, and a claim must bring the current one. `inbox.status`, an empty answer and every receipt carry it as `next_key`. It is good for one attempt. An empty answer, a receipt, a resolution by the boss and a new binding revision each replace it. The order that matters: a call finds nothing, its answer is lost, message B arrives, and a late copy of the call comes in. The daemon returns `wrong_key` with `retry: no` and no key. That attempt ends. Neither the helper nor the client may refresh the key and retry. B stays queued until the worker explicitly decides to make a new claim and obtains the current key from `inbox.status`. While a claim is uncertain, every key gets `claim_uncertain`.
 
 | `inbox.claim` with `key` = | Answer |
 |---|---|
@@ -261,7 +261,7 @@ A case is one waiting mailbox, until its mail has moved on, or one claim. Each g
 | the current key, and nothing waits | `empty` with a new key; the old one is used up |
 | the key of the open claim | that claim again, text included |
 | the key of a settled claim: a retry that came late | `settled`: the state of that claim. No text, nothing taken |
-| any other, a used-up one too | the error `wrong_key` with the current key. Nothing taken |
+| any other, a used-up one too | `wrong_key`, no key and no retry. Nothing taken |
 
 **Before the work starts** the worker needs a receipt that was confirmed, by the answer to `inbox.ack` or by `inbox.status`, which also answers for one claim ID. An unsure worker asks the status and does not guess. This design does not promise that work is done exactly once. It promises: at most one active claim, a recorded outcome for each message, and no silent repeat.
 
@@ -291,7 +291,7 @@ A case is one waiting mailbox, until its mail has moved on, or one claim. Each g
 | ADR-001 D8 test (`:199`) | Stays | Three messages, one receipt each, when the handoff left no claim uncertain |
 | ADR-001 D11 "under Agentisan", D12, I8 (`:221-237`, `:288`) | Changes | The bundle becomes optional for every worker, typed ones too (3.2, package 7). The tdaddy rule stays |
 | ADR-001 I3 (`:283`) | Changes | Not "exactly once", but at most one active claim, a recorded outcome, no silent repeat |
-| A2:7, A2:8 sending, states | Changes | Stored as today, claimed instead of typed. `delivered` means "received" |
+| A2:7, A2:8 sending, states | Changes | Stored as today, claimed instead of typed. `delivered` records a worker receipt on the pull path and a post on the return path (2.6) |
 | A2:9 rebind | Changes | It says one transaction rebinds *and* drains; the code lifts the hold and claims one by one after it (`handoffs.go:126-134`, FACT). Here the commit also raises the revision and requires that no claim is open |
 | A2:10-12 crash, timeout; A30:5-13, 15-20, 22-23 names, prompts, cleaning, retries | Typed only | The reason for A2 is kept in 1.7 |
 | A2:13 `herdr agent prompt` as fallback | Changes | Not for this worker's mail |
@@ -308,6 +308,7 @@ A case is one waiting mailbox, until its mail has moved on, or one claim. Each g
 | A71:63-69, 286-297, 497 resume and new binding after a restart, messages delivered by name (planned) | Changes | A resumed process gets no mail, whatever its name. Retire and spawn |
 | A74:5-12 board for bosses, typed otherwise | Changes | Marked mail is posted on its own project's board while that boss reads it, and otherwise held and shown |
 | ADR-001 I1, I2, I5 (`:281-285`); A33:112-114 item and stage; A60:30 "Policy, not a boundary"; A71:134 no `--session-id`; A80:6-10 reserved IDs; A60:12 no worker reads a post; A79 chosen IDs and status; A90 hook for bosses | Stays | A wake starts no agent; waiting mail is in `messages`, and only mail that came back to the boss becomes a post; the recipient's boss gets a status view of its own; A90's pattern is reused, its command is not; the launch ID is in our own MCP configuration |
+| A60 board retention, A74 posting, A81 read marks | Changes | Keep marked posts until the boss's mark covers them. Posting and reading stay separate. Ordinary posts keep their existing limits |
 
 ## Part 2. Design appendix (proposed)
 
@@ -390,7 +391,7 @@ The pattern comes from Agentisan Skills: three tools whatever the number of oper
 **Descriptions, as the worker sees them.** Concise, for `inbox.claim`:
 
 ```json
-{"operation_id":"inbox.claim","description":"Take the oldest message waiting for you. Shows its text. Copy 'key' from next_key in inbox.status or in your last answer. Confirm with inbox.ack at once. Start the work only when the receipt is confirmed.",
+{"operation_id":"inbox.claim","description":"Take the oldest message waiting for you. Shows its text. Copy 'key' from next_key in inbox.status or in your last answer. On wrong_key, stop. Only a separate decision to fetch mail may start a new attempt. Confirm a claimed message with inbox.ack at once. Start the work only when the receipt is confirmed.",
  "effect":"discloses_and_claims","permission":"own_mailbox","preview":"No text and no claim until dry_run=false.",
  "args_schema":{"type":"object","required":["key"],"additionalProperties":false,"properties":{"key":{"type":"string","pattern":"^[0-9A-HJKMNP-TV-Z]{26}$"}}}}
 ```
@@ -408,7 +409,7 @@ The pattern comes from Agentisan Skills: three tools whatever the number of oper
  "inbox.ack":{"args":{"required":["claim_id","message_id"],"properties":{"claim_id":{"$ref":"ulid"},"message_id":{"$ref":"ulid"}}},
   "result":{"required":["state","received_at","waiting","next_key"],"properties":{"state":{"const":"received"},"received_at":{"type":"string","format":"date-time"},"waiting":{"type":"integer","minimum":0},"next_key":{"$ref":"ulid"}}}},
  "preview":{"required":["is_preview","effect"],"properties":{"is_preview":{"const":true},"effect":{"type":"string"}}},
- "error":{"required":["code","message","retry"],"properties":{"code":{"type":"string"},"message":{"type":"string"},"retry":{"enum":["no","later","same_call","with_next_key"]},"next_key":{"$ref":"ulid"}}}}
+ "error":{"required":["code","message","retry"],"properties":{"code":{"type":"string"},"message":{"type":"string"},"retry":{"enum":["no","later","same_call"]}}}}
 ```
 
 The store counts 8,192 *bytes* (HA `internal/store/messages.go:39-41`, FACT) and JSON Schema counts characters, so the byte limit is checked by the daemon and the schema is only an upper bound. Today a failure notice carries the whole original text and can be longer (`messages.go:377-406`, FACT). A notice to a worker that fetches therefore names the message, its recipient and the reason, and not the text; the sender has it in its own conversation.
@@ -420,7 +421,7 @@ The calls in their order are drawn in 2.9. A claim without arguments would be si
 | Code | Meaning | Retry |
 |---|---|---|
 | `unknown_operation`, `validation_failed` | The call is wrong | no |
-| `wrong_key` | `key` is used up or unknown in this mailbox. `next_key` gives the current one | with_next_key |
+| `wrong_key` | `key` is used up or unknown in this mailbox. The attempt ends here | no |
 | `caller_unproven` | Not the stored helper of a bound agent. Says nothing about any mailbox | no |
 | `mail_not_pull` | This worker's mail is typed | no |
 | `not_ready` | The daemon has not yet reconciled its workers | later |
@@ -457,6 +458,10 @@ ALTER TABLE messages ADD COLUMN never_typed  INTEGER NOT NULL DEFAULT 0 CHECK (n
 ALTER TABLE messages ADD COLUMN shown_before INTEGER NOT NULL DEFAULT 0 CHECK (shown_before IN (0,1));
 CREATE TABLE mail_holds (project TEXT PRIMARY KEY, reason TEXT NOT NULL, held_by TEXT NOT NULL, since INTEGER NOT NULL) STRICT;
 CREATE TABLE mail_cases (project TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, notice TEXT NOT NULL, told_at INTEGER NOT NULL, PRIMARY KEY (project, kind, subject)) STRICT; -- what ends a case: 3.6
+CREATE TABLE mail_board_parts (
+  message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+  project TEXT NOT NULL, post_seq INTEGER PRIMARY KEY) STRICT;
+CREATE INDEX mail_parts_by_message ON mail_board_parts (message_id, post_seq);
 CREATE TABLE mail_launches (launch TEXT PRIMARY KEY, project TEXT NOT NULL, worker TEXT NOT NULL, asked_at INTEGER NOT NULL, boot TEXT, terminal TEXT, shell_pid INTEGER, shell_start INTEGER) STRICT;   -- written before Herdr is asked; empty = place unknown
 CREATE TABLE mail_claims (
   claim_id   TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
@@ -487,16 +492,19 @@ WHEN OLD.state = 'dispatching' AND EXISTS (SELECT 1 FROM mail_claims c WHERE c.m
 BEGIN SELECT RAISE(ABORT, 'a fetched claim is still active'); END;
 ```
 
-This is a sketch. It has not been run.
+The SQL sketch ran against a reduced in-memory SQLite fixture during review. The real migration, the full daemon and older builds still need the tests in 4.1.
 
 - **"Never typed" sits on the message.** The worker row cannot carry it: a returned message is addressed to the boss (HA `internal/store/messages.go:414-419`, FACT). For a boss who is not Claude, or whose name two teams share, today's dispatcher would then type it, even where the setting is `board` (A74:5-11; `internal/notice/delivery.go:41-51`, FACT).
 - **A marked message belongs to its project.** The row keeps the project, but today's posting picks a boss's rows by the boss's name alone (HA `internal/store/boardqueue.go:40-43, 108`, FACT). If that name serves another project after a restart, the text would land on the wrong board. So the one query behind every post takes a marked row only where its project is the board's own. A marked row without a project goes to no board.
+- **Held counts and ages follow the same rule.** Today `BoardPending` passes only the boss name and ceiling marker to `pendingHeld` (HA `internal/store/board.go:507-511, 529-533`, FACT). Pass the project too. For held boss rows, use `((never_typed = 0 AND recipient = ?1) OR (never_typed = 1 AND project <> '' AND project = ?3))` before counting or taking any minimum or maximum. Use the same project check for marked returns in `team status` and `mail list`, locating them by project even when the boss name changes. Unmarked rows keep today's routing. A reused boss name alone can never put another project's marked mail in these reports.
 - **Three places obey the mark.** The dispatcher's claim skips marked rows. The database refuses the change to `dispatching` without a matching claim. And where no boss of its project reads the board just now, the row is held, and `team status` and `mail list` show it by ID, worker and age.
 - **A claim, write by write, in one transaction:** insert the claim with the current key, `shown` = 1; set the message to `dispatching` where it is still the oldest waiting one. A replay adds 1 to `shown` where the claim is still open at this revision. If nothing waits, only the key is replaced, where it is still the one the call brought.
 - **A receipt:** set the claim to `received` where claim, message, worker, generation and revision match and it is open; then the message to `delivered`; then a new key. The boss's resolution takes the same order: claim, message, key. The claim goes first because the last trigger demands it. Each write must change exactly one row, or all is rolled back.
 - **A fetched claim uses the same slot as a typed one,** which today's unique index allows once per recipient (HA `internal/store/migrations/0002_messages.sql:44`, FACT).
-- **How long a late retry is recognised.** Finished messages, and with them their claims, are deleted after 14 days (`messages.go:42-44, 529-535`, FACT). An older key is then simply unknown: `wrong_key`, and nothing is taken. The proof of an older receipt is gone too; ask the boss.
+- **How long a late retry is recognised.** Today finished messages expire 14 days after their last update (`messages.go:42-44, 529-535`, FACT). Keep that rule for messages and linked claims except while protected below. An older key is then simply unknown: `wrong_key`, and nothing is taken. The proof of an older receipt is gone too; ask the boss.
 - **A return keeps its history.** The generation leaves the message, as today; the claim row keeps it. `returned_from` names the worker, and `shown_before` goes along to the board, whose post says "shown to the worker, not confirmed". Today a post knows only `returned_from` (`internal/store/boardqueue.go:165-187`, FACT).
+- **Posting and reading are separate.** When posting a marked row, record every resulting board sequence in `mail_board_parts` in the same transaction as the posts and the change to `delivered`. A post can take another ID or be split into parts (`internal/store/boardqueue.go:162-203`). Only the boss's `board.seen` mark for that project, through the last part, counts as read (A81). The dashboard's mark has no effect. A read says nothing about task completion.
+- **Keep unread mail.** `rowPosts` copies the original send time. Today `PruneBoard` removes posts older than 30 days or past 2,000 per project, even when unread (`internal/store/boardqueue.go:166`, `internal/store/board.go:33-37, 451-462`, FACT). A 31-day-old return can disappear at the next prune. Keep the original time for display. In each prune transaction, protect the message, its claims and all its parts while the project's boss mark is below the highest linked sequence. A missing mark counts as zero. Exclude protected posts from both age deletion and the ranking for the size limit. Once read, normal pruning resumes, even if the row is already old enough to expire. Keep the links until the message is pruned. Unread posts can therefore grow past both limits. Show their count and oldest age to the boss.
 - **Joined notices.** Today a new notice is added to one still waiting for the boss (`internal/store/notify.go:15-22`, FACT). Marked ones are left out of that, so neither kind drags the other along.
 
 **An older daemon on this database.** Three different cases:
@@ -526,11 +534,12 @@ This is a sketch. It has not been run.
 | uncertain | closed | boss: close | the same | `failed` with the reason, no notice with the text |
 | waiting | with the boss | the generation has ended | today's rule | recipient becomes the boss; the mark stays |
 | claimed or uncertain | with the boss | retirement, or a lost ID bound again | generation ended in the same transaction | `queued` for the boss, `shown_before`, claim `resolved` |
-| with the boss | read | posted on the board of its own project | that project's boss reads the board just now; otherwise held and shown | `delivered` |
+| with the boss | posted | the project's board accepts the message | the project matches and delivery is by board, otherwise held and shown | `delivered`, all post sequences recorded |
+| posted | read | the boss's board mark reaches the last part | same project and reader `boss` | stays `delivered`, read state derived from the mark |
 
 - **Order.** Strictly by database order within one generation. An uncertain message is not skipped, so a later one never overtakes it.
 - **The pilot's project** must have a boss who reads the board when fetching is switched on. If that changes later, returned mail is held as in 2.5.
-- **What the boss sees:** `queued`, `held`, `claimed`, `received`, `uncertain` or `returned`, in `team status` and `mail list`, for every worker of the project. `message status` keeps today's readers. "Received" is shown as "received, completion unknown", never as "done". Done is what the worker reports itself.
+- **What the boss sees:** `queued`, `held`, `claimed`, `received`, `uncertain`, `returned` (held), `posted` (unread) or `read`, in `team status` and `mail list`, for every worker of the project. `message status` keeps today's readers. "Received" is shown as "received, completion unknown", never as "done". Done is what the worker reports itself.
 - **`item:` lines.** Today the opening item is read from a typed order. A fetched order is no prompt, so the worker states its item itself at the end of its turn, as the reporting rule already asks.
 
 ### 2.7 The event (third milestone)
@@ -657,7 +666,7 @@ sequenceDiagram
 
 | | Proves | Program files | Program lines | Test files | Test lines | Pull requests | Confidence |
 |---|---|---:|---:|---:|---:|---:|---|
-| **1. One worker fetches its mail** | Rule, proof, claim, receipt, wake, fence, return to the boss | 29 (12 new) | 2,000 to 3,450, package 8 included | 18 to 26 | 5,800 to 11,500 | 8 to 10 | low to medium |
+| **1. One worker fetches its mail** | Rule, proof, claim, receipt, wake, fence, return to the boss | 30 (12 new) | 2,050 to 3,600, package 8 included | 18 to 26 | 5,800 to 11,500 | 8 to 10 | low to medium |
 | **2. Handoff can be started** | A real successor receives the waiting mail | 6 to 10 | 250 to 500 | 4 to 7 | 900 to 1,900 | 1 to 2 | medium |
 | **3. The broker slice** | Outbox, event, embedded JetStream, repair | 12 to 18 | 650 to 1,200 | 8 to 12 | 1,900 to 4,200 | 3 to 4 | low |
 
@@ -669,7 +678,7 @@ sequenceDiagram
 |---|---|---|---|---|---|---|
 | 0 | **Live facts first** (4.2) | a go for step 0; rows 1 and 3 run first | none in the repository; a stand-in, a verifier, an observer and a short report | A90's proof recipe | The table in 4.2 | 0; about 300 to 600 throwaway lines; about 295 tries, several in one Claude session |
 | | *Everything below waits for a further decision* | | | | | |
-| 1 | **Store:** columns, claims, mark, fence, guards, recovery only for typed rows | 0 | `internal/store` | Reuses order, holds and slot | Real SQLite: races, old statements against the triggers, every row of 2.6 | 575 to 920, 2 |
+| 1 | **Store:** columns, claims, mark, fence, guards, recovery only for typed rows | 0 | `internal/store` | Reuses order, holds and slot | Real SQLite: races, old statements against the triggers, every row of 2.6, project counts and unread retention | 655 to 1,080, 2 |
 | 2 | **Identity:** launch record, helper, proof | 0, 1 | `internal/daemon`, `internal/report` | Reuses peer and lineage | Forced changes with stand-in processes | 235 to 400, 1 |
 | 3 | **Registry and daemon operations** | 1, 2 | `internal/ops`, `internal/mail`, `internal/daemon` | New | Contracts, roles, previews, direct calls | 465 to 790, 1 to 2 |
 | 4 | **MCP helper** | 3 | `internal/mcpserve`, `internal/cli`, `go.mod` | Go MCP SDK | A plain client; daemon restart in the middle of a call | 160 to 270, 1 |
@@ -689,10 +698,10 @@ All under `internal/`; # is the package of 3.2.
 |---|---|---:|---|---|---:|
 | 1 | `store/migrations/00NN_worker_mail.sql` (new): columns, tables, triggers | 115 to 170 | 3 | `daemon/daemon.go`: wiring | 15 to 30 |
 | 1 | `store/mail.go` (new): claim, replay, receipt, key, uncertain, resolve, hold, cases | 340 to 520 | 4 | `mcpserve/server.go` (new): the helper | 140 to 230 |
-| 1 | `store/messages.go`: claim skips marked rows; recovery and return | 30 to 60 | 4 | `cli/mcp.go` (new): its command | 20 to 40 |
+| 1 | `store/messages.go`: claim skips marked rows; recovery, return and unread retention | 45 to 90 | 4 | `cli/mcp.go` (new): its command | 20 to 40 |
 | 1 | `store/handoffs.go`: no completion over an open claim | 20 to 40 | 5 | `daemon/mailwake.go` (new): the wait | 90 to 150 |
 | 1 | `store/workers.go`: mode, launch record, revision | 30 to 50 | 5 | `workforce/spawn.go`: launch, hook, allowed tools, panes left open | 90 to 150 |
-| 1 | `store/boardqueue.go`: a marked row only to its project's board; "shown before" | 20 to 40 | 5 | `settings/notices.go`: the setting per project | 25 to 45 |
+| 1 | `store/boardqueue.go`: project check, "shown before" and linked post sequences | 35 to 70 | 5 | `settings/notices.go`: the setting per project | 25 to 45 |
 | 1 | `store/notify.go`: marked notices are not joined | 5 to 10 | 5 | `cli/cli.go`: wiring | 5 to 10 |
 | 1 | `store/messagestatus.go`: the claim state in the answer | 15 to 30 | 6 | `daemon/mailoverdue.go` (new): the look every minute | 80 to 130 |
 | 2 | `daemon/mailcaller.go` (new): launch record, helper, proof | 180 to 300 | 6 | `daemon/messages.go`: dispatcher holds marked mail | 20 to 40 |
@@ -701,9 +710,9 @@ All under `internal/`; # is the package of 3.2.
 | 3 | `mail/mail.go` (new): rules that are not SQL | 80 to 140 | 6 | `workforce/status.go`: waiting, held, uncertain; seats | 20 to 40 |
 | 3 | `ops/registry.go` (new): search, describe, execute, errors | 120 to 200 | 6 | `workforce/ack.go`: refusal before a name moves | 10 to 25 |
 | 3 | `ops/inbox.go` (new): the three contracts | 90 to 140 | 6 | `cli/mail.go` (new): wait, list, resolve, hold, release | 130 to 220 |
-| 3 | `daemon/mailops.go` (new): the operations on the socket | 160 to 280 |  | |  |
+| 3 | `daemon/mailops.go` (new): the operations on the socket | 160 to 280 | 1 | `store/board.go` for project counts, read marks and pruning | 50 to 100 |
 
-Together 1,995 to 3,360, and 2,015 to 3,420 with package 8, rounded in 3.1. `go.mod` gets one new dependency. These are estimates; each pull request reports its real difference at review.
+Together 2,075 to 3,520, and 2,095 to 3,580 with package 8, rounded in 3.1. `go.mod` gets one new dependency. These are estimates; each pull request reports its real difference at review.
 
 ### 3.4 Later work, not part of the pilot
 
@@ -751,8 +760,11 @@ Not to be run now. **Fake:** test host, test client, real SQLite. **Live:** need
 | **Reconnect** | Helper ended and reconnected by a person; daemon restarted under a living helper | Mail goes on after a new proof | a lost claim, or access without proof | Fake and live |
 | **Handoff** | One open claim and three waiting messages; claims tried while pending; completion tried too early; abort with the old agent alive and gone; a stop between rename and commit | Four receipts in order; or three, and the open one closed by the boss, on record; same generation, new revision | cutover over an open claim, a claim granted while pending, a text to both without `shown_before` | Milestone 1: fake; live, retire and spawn prove only the return to the boss. Milestone 2: live |
 | **Retire and new worker** | Waiting and open mail; the same ID at the next generation (store fixture, since spawn reserves IDs); a new ID; the boss's name taken over by another project | All old mail with its own project's boss, or held; the open one marked; new mailbox empty | the new worker sees one old message, one post on another project's board | Fake; live with a new ID |
+| **Held mail by project** | A marked return waits in A. B takes the same boss name. Add an ordinary row as a control and a marked row with no project | B's counts, oldest age and lists exclude both marked rows. A still lists its return. Ordinary delivery is unchanged | a foreign row affects any count, age, list or post | Fake |
+| **Unread return** | Post a 31-day-old return, advance only the user mark, add 2,001 newer posts, restart and prune both tables 15 days later. Also try a split post with only the first part marked by the boss | The return stays posted, unread and retrievable with all parts and claim history until the project's boss marks the last part. Then ordinary pruning applies | posting counts as read, any protected row disappears, or expired rows remain protected after the boss reads | Fake with real SQLite |
 | **Crash points** | Kill before and after each commit: send, claim, receipt, resolve, return; from milestone 3 also publish, broker ACK, marking the outbox | State of every message after restart | a message without a state or visible outcome, two active claims, a silent repeat | Fake with a real process kill |
 | **Lost replies** | Claim and receipt answers dropped before and after the bytes are written; a retry that arrives after the receipt; an empty answer lost, then new mail, then the late copy, also across a restart; a replacement between commit and retry | Same claim, same receipt, status only; the new mail still queued | a message taken by a late copy, a receipt lost | Fake; live across a daemon restart |
+| **Client retries** | A client follows `error.retry` automatically. Lose an empty reply, queue B, then resend the old call, also across restart | `wrong_key` with `retry: no` and no replacement key. B waits until the worker separately chooses to fetch, requests status and claims with the fresh key | the retry loop asks for another key, opens a claim or consumes B | Fake |
 | **Overdue** | Each case of 1.8, also with the helper dead and across a restart | One notice per case, in time | silence, a second notice, a state changed by time | Fake |
 | **Broker** (milestone 3) | Broker restarted alone; daemon restarted with stored broker state; duplicates after the 2 minutes; reordered events; parked rows | Mail still flows; the backlog drains or is reported | mail depends on the broker | Fake with real embedded JetStream |
 | **All wakes lost** | Signals switched off, conditions of 1.8 met, one message for each idle trial, 50 trials | Commit to hook answer, and answer to start of turn, apart | either over 15 s; after a restart over 45 s | Fake for the first part, live for both |
@@ -794,7 +806,7 @@ Not to be run now. **Fake:** test host, test client, real SQLite. **Live:** need
 | 10 | From the hook's line alone, in a fresh conversation each time, does the model search, describe, ask the status, claim and confirm, with no permission dialog; 10 | 10 of 10 | New wording, twice at most, each with all 10 again; then **stop** |
 | 11 | The stand-in commits the claim, or the receipt, and drops its own answer; the helper says `outcome_unknown` within 30 s. The invented order is to write one file, which the observer watches. 10 each, 20 | The same call again, one claim, one receipt, no file before the confirmed receipt, and the file there after it, 20 of 20 | As row 10. A helper that repeats by itself would be a change of design and goes back to the owner |
 
-Rows 1 and 3 come first; a stop ends step 0. Together 295 tries, 40 of them at the verifier without a model. Step 0 shows how Claude, Herdr and Linux behave. It does not show that our daemon refuses rightly; that is 4.1.
+Rows 1 and 3 come first; a stop ends step 0. Together 295 tries, 40 of them at the verifier without a model. Step 0 tests Claude, Herdr and Linux with stand-ins. Part 5 separates that evidence from the checks on the built daemon in 4.1.
 
 **The rest of the versions.** `SO_PEERCRED` and a readable `/proc` are enough; `SO_PEERPIDFD` needs a newer kernel (REPORTED) and is not required. Go 1.26.12; SDK v1.9.1; for milestone 3 nats-server v2.15.3. No build with these together was tried. The daemon accepts protocol 22 only, unless somebody overrides it (HA `internal/daemon/daemon.go:26, 281-285`, FACT). **Open after step 0:** the 15, 30 and 45 seconds, and Herdr with restore on (both live, matrix); the triggers as SQL, and the old programs against them (no live session, package 1); Rex with this design, which needs a licence decision (later).
 
@@ -808,7 +820,7 @@ Rows 1 and 3 come first; a stop ends step 0. Together 295 tries, 40 of them at t
 4. Retire the fetching workers, and close their panes by hand. Their mail goes to the boss's board, or is held and shown.
 5. Set the project to `typed` and start new workers. Nothing typed is ever restored for a worker that fetched, and none of its old messages is ever typed to anybody.
 
-**Go back to an older program.** Only to the build of package 8. It reads every migration in use, milestone 3's too, keeps the mark, the hold, the list, resolving, the return to the boss and the open panes, and cannot fetch or start a fetching worker. It must be built and rehearsed *before* the first worker is switched, with an open claim and a pending handoff. An older release refuses the database. Do not lower the version number, and do not put an old copy of the database back: mail accepted since then would be lost.
+**Go back to an older program.** Only to the build of package 8. It reads every migration in use, milestone 3's too, keeps the mark, the hold, the list, resolving, the return to the boss, protection for unread posts, project filters and the open panes, and cannot fetch or start a fetching worker. It must be built and rehearsed *before* the first worker is switched, with an open claim and a pending handoff. An older release refuses the database. Do not lower the version number, and do not put an old copy of the database back: mail accepted since then would be lost.
 
 - **If separation cannot be shown,** the project is put on hold and the boss sees the backlog. That is the default in every unclear case.
 - **Mail already under way when a project is switched on:** nothing is converted. Running workers stay typed until they are retired. Only workers started afterwards fetch, and the first of them starts only when no typed send is in flight.
@@ -831,7 +843,7 @@ Any one of these: a wrong reader; a byte of fetched mail or of its wake in a ter
 |---|---|
 | May a new conversation in the same running Claude read and confirm the mail of the one before? | Yes, for the pilot: it is still this worker's own agent. If the conversation must be proven, milestone 1 waits until row 6 passes |
 | May the broker, NATS, follow the first demonstration, still inside the pilot? | Yes. Mail has to work without it in any case |
-| Milestone 1, at 2,000 to 3,450 program lines, although reuse of the board's way is a requirement? | Yes. Three parts are reused; the rest is what the requirements add: proof, claims, three tools, and no silence |
+| Milestone 1, at 2,050 to 3,600 program lines, although reuse of the board's way is a requirement? | Yes. Three parts are reused; the rest is what the requirements add: proof, claims, three tools, and no silence |
 | May a message to a *busy* worker wait until its next receipt or the end of its turn? Today it lands in the middle of the turn | Yes, for the pilot. A person can still press Esc and write |
 | When must aworkforce work without Skills: before the pilot, or after it? | After. The pilot's workers have the bundle; the gap is named in 1.4 |
 | Which project goes first? Its boss must read the board, with the boss's wake hook installed. The setting and the hook are the owner's | One whose boss already does |
@@ -842,6 +854,16 @@ Any one of these: a wrong reader; a byte of fetched mail or of its wake in a ter
 > 1. A stranger's session with the worker's name asks for its mail and is refused.
 > 2. An idle worker notices a new message without anything typed. If it doesn't fetch, the message is kept and the boss is told.
 > 3. What Codex workers do, and whether the same rule can work for them later.
+
+**Evidence for the two decisions (proposed)**
+
+| Owner's question | Before deciding whether to build milestone 1 | Before enabling a project |
+|---|---|---|
+| Can a stranger with the same name read? | Report rows 1 and 3. Separately run a decoy session with the same worker name. Report which processes the observer could distinguish and the stand-in's verdicts, including rightful controls | Run the same-name decoy, same-pane strangers and rightful controls against the built daemon (4.1). Record refusals and successful receipts |
+| What if an idle worker never fetches? | Record the real wake and discovery results from rows 7 to 10. Withhold the fetch in a separate demonstration and label any queue or notice result as simulated | Suppress the fetch. Verify the SQLite row stays queued, no terminal input occurs and the boss gets exactly one notice at the first scan after five minutes, including across restart |
+| What happens to Codex? | Record a live typed send on the current release as a baseline, the observed wake limits and what a future pull adapter would need (3.4). Step 0 itself runs Claude | Repeat the baseline with an unmigrated Codex worker beside a fetching Claude worker. Compare delivery and boss behavior under “Everyone else” in 4.1 |
+
+The decision to build needs the owner's explicit go after reviewing the evidence and its limits. Record missing results as unverified. If the owner requires live daemon evidence before that decision, request approval for a limited prototype and keep milestone 1 on hold. No stand-in result authorizes rollout. Enabling a project requires all applicable checks in 4.1, a rehearsed rollback and none of the blockers in 4.4.
 
 That panes of ended pilot workers are closed by hand is not a question: it is a requirement, and neither host can close safely. It keeps their seats taken until somebody does it.
 
