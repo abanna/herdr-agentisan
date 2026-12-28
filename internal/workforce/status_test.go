@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -765,4 +766,78 @@ slots = 2
 	assert.Contains(t, got.ProviderAdvice, "Workers — Claude 1, Codex 0, unknown 0")
 	assert.NotContains(t, got.ProviderAdvice, "worker spawn --provider")
 	assert.NotContains(t, got.ProviderAdvice, "Suggest")
+}
+
+func TestStatusSaysWhichMailWaits(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"shared name", "pending handoff", "renamed boss", "private refusal", "unknown reason"} {
+		t.Run(scenario, func(t *testing.T) {
+			config := teamConfig
+			if scenario == "renamed boss" {
+				config = strings.Replace(config, `short = "ha"`, `short = "new"`, 1)
+			}
+			f := newFixture(t, config)
+			ctx := t.Context()
+			w := f.worker(t, "ha-coder-1", "coder")
+			now := time.Now().UTC()
+			f.svc.Now = func() time.Time { return now }
+			to := store.Address{Kind: store.KindWorker, ID: w.ID}
+			from := store.Address{Kind: store.KindBoss, ID: "ha-boss"}
+			m, err := f.st.Send(ctx, to, from, "private payload", now)
+			require.NoError(t, err)
+			reason := "no attempt recorded"
+			switch scenario {
+			case "shared name":
+				f.h.addTab(f.ws, w.ID, "claude", "idle")
+			case "pending handoff":
+				_, err = f.st.BeginHandoff(ctx, w.ID, "w10:p98", "term_next", now)
+				require.NoError(t, err)
+				reason = "handoff pending"
+			case "renamed boss":
+				f.h.setPane(f.boss, func(p *fakePane) { p.name = "new-boss" })
+			case "private refusal", "unknown reason":
+				_, ok, err := f.st.Claim(ctx, to, now)
+				require.NoError(t, err)
+				require.True(t, ok)
+				detail := "herdr agent.prompt: agent_blocked: " + m.Body
+				reason = "agent_blocked"
+				if scenario == "unknown reason" {
+					detail = "unknown error: " + m.Body
+					reason = "prompt not sent"
+				}
+				require.NoError(t, f.st.Requeue(ctx, m.ID, detail, now))
+			}
+			fresh, err := f.svc.Status(ctx, workforce.StatusRequest{})
+			require.NoError(t, err)
+			assert.NotContains(t, statusFields(t, fresh), "waiting_mail")
+			now = now.Add(2 * time.Minute)
+			got, err := f.svc.Status(ctx, workforce.StatusRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, fresh.Warnings, got.Warnings)
+			raw, err := json.Marshal(got)
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), m.Body)
+			want := `[{"worker":"ha-coder-1","count":1,"oldest_id":"` + m.ID + `","since":"` + m.CreatedAt.Format(time.RFC3339Nano) + `","reason":"` + reason + `"}]`
+			assert.JSONEq(t, want, string(statusFields(t, got)["waiting_mail"]))
+		})
+	}
+}
+
+func TestStatusManyWaitingWorkers(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, teamConfig)
+	f.exec(t, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+		INSERT INTO workers(logical_id, project, grp, pane_id, generation, status, created_at, terminal_id)
+		SELECT 'ha-coder-'||i, 'herdr-agentisan', 'coder', 'w10:p'||(100+i), 0, 'lost', 0, 'term_'||i FROM n`)
+	f.exec(t, `INSERT INTO messages(id,recipient_kind,recipient,project,generation,sender_kind,sender,body,created_at,updated_at,reason)
+		SELECT printf('%026d',rowid), 'worker', logical_id, project, generation, 'boss','ha-boss', 'private', 0, 0, printf('%0512d',rowid)
+		FROM workers`)
+	got, err := f.svc.Status(t.Context(), workforce.StatusRequest{})
+	require.NoError(t, err)
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.Less(t, len(raw), 1<<20, "ordinary daemon reply limit")
+	var rows []json.RawMessage
+	require.NoError(t, json.Unmarshal(statusFields(t, got)["waiting_mail"], &rows))
+	assert.Len(t, rows, 1000)
 }

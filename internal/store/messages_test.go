@@ -673,3 +673,58 @@ func TestMessageWritesKeepAnUnstampedPreEpochTime(t *testing.T) {
 	require.Equal(t, toWorker.ID, returned[0].ID)
 	assert.Equal(t, created, returned[0].UpdatedAt, "return keeps the creation time")
 }
+
+func TestWaitingMail(t *testing.T) {
+	t.Parallel()
+	path := dbPath(t)
+	s := open(t, path)
+	ctx := t.Context()
+	for _, id := range []string{"w", "other", "retired"} {
+		seedWorker(t, s, id, id, 0)
+	}
+	_, err := store.DB(s).ExecContext(ctx, "UPDATE workers SET project = 'elsewhere' WHERE logical_id = 'other'")
+	require.NoError(t, err)
+	send(t, s, worker("other"), boss, "elsewhere")
+	send(t, s, worker("retired"), boss, "returned")
+	retire(t, s, "retired")
+	returned, err := s.ReturnToBoss(ctx, "retired", "agentisan", boss, t1)
+	require.NoError(t, err)
+	require.Len(t, returned, 1)
+	send(t, s, worker("w"), boss, "delivered")
+	require.NoError(t, s.Delivered(ctx, claim(t, s, worker("w")).ID, t1))
+	first := send(t, s, worker("w"), boss, "oldest")
+	require.NoError(t, s.Requeue(ctx, claim(t, s, worker("w")).ID, "waiting for worker check", t1))
+	send(t, s, worker("w"), boss, "same time")
+	_, err = s.Send(ctx, worker("w"), boss, "exactly a minute", t1.Add(time.Nanosecond))
+	require.NoError(t, err)
+	check := func(s *store.Store) {
+		t.Helper()
+		got, err := s.WaitingMail(ctx, "agentisan", t1.Add(time.Minute+time.Nanosecond))
+		require.NoError(t, err)
+		assert.Equal(t, []store.WaitingMail{{
+			Worker: "w", Count: 2, OldestID: first.ID, Since: t1, Reason: "waiting for worker check",
+		}}, got)
+	}
+	check(s)
+	require.NoError(t, s.Close())
+	check(open(t, path))
+}
+
+func TestWaitingMailDuringDispatch(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	seedWorker(t, s, "w", "p", 0)
+	first := send(t, s, worker("w"), boss, "one")
+	require.Equal(t, first.ID, claim(t, s, worker("w")).ID)
+	check := func(count int) {
+		t.Helper()
+		got, err := s.WaitingMail(t.Context(), "agentisan", t1.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, []store.WaitingMail{{
+			Worker: "w", Count: count, OldestID: first.ID, Since: t1, Reason: "attempt in progress",
+		}}, got)
+	}
+	check(1)
+	send(t, s, worker("w"), boss, "two")
+	check(2)
+}

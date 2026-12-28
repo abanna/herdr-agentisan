@@ -109,6 +109,8 @@ type StatusResult struct {
 	Boss       []Member      `json:"boss"`
 	// Unbound are the team's live rows no pane is bound to, by id.
 	Unbound []UnboundWorker `json:"unbound"`
+	// WaitingMail includes pending handoffs and is independent of configuration warnings.
+	WaitingMail []store.WaitingMail `json:"waiting_mail,omitempty"`
 	// Warnings describe name mismatches, held boss mail or refused board access.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -180,6 +182,10 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 			g.Members = append(g.Members, mem)
 		}
 		out.Groups = append(out.Groups, g)
+	}
+	out.WaitingMail, err = s.Store.WaitingMail(ctx, t.Project, s.now())
+	if err != nil {
+		return StatusResult{}, fmt.Errorf("read waiting mail: %w", err)
 	}
 	out.ProviderAdvice = s.providerAdvice(out.Groups)
 	return out, nil

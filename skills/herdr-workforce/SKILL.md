@@ -186,6 +186,8 @@ shell's command-not-found error is not such an object.
 | one of the command's refusal codes below | Refused before anything in the team changed | Act on `error.message` (see Refusals), never by `herdr agent prompt`, whatever it says: fix the command (a verb or flag the build lacks is unavailable), send a `too_large` body by file under the same saved ID ([messaging.md](references/messaging.md#body)), or for `daemon_unavailable` restore plugin and daemon access (the `daemon-restart` action) or tell the user |
 | any other code, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have changed the team, and may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome). You can repeat `team status` and `team digest --json` safely |
 
+In `team status`, check `data.waiting_mail` for worker mail over a minute old still queued or being tried under this project name. Do not resend it.
+
 The refusal codes, by command:
 
 - every command: `daemon_unavailable`, `unknown_op`, `unsupported_version`

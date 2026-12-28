@@ -10,10 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/notice"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
 	"github.com/abanna/herdr-agentisan/internal/telemetry"
+	"github.com/abanna/herdr-agentisan/internal/workforce"
 )
 
 func TestWorkerCheckDuringDrain(t *testing.T) {
@@ -563,5 +565,68 @@ func TestWorkerCheckPollRecovery(t *testing.T) {
 				assert.Equal(t, store.MessageDelivered, stateOf(t, st, m.ID).State)
 			})
 		}
+	}
+}
+
+func TestHeldMailStaysVisible(t *testing.T) {
+	for _, scenario := range []string{"refused", "unanswered", "restarted"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			th, p, dir := haTeam(t)
+			st := stateStore(t, dir, th)
+			ctx := t.Context()
+			m, err := st.Send(ctx, coder, haBoss, "private payload", time.Now().Add(-2*time.Minute))
+			require.NoError(t, err)
+			th.setAgents(named("w14:p1", haBoss.ID), named("w14:p9", coder.ID))
+			if scenario == "unanswered" {
+				p.setAfter(haBoss.ID, errReply("timeout", "timed out"))
+			} else {
+				p.setRefuse(haBoss.ID, "agent_blocked")
+			}
+			cfg := workforceConfig(t)
+			run := serving(t, teamOpts(t, dir, th, cfg), th.fakeHerdr)
+			require.Eventually(t, func() bool { return prompts(th.srv) > 0 }, ready, time.Millisecond)
+			ids := messageIDs(t, dir, th)
+			require.Len(t, ids(), 2)
+			alert := ids()[1]
+			if scenario == "restarted" {
+				run.cancel()
+				require.NoError(t, run.wait(t, ready))
+				// Leave the alert mid-dispatch as a crash would.
+				claimed, ok, err := st.Claim(ctx, haBoss, time.Now())
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, alert, claimed.ID)
+				p.setRefuse(haBoss.ID, "")
+				serving(t, restarted(teamOpts(t, dir, th, cfg)), th.fakeHerdr)
+				assert.Equal(t, daemon.RecoveredReason, eventuallyState(t, st, alert, store.MessageFailed).Reason)
+			}
+			polled(t, th.srv, 3)
+			if scenario == "refused" {
+				require.Greater(t, stateOf(t, st, alert).Attempts, 1)
+			} else if scenario == "unanswered" {
+				eventuallyState(t, st, alert, store.MessageFailed)
+			}
+			status := func() string {
+				t.Helper()
+				data, err := daemon.Workforce(ctx, socketPath(t, dir, th.path), daemon.OpTeamStatus, workforce.StatusRequest{})
+				require.NoError(t, err)
+				return string(data)
+			}
+			got := status()
+			assert.Contains(t, got, m.ID)
+			assert.Contains(t, got, "worker binding could not be verified")
+			assert.NotContains(t, got, m.Body)
+			held := stateOf(t, st, m.ID)
+			assert.Equal(t, m.Body, held.Body)
+			assert.Equal(t, store.MessageQueued, held.State)
+			th.setAgents(named("w14:p1", haBoss.ID), named("w14:p2", coder.ID))
+			eventuallyState(t, st, m.ID, store.MessageDelivered)
+			polled(t, th.srv, 2)
+			assert.NotContains(t, status(), "waiting_mail")
+			assert.Empty(t, p.to("w14:p9"))
+			assert.Len(t, p.to("w14:p1"), map[string]int{"unanswered": 1}[scenario])
+			assert.Equal(t, []typed{{Target: coder.ID, Pane: "w14:p2", Text: "[msg " + m.ID + " from ha-boss] " + m.Body}}, p.to("w14:p2"))
+		})
 	}
 }

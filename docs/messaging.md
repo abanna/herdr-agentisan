@@ -391,7 +391,9 @@ This is an interim improvement of typed delivery. It does not supersede ADR-002 
 - **Renamed project and a stranger.** A project rename can leave the old
   name on the worker record and message. If another terminal takes the
   worker's name and the old project has no configured boss, the mail
-  waits silently. The rename alone does not block delivery.
+  waits silently. The new project's `team status` excludes mail sent
+  under the old name. If the old name is no longer configured, you
+  cannot query it either. The rename alone does not block delivery.
 - **No lookup answers.** When the poll holds mail before a delivery
   attempt and every `agent.get` fails or times out, the message stays
   queued without a binding alert. Checks continue across restarts.
@@ -402,7 +404,14 @@ This is an interim improvement of typed delivery. It does not supersede ADR-002 
   the alert to the boss, the daemon cannot tell whether it arrived.
   It never repeats that write (A2). The original message stays queued
   and its marker prevents a second alert. Board delivery avoids this
-  typed write. Issue #400 tracks durable notification.
+  typed write. For either delivery mode, run `team status` to check
+  `data.waiting_mail`. A successful reply lists mail sent under that
+  project name over a minute ago that is still queued or being tried,
+  even during a handoff or after a restart. Each worker has one entry
+  with the count, oldest message ID, queue time in UTC and reason.
+  A pending handoff takes precedence over the last attempt. The entry
+  clears when no such messages remain. Checking status sends nothing
+  and shows no message text. Do not resend waiting mail.
 - **Slow herdr.** A lookup taking more than 250 ms counts as unanswered.
   While every lookup is late, even the right worker waits. Repeated
   failed checks after a claim trigger one alert. If the poll already
