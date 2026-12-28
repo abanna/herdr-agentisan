@@ -30,6 +30,18 @@ skills with `/skills` in Claude. For Codex, check `.agents/skills` in the
 repo and `~/.agents/skills` yourself. Back up local edits outside
 `.claude/skills` before reinstalling.
 
+Before assigning work, read the project row's `next` even on `fine`.
+Tell the user the task's tracker, whether the coding skill can read that issue, whether
+it accepts the exact test command, and the heavy job's own memory cap.
+In a trusted project, if the installed bundle offers `workflow.probe`,
+ask it once at the project root through its MCP server. Supply `tracker`
+only when the task names it. Give the result and next step separately
+for the tracker mapping and Basic's test command form. A mapping cannot
+prove access. Basic cannot speak for other skills. If unavailable, check
+the installed instructions and say what remains unknown. Keep the test
+wrapper. A lock alone cannot prove a cap. Give each worker the dashboard
+closing lines.
+
 The boss owns the size and makeup of its team. The herdr-agentisan daemon
 executes the boss's commands and never spawns, retires or replaces an agent on
 its own (ADR-001 D1). The user and herdr can still close panes or rename tabs,
@@ -474,6 +486,13 @@ from an earlier rotation, and no answer shows which checkpoint it stands for, so
 
 Without `--after-handoff` the pane
 closes at once: use that only for a worker with nothing to hand off.
+
+After a crash or restart, check each `lost` row under `unbound` in
+`team status`: its worker may still be working, in a `"recorded": false` pane.
+First confirm it has stopped and left nothing to hand off. If unsure, retire
+nothing and tell the user. Otherwise run `worker retire <id>` by that row's
+logical id without `--after-handoff`, never by pane id. Close the tab
+`data.message` names by hand only if it is empty.
 
 ## Hand off your own session (D7, A7)
 

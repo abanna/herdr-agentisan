@@ -34,6 +34,11 @@ herdr runs the plugin from `herdr-plugin.toml`; see
    Claude files with this plugin. If a personal copy may take precedence,
    check `/skills` in Claude. For Codex, check `.agents/skills` in the repo
    and `~/.agents/skills` yourself. The command reports Codex as unchecked.
+   Read the project row's `next` even when it says `fine`. Check the tracker
+   and exact test command with the installed coding skill. Verify the heavy
+   job's own memory limit. A test lock only limits concurrency.
+   Include the [turn endings](#report-item-and-stage-from-every-turn) in the
+   first assignment so the dashboard can show the item and stage.
    Read
    `herdr-agentisan team status --project P` before filling empty slots with
    `herdr-agentisan team up --project P`.
@@ -519,6 +524,11 @@ ADR-001 A21.
 The daemon tells each team's boss what its team poll sees (ADR-001 A44):
 - a worker finished a turn: herdr's `completion_seq` for its terminal changed;
 - it turned blocked, and when it is no longer blocked;
+- an active worker has an unnamed agent and its name is free (`name_missing`).
+  Inspect the pane first. A different session would receive the worker's mail.
+  If the recorded and running agents differ, the notice omits the rename command.
+  A failed list preserves the previous observation. A successful poll that no
+  longer finds the condition lets the next occurrence through, as does a restart.
 - it turned unknown and still is at the next poll;
 - it left the team: its pane closed or moved away, or its agent exited and
   left a shell.
@@ -651,8 +661,10 @@ The daemon polls every 3 seconds. Until it sees a new pane, the old pane
 can still read and the new one can be refused, even after a rename. Once
 it sees both panes, the next read checks the name directly. A refused hook
 ends silently. If you rename an idle session by hand, its next hook starts
-after its next turn. The old session's plain wait can still answer with a
-count and leave the new hook silent for that post.
+after its next turn. The old session's plain wait is refused once the daemon
+sees that the name has moved. Until the poll has seen both panes, or if the
+name lookup fails, that wait can still answer with a count and leave the new
+hook silent for that post.
 
 If the name lookup fails, the board checks a fresh agent list. If both
 fail, a new read, a new wait or a page check during `--skip` can fail when
@@ -814,7 +826,7 @@ drives them.
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
 | `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records. If the agent on an active worker's current pane is unnamed or uses a name other than the worker's ID, `warnings` explains why [mail waits](docs/messaging.md) unless a handoff is pending (#356). It also reports an unnamed boss or a held board boss with no detected agent (#216). If only a worker's pane in the boss tab bears the boss's name, you get a warning even for posted mail (#264). In the worker's own tab only the general rename advice applies to waiting mail. [Free the name first](docs/messaging.md#which-pane-is-the-boss) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
-| `team digest [--project p] [--json]` | The team's open PRs, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
+| `team digest [--project p] [--json]` | The team's open PRs with each one's head commit and draft mark, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `team digest --board` | Uses herdr to place the caller, then previews the reader's mark, newest seq, unread count and up to ten unread posts (oldest first) with the count left, followed by that team's cached digest. No mark moves. Use `board read` to consume posts. Workers are refused. Incompatible with `--project`, `--read-in` and `--json` |
 | `team digest --project P --read-in ID` | Adds the team's rules and the handoff for shift ID, with each seat's pane and model when the full digest fits. Text only, up to 25,000 UTF-8 bytes including the size line |
 | `worker spawn --group g [--count n] [--model m] [--provider claude\|codex]` | Adds workers, refused whole past the group's `slots` or when the repo fails the tdaddy preflight |

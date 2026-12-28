@@ -258,6 +258,32 @@ func TestDigestShowsCheckCounts(t *testing.T) {
 		"  #9     pending  pending   clean     unknown\n")
 }
 
+// TestDigestPRRowShowsHeadAndDraft: a PR's row ends in its head commit, cut
+// to seven characters, and says when it is a draft; either is left out when
+// the snapshot has none (#267).
+func TestDigestPRRowShowsHeadAndDraft(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ keys, want string }{
+		"a draft with its head": {keys: `,"draft":true,"head":"e829602aa1b2c3d4e5f60718293a4b5c6d7e8f90"`, want: "unknown @e829602 draft\n"},
+		"a head, not a draft":   {keys: `,"head":"e829602aa1b2c3d4e5f60718293a4b5c6d7e8f90"`, want: "unknown @e829602\n"},
+		"a draft with no head":  {keys: `,"draft":true`, want: "unknown draft\n"},
+		"neither":               {keys: "", want: "unknown\n"},
+		"a head under the cut":  {keys: `,"head":"ab12"`, want: "unknown @ab12\n"},
+		"a head at the cut":     {keys: `,"head":"ab12cd3"`, want: "unknown @ab12cd3\n"},
+		"a head one past it":    {keys: `,"head":"ab12cd34"`, want: "unknown @ab12cd3\n"},
+		"control characters":    {keys: `,"head":"ab\u0000c\r\nd"`, want: "unknown @ab c  d\n"},
+		"bytes not UTF-8":       {keys: ",\"head\":\"ab\xffcd\"", want: "unknown @ab�cd\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, err := snapshot.Decode(strings.NewReader(`{"v":1,"at":"2026-12-14T22:06:00Z","team":"app","groups":[],"project":{"prs":[
+				{"number":7,"ci":"success","codex":"approved","merge":"clean"` + tc.keys + `}]}}`))
+			require.NoError(t, err)
+			assert.Contains(t, dashboard.Digest(s, digestNow), "  #7     success  approved  clean     "+tc.want)
+		})
+	}
+}
+
 func TestShortReadInDigest(t *testing.T) {
 	t.Parallel()
 	const notice = " (PR and seat details omitted to fit the byte limit)\n"

@@ -136,6 +136,32 @@ func TestCheckLooksOnceWithoutAskingJevOrChangingTheTeam(t *testing.T) {
 	assert.Empty(t, workers)
 }
 
+func TestCheckNamesUnverifiedWorkBeforeTheFirstWorker(t *testing.T) {
+	t.Parallel()
+	f, _ := checkFixture(t)
+	f.svc.BossRoute = func(string) (string, string, string) { return "ha-boss", "typed", "claude" }
+	rows := checkRows(t, f)
+	assert.Equal(t, "fine", rows[0].State)
+	assert.Empty(t, rows[0].Impact)
+	assert.True(t, strings.HasPrefix(rows[0].Next, "Before starting workers"), "a fine row opens with no blank line: %q", rows[0].Next)
+	for _, hint := range []string{
+		"unchecked", "tracker", "installed coding skill can read the named issue",
+		"test command", "exact wrapper with the installed coding skill", "memory", "enforces a limit",
+		"turn hooks", "tell each worker", "item: <id> followed immediately by", "last line", "BOSS:", "STATUS:",
+	} {
+		assert.Contains(t, rows[0].Next, hint)
+	}
+	assert.Equal(t, "missing", rows[2].State)
+	assert.Contains(t, rows[2].Next, "delivery = 'board'")
+	assert.Contains(t, rows[4].Next, "skill install")
+}
+
+func TestCheckRemindsNothingWithoutARepo(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, strings.Replace(teamConfig, "REPO", "/nonexistent-364", 1))
+	assert.NotContains(t, checkRows(t, f)[0].Next, "Before starting workers")
+}
+
 func TestCheckNeverPicksAPaneToRename(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, state, hint string }{
@@ -338,6 +364,7 @@ func TestCheckReportsSettingsFailure(t *testing.T) {
 		require.Error(t, err)
 		rows := checkRows(t, f)
 		assert.Contains(t, rows[0].Detail, err.Error())
+		assert.NotContains(t, rows[0].Next, "Before starting workers")
 		for _, row := range rows {
 			assert.Equal(t, "unknown", row.State)
 		}
