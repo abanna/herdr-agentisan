@@ -2,15 +2,19 @@ package report
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 )
@@ -221,7 +225,15 @@ type TurnResult struct {
 // resolved as Stage resolves it, after the host check checkTurnHost makes.
 // One herdr.CallTimeout bounds the whole report.
 func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
+	defer cancel()
+	slot, orderErr := pane.reserve()
+	defer slot.release()
+	late := time.AfterFunc(time.Second, slot.release)
 	hook, err := ParseTurnHook(r)
+	if !late.Stop() {
+		cancel()
+	}
 	if pane.SocketPath == "" || pane.PaneID == "" {
 		return TurnResult{}, ErrNotInPane
 	}
@@ -242,8 +254,10 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		return TurnResult{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
-	defer cancel()
+	seq, err := slot.wait(ctx, orderErr)
+	if err != nil {
+		return TurnResult{}, err
+	}
 	target, err := ResolvePane(ctx, rep, pane)
 	if err != nil {
 		return TurnResult{}, err
@@ -268,7 +282,7 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		}
 	}
 	err = rep.ReportPaneMetadata(ctx, herdr.PaneMetadata{
-		PaneID: target, Source: Source, Tokens: tokens, TTLMillis: uint64(StageTTL / time.Millisecond),
+		Seq: seq, PaneID: target, Source: Source, Tokens: tokens, TTLMillis: uint64(StageTTL / time.Millisecond),
 	})
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("report %s and %s to %s: %w", ItemKey, StageKey, target, err)
@@ -323,4 +337,72 @@ func (l *Lineage) mayRunCodex() bool {
 		}
 	}
 	return false
+}
+
+// reportSlot is one report's place in its pane's queue. The locks are the
+// kernel's, so a report that dies gives up its place.
+type reportSlot struct {
+	file  *os.File
+	place int64
+}
+
+func (s reportSlot) release() { _ = s.file.Close() }
+
+// Tests replace these to make one step fail.
+var fcntlFlock, clockGettime = unix.FcntlFlock, unix.ClockGettime
+
+// Reserve before stdin or resolution, by inherited pane id even across moves.
+// The append gives the place in one step. Nothing before it waits or tries
+// again, or a later report could pass there (#314). The lock on the whole
+// file, which reports share, covers the place before its number is known.
+func (p Pane) reserve() (reportSlot, error) {
+	if p.SocketPath == "" || p.PaneID == "" {
+		return reportSlot{}, ErrNotInPane
+	}
+	path := fmt.Sprintf("%s.%x", p.SocketPath, sha256.Sum256([]byte(p.PaneID)))
+	// #nosec G304 -- the path is herdr's socket plus a hash, and no link is followed.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
+	if err != nil {
+		return reportSlot{}, fmt.Errorf("open report queue: %w", err)
+	}
+	s := reportSlot{file: f}
+	var st unix.Stat_t
+	err = unix.Fstat(int(f.Fd()), &st)
+	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+		return s, fmt.Errorf("report queue %s must be a regular file with one link: %w", path, errors.Join(os.ErrInvalid, err))
+	}
+	err = fcntlFlock(f.Fd(), setLock, &unix.Flock_t{Type: unix.F_RDLCK})
+	if err == nil {
+		_, err = f.Write([]byte{'.'})
+	}
+	if err == nil {
+		s.place, err = f.Seek(0, io.SeekCurrent)
+	}
+	if err == nil { // Keep the lock from place on, and let earlier reports go.
+		err = fcntlFlock(f.Fd(), setLock, &unix.Flock_t{Type: unix.F_UNLCK, Len: s.place})
+	}
+	if err != nil {
+		return s, fmt.Errorf("take a place in the report queue: %w", err)
+	}
+	return s, nil
+}
+
+// Wait for every predecessor, since any intervening writer can time out.
+// Seq also fences a request still in flight when its writer died.
+func (s reportSlot) wait(ctx context.Context, err error) (int64, error) {
+	for err = errors.Join(err, ctx.Err()); err == nil; err = ctx.Err() {
+		ahead := unix.Flock_t{Type: unix.F_WRLCK, Len: s.place}
+		if err = fcntlFlock(s.file.Fd(), getLock, &ahead); err != nil || ahead.Type == unix.F_UNLCK {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var now unix.Timespec
+	if err == nil {
+		err = clockGettime(unix.CLOCK_MONOTONIC, &now)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("order report: %w", err)
+	}
+	return now.Nano(), nil
 }

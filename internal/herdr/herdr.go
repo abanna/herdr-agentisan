@@ -304,6 +304,8 @@ type NotificationResult struct {
 // PaneMetadata is the payload of pane.report_metadata, limited to the token
 // fields this plugin sends.
 type PaneMetadata struct {
+	// Seq, when set, must increase per source or herdr ignores the patch.
+	Seq    int64  `json:"seq,omitempty"`
 	PaneID string `json:"pane_id"`
 	// Source names the writer. herdr keeps one value per key and the last
 	// write wins across sources, so every key needs exactly one writer.
