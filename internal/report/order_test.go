@@ -1,6 +1,7 @@
 package report_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,6 +124,92 @@ func asyncReport(ctx context.Context, p report.Pane, client report.Reporter, pay
 	return done
 }
 
+// Off Linux the queue's lock belongs to the process (lock_other.go). It orders
+// hooks and steps, which are processes, but not two reports of one process. So
+// here a report that another must wait for runs in its own process, and a test
+// that cannot do that runs only where the lock belongs to the open file.
+func needsOpenFileLock(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("one process's reports share one lock here")
+	}
+}
+
+// ownProcess starts a report in a process of its own, a Stage when payload is
+// empty. A Turn has reached stdin, so has its place, once this returns, and
+// reads EOF only on release. Cancelling ctx kills the process.
+func (p *orderPane) ownProcess(t *testing.T, ctx context.Context, payload string) (func(), <-chan error) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTurnOrderWriterExit$")
+	cmd.Env = []string{"ORDER_TEST_SOCKET=" + p.SocketPath, "ORDER_TEST_PANE=" + p.PaneID}
+	if payload == "" {
+		cmd.Env = append(cmd.Env, "ORDER_TEST_STAGE=1")
+	}
+	out := &childOutput{started: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = out, out
+	w, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			done <- fmt.Errorf("%w: %s", err, out.text.String())
+			return
+		}
+		done <- nil
+	}()
+	release := sync.OnceFunc(func() { _ = w.Close() })
+	t.Cleanup(release)
+	if payload != "" {
+		waitPause(t, out.started)
+		_, err = io.WriteString(w, payload)
+		require.NoError(t, err)
+	}
+	return release, done
+}
+
+// childOutput keeps what the process prints. Its first output says that the
+// report is reading stdin, or that it failed before.
+type childOutput struct {
+	text    bytes.Buffer
+	once    sync.Once
+	started chan struct{}
+}
+
+func (o *childOutput) Write(b []byte) (int, error) {
+	defer o.once.Do(func() { close(o.started) })
+	return o.text.Write(b)
+}
+
+type announceRead struct {
+	io.Reader
+	once sync.Once
+}
+
+func (r *announceRead) Read(buf []byte) (int, error) {
+	r.once.Do(func() { fmt.Println("reading") })
+	return r.Reader.Read(buf)
+}
+
+// reportAsChild is ownProcess's other side. It reports false in the test itself.
+func reportAsChild(t *testing.T) bool {
+	t.Helper()
+	sock := os.Getenv("ORDER_TEST_SOCKET")
+	if sock == "" {
+		return false
+	}
+	p := report.Pane{SocketPath: sock, PaneID: os.Getenv("ORDER_TEST_PANE"), Now: reportedAt}
+	client := herdr.Client{SocketPath: sock}
+	var err error
+	if os.Getenv("ORDER_TEST_STAGE") != "" {
+		_, err = report.Stage(t.Context(), client, p, "B", "new")
+	} else {
+		_, err = report.Turn(t.Context(), client, p, &announceRead{Reader: os.Stdin})
+	}
+	require.NoError(t, err)
+	return true
+}
+
 func waitPause(t *testing.T, paused <-chan struct{}) {
 	t.Helper()
 	select {
@@ -153,7 +241,8 @@ func TestTurnOrder(t *testing.T) {
 			if name == "unlisted alias" {
 				p.PaneID = "alias"
 			}
-			first := asyncReport(t.Context(), p.Pane, p.client, tc.first)
+			release, first := p.ownProcess(t, t.Context(), tc.first)
+			release()
 			waitPause(t, paused)
 			timer := time.AfterFunc(150*time.Millisecond, resume)
 			defer timer.Stop()
@@ -194,8 +283,8 @@ func TestTurnOrderTriples(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := startOrderPane(t, nil)
-			releaseA, first := p.atInput(t, t.Context(), pair[0])
-			releaseB, second := p.atInput(t, t.Context(), pair[1])
+			releaseA, first := p.ownProcess(t, t.Context(), pair[0])
+			releaseB, second := p.ownProcess(t, t.Context(), pair[1])
 			releaseC, last := p.atInput(t, t.Context(), claudePrompt("item: A"))
 			releaseC()
 			defer time.AfterFunc(80*time.Millisecond, releaseB).Stop()
@@ -212,7 +301,7 @@ func TestTurnOrderTriples(t *testing.T) {
 func TestTurnOrderCancelledMiddle(t *testing.T) {
 	t.Parallel()
 	p := startOrderPane(t, nil)
-	releaseA, first := p.atInput(t, t.Context(), claudeStop("item: A\nBOSS: old"))
+	releaseA, first := p.ownProcess(t, t.Context(), claudeStop("item: A\nBOSS: old"))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	releaseB, middle := p.atInput(t, ctx, claudeStop("item: B\nBOSS: mid"))
@@ -240,7 +329,8 @@ func TestTurnOrderNoFallback(t *testing.T) {
 			if point == list {
 				initial = claudePrompt("item: B")
 			}
-			first := asyncReport(t.Context(), p.Pane, p.client, initial)
+			release, first := p.ownProcess(t, t.Context(), initial)
+			release()
 			waitPause(t, paused)
 			before := p.snapshot()
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -261,9 +351,7 @@ func TestTurnOrderNoFallback(t *testing.T) {
 // The server can finish an already submitted write after the writer dies.
 // No lock alone can keep it from replacing the next successful report.
 func TestTurnOrderWriterExit(t *testing.T) {
-	if sock := os.Getenv("ORDER_TEST_SOCKET"); sock != "" && os.Getenv("ORDER_TEST_CHILD") == "1" {
-		_, err := report.Stage(t.Context(), herdr.Client{SocketPath: sock}, report.Pane{SocketPath: sock, PaneID: "w14:p1"}, "B", "old")
-		require.NoError(t, err)
+	if reportAsChild(t) {
 		return
 	}
 	t.Parallel()
@@ -282,9 +370,10 @@ func TestTurnOrderWriterExit(t *testing.T) {
 				}
 			})
 			defer resume()
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTurnOrderWriterExit$")
-			cmd.Env = []string{"ORDER_TEST_SOCKET=" + p.SocketPath, "ORDER_TEST_CHILD=1"}
-			require.NoError(t, cmd.Start())
+			writer, kill := context.WithCancel(t.Context())
+			defer kill()
+			release, killed := p.ownProcess(t, writer, claudeStop("item: B\nBOSS: old"))
+			release()
 			waitPause(t, paused)
 			other := p.Pane
 			other.PaneID = "w14:p2"
@@ -297,8 +386,8 @@ func TestTurnOrderWriterExit(t *testing.T) {
 			case <-finished:
 			default:
 			}
-			require.NoError(t, cmd.Process.Kill())
-			require.Error(t, cmd.Wait())
+			kill()
+			require.Error(t, <-killed)
 			require.NoError(t, <-asyncReport(t.Context(), p.Pane, p.client, claudeStop("item: C\nBOSS: new")))
 			<-finished
 			resume()
@@ -326,6 +415,7 @@ func (m *movedPane) PaneProcessInfo(_ context.Context, _ string) (herdr.ProcessI
 }
 
 func TestTurnOrderMove(t *testing.T) {
+	needsOpenFileLock(t)
 	t.Parallel()
 	p := startOrderPane(t, nil)
 	p.Lineage = report.ReadLineage(5000, newProcTable(oursProcs()).stat).WithCmdline(argv(claudeArgv))
@@ -445,9 +535,10 @@ func TestTurnOrderSlotPaths(t *testing.T) {
 func TestTurnOrderSlowInput(t *testing.T) {
 	t.Parallel()
 	p := startOrderPane(t, nil)
-	release, hung := p.atInput(t, t.Context(), claudeStop("nothing stated"))
+	release, hung := p.ownProcess(t, t.Context(), claudeStop("nothing stated"))
 	defer release()
-	prompt := asyncReport(t.Context(), p.Pane, p.client, claudePrompt("item: B"))
+	prompted, prompt := p.ownProcess(t, t.Context(), claudePrompt("item: B"))
+	prompted()
 	time.Sleep(time.Second)
 	stop := asyncReport(t.Context(), p.Pane, p.client, claudeStop("BOSS: forB"))
 	time.Sleep(4300 * time.Millisecond)
@@ -462,7 +553,7 @@ func TestTurnOrderSlowInput(t *testing.T) {
 func TestTurnOrderPipelineBehindSlowInput(t *testing.T) {
 	t.Parallel()
 	p := startOrderPane(t, nil)
-	release, hung := p.atInput(t, t.Context(), claudeStop("item: stale"))
+	release, hung := p.ownProcess(t, t.Context(), claudeStop("item: stale"))
 	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -474,6 +565,7 @@ func TestTurnOrderPipelineBehindSlowInput(t *testing.T) {
 
 // Hooks that enter together must all get a place at once.
 func TestTurnOrderGate(t *testing.T) {
+	needsOpenFileLock(t)
 	t.Parallel()
 	for round := range 12 {
 		p := startOrderPane(t, nil)
