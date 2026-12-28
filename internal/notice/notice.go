@@ -33,6 +33,8 @@ const (
 	// Gone is a worker leaving the team: its pane closed, or moved out of
 	// every place the team's resolver knows.
 	Gone Kind = "gone"
+	// NameMissing is an unnamed session on an active worker terminal.
+	NameMissing Kind = "name_missing"
 	// Started is the daemon starting, once per team: what happened while it
 	// was down is not reported.
 	Started Kind = "started"
@@ -60,7 +62,7 @@ const (
 )
 
 // Kinds are every kind, in the order the configuration documents them.
-var Kinds = []Kind{TurnEnded, Blocked, Unblocked, Unknown, Gone, Started, CtxSoft, CtxHard, CtxCeiling, Merged, CIFailed, CIPassed, Dirty, Approved, Review}
+var Kinds = []Kind{TurnEnded, Blocked, Unblocked, Unknown, Gone, NameMissing, Started, CtxSoft, CtxHard, CtxCeiling, Merged, CIFailed, CIPassed, Dirty, Approved, Review}
 
 // Skippable reports whether a team's configuration can skip k: every kind
 // but the context ceiling, which always reaches the boss (D7).
@@ -73,7 +75,7 @@ func (k Kind) Skippable() bool { return k != CtxCeiling }
 // GitHub's: its seen-set tells each once, and a PR's CI failing again at a
 // new head is news.
 func (k Kind) Repeats() bool {
-	return !slices.Contains([]Kind{TurnEnded, Started, CtxSoft, CtxHard, CtxCeiling, Merged, CIFailed, CIPassed, Dirty, Approved, Review}, k)
+	return !slices.Contains([]Kind{TurnEnded, NameMissing, Started, CtxSoft, CtxHard, CtxCeiling, Merged, CIFailed, CIPassed, Dirty, Approved, Review}, k)
 }
 
 // Notice is one line for one team's boss.

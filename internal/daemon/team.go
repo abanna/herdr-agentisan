@@ -100,6 +100,7 @@ type teamPoll struct {
 	bind *binder
 	// notices tells each team's boss what the poll sees (A44).
 	notices *notices
+	names   *workforce.NameWatch
 }
 
 // startTeam starts the team poll when o.Team is set, and beside it the
@@ -164,7 +165,7 @@ func (o Options) pollTeam(ctx context.Context, st *store.Store, ident Identity, 
 		cfg: cfg, warned: map[string]string{}, stages: &team.StageClock{}, idle: idle, starts: starts, cache: cache, header: header,
 		models: newLaunchModels(), descriptions: newGroupDescriptions(o.Team.ConfigDir),
 		slots: o.newSlotCounter(), bind: &binder{ready: ready},
-		notices: n, weekly: make(map[string]snapshot.Week),
+		names: &workforce.NameWatch{}, notices: n, weekly: make(map[string]snapshot.Week),
 	}
 	onServer := o.onServer(ident)
 	c := herdr.Client{SocketPath: o.HerdrSocket, Dialed: onServer}
@@ -306,6 +307,9 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	tp.notices.observe(m, agents, agentsErr == nil, now)
 	o.observeCtx(ctx, c, tp.notices, m, now)
 	tp.notices.usageReady = agentsErr == nil && rowsErr == nil
+	if agentsErr == nil && rowsErr == nil {
+		tp.notices.batch.Add(now, tp.names.Observe(m, rows, agents))
+	}
 	if agentsErr == nil {
 		tp.stages.Observe(m, now)
 		// A model the pane's agent reported wins over its launch model
