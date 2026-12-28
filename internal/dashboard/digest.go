@@ -58,6 +58,12 @@ func digest(s snapshot.Snapshot, now time.Time, short bool) string {
 			if c := pr.Counts; c != nil {
 				checks = fmt.Sprintf("%d/%d/%d", c.Passed, c.Failed, c.Waiting)
 			}
+			if pr.Head != "" {
+				checks += fmt.Sprintf(" @%.7s", pr.Head)
+			}
+			if pr.Draft {
+				checks += " draft"
+			}
 			line(prRow, fmt.Sprintf("  #%d", pr.Number), pr.CI, pr.Codex, fmt.Sprintf("%-9s %s", pr.Merge, checks))
 		}
 	}

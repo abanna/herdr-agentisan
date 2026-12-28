@@ -197,6 +197,8 @@ type PR struct {
 	Title  string `json:"title,omitempty"`
 	Draft  bool   `json:"draft,omitempty"`
 	Closes []int  `json:"closes,omitempty"`
+	// Head is the head commit's object ID, empty when GitHub gave none.
+	Head string `json:"head,omitempty"`
 }
 
 // Checks counts a fully classified rollup. A nil PR.Counts means unknown.
@@ -532,7 +534,7 @@ var (
 		"name": nil, "description": nil, "agents": {elem: agentShape},
 	}}
 	checksShape  = &shape{nonnull: true, keys: map[string]*shape{"passed": {nonnull: true}, "failed": {nonnull: true}, "waiting": {nonnull: true}}, required: []string{"passed", "failed", "waiting"}}
-	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "checks": checksShape, "title": nil, "draft": nil, "closes": nil}}
+	prShape      = &shape{keys: map[string]*shape{"number": nil, "ci": nil, "codex": nil, "merge": nil, "checks": checksShape, "title": nil, "draft": nil, "closes": nil, "head": nil}}
 	issueShape   = &shape{keys: map[string]*shape{"number": nil, "title": nil, "labels": nil}}
 	slotsShape   = &shape{keys: map[string]*shape{usedKey: nil, "total": nil, "held": nil}, required: []string{usedKey, "total"}}
 	projectShape = &shape{keys: map[string]*shape{

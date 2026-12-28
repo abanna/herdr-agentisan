@@ -137,7 +137,7 @@ func ParseOpenPRs(raw []byte) (Open, error) {
 		out.PRs = append(out.PRs, OpenPR{
 			PR: snapshot.PR{
 				Number: p.Number, CI: state, Codex: codex(p.ReactionGroups), Merge: merge(p.MergeStateStatus),
-				Title: title(p.Title), Draft: p.IsDraft, Counts: counts,
+				Title: title(p.Title), Draft: p.IsDraft, Counts: counts, Head: head,
 			},
 			Head: head, Checks: len(checks), Failed: failed, Waiting: waiting, Reviews: reviews(p.LatestReviews, author),
 		})
