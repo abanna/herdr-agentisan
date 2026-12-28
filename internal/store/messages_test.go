@@ -43,7 +43,8 @@ func retire(t *testing.T, s *store.Store, id string) {
 	require.NoError(t, err)
 }
 
-// reuse binds a retired id again, at the next generation, as BindWorker does.
+// reuse moves a retired row to the next generation, as BindWorker once did:
+// a database from before A80's "for good" holds such rows.
 func reuse(t *testing.T, s *store.Store, id string) {
 	t.Helper()
 	_, err := store.DB(s).ExecContext(t.Context(),

@@ -11,7 +11,7 @@ import (
 // StatusLost is a live row the team poll could not prove on any pane
 // (ADR-001 A35): herdr no longer lists its terminal, and no pane that may
 // hold it now has its shell. It binds no pane, but it is not retired: it
-// keeps its generation and inbox until the boss retires it or reuses its id.
+// keeps its generation and inbox until the boss retires it.
 // The poll never writes a lost row again.
 const StatusLost = "lost"
 
@@ -202,9 +202,8 @@ const (
 	StatusGone = "gone"
 )
 
-// ErrWorkerLive means a logical id is already bound and not retired, or is
-// another project's.
-var ErrWorkerLive = errors.New("worker is already bound")
+// ErrIDUsed means a worker already has the logical id, live or ended.
+var ErrIDUsed = errors.New("worker id is already used")
 
 // ErrNoWorker means no row has the logical id.
 var ErrNoWorker = errors.New("no such worker")
@@ -217,42 +216,20 @@ type Row struct {
 	RetiredAt time.Time
 }
 
-// bindWorker inserts a logical id never seen, or rebinds a retired or lost
-// one of the same project: the new pane and terminal and group, the provider
-// and the routing it was spawned with, the next generation, starting again, with the shell
-// left for the team poll to read. Any other row is left alone, and changes
-// nothing: another project's id is never taken over, since its queue and
-// handoffs are that project's (QA #78 F4).
+// bindWorker inserts a logical id never seen. A row that has it is left as it
+// is: an id names one worker for good (A80).
 const bindWorker = `INSERT INTO workers (logical_id, project, grp, pane_id, terminal_id, generation, status, created_at,
 	routed_at, routed_role, routed_provider, routed_binding, routed_model_id, routed_effort,
 	override_binding, override_by, override_effort, assignment_digest, policy_version, provider)
 VALUES (?1, ?2, ?3, ?4, ?5, 0, 'starting', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-ON CONFLICT (logical_id) DO UPDATE SET
-	grp = excluded.grp, pane_id = excluded.pane_id, terminal_id = excluded.terminal_id, provider = excluded.provider,
-	shell_pid = NULL, shell_start = NULL,
-	generation = workers.generation + 1, status = 'starting', retired_at = NULL,
-	routed_at = excluded.routed_at, routed_role = excluded.routed_role, routed_provider = excluded.routed_provider,
-	routed_binding = excluded.routed_binding, routed_model_id = excluded.routed_model_id, routed_effort = excluded.routed_effort,
-	override_binding = excluded.override_binding, override_by = excluded.override_by, override_effort = excluded.override_effort,
-	assignment_digest = excluded.assignment_digest, policy_version = excluded.policy_version
-WHERE (workers.retired_at IS NOT NULL OR workers.status = 'lost') AND workers.project = excluded.project
+ON CONFLICT (logical_id) DO NOTHING
 RETURNING generation`
-
-// failStaleHandoffs fails every handoff still pending for a logical id that
-// is being bound again: it belonged to an earlier generation, so it must not
-// hold the new one's inbox or block its own handoff.
-const failStaleHandoffs = `UPDATE handoffs SET state = 'failed', updated_at = max(?2, created_at)
-WHERE logical_id = ?1 AND state = 'pending'`
 
 // BindWorker binds w's logical id to its pane and terminal as a starting
 // worker, with w's provider, which must be claude or codex (ErrInvalid), and
 // w's routing (none when nil), and returns the row's
-// generation: 0 for an id never seen, one more than before for one reused
-// after its retirement or once lost (I1, A35).
-// A handoff an earlier generation left pending fails in the same
-// transaction, whatever path left it (#29's QA N2). w.Generation is ignored.
-// ErrWorkerLive means the id is bound, not retired and not lost, or is
-// another project's, and then nothing changes.
+// generation, which is 0. w.Generation is ignored. ErrIDUsed means a row has
+// the id already, and then nothing changes.
 func (s *Store) BindWorker(ctx context.Context, w Worker, at time.Time) (int64, error) {
 	if err := checkWorker(w); err != nil {
 		return 0, err
@@ -284,9 +261,7 @@ func checkWorker(w Worker) error {
 }
 
 // bindTx is BindWorker's bind of w, which checkWorker passed, through tx,
-// as of ns: the row upserted with its routing, and the handoffs
-// an earlier generation left pending failed. It returns the row's
-// generation.
+// as of ns: the row inserted with its routing. It returns its generation.
 func bindTx(ctx context.Context, tx *sql.Tx, w Worker, ns int64) (int64, error) {
 	routed, err := routingArgs(w.Routing)
 	if err != nil {
@@ -296,12 +271,9 @@ func bindTx(ctx context.Context, tx *sql.Tx, w Worker, ns int64) (int64, error) 
 	args := append([]any{w.LogicalID, w.Project, w.Group, w.PaneID, w.TerminalID, ns}, routed...)
 	err = tx.QueryRowContext(ctx, bindWorker, append(args, w.Provider)...).Scan(&gen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("%w: %s is live, or is another project's than %s", ErrWorkerLive, w.LogicalID, w.Project)
+		return 0, fmt.Errorf("%w: %s", ErrIDUsed, w.LogicalID)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("%w: bind worker %s: %w", ErrStore, w.LogicalID, err)
-	}
-	if _, err := tx.ExecContext(ctx, failStaleHandoffs, w.LogicalID, ns); err != nil {
 		return 0, fmt.Errorf("%w: bind worker %s: %w", ErrStore, w.LogicalID, err)
 	}
 	return gen, nil
@@ -341,7 +313,7 @@ var endsWorker = map[string]bool{StatusRetired: true, StatusFailed: true, Status
 
 // setWorkerStatus moves the live row at a generation to a status. ?4 is the
 // retirement time, NULL for starting and active, which never bring a lost row
-// back: only BindWorker does. A retirement leaves a row with a pending
+// back. A retirement leaves a row with a pending
 // handoff alone, as markWorkerLost does, so the handoff never outlives its
 // row (A33 part 2a). ?5, when not NULL, is the terminal the row must still
 // bind: EndWorker's compare-and-set.
@@ -442,17 +414,10 @@ func refusedStatus(ctx context.Context, tx *sql.Tx, w Worker, status string, end
 	return fmt.Errorf("%w: %s is not a live worker at generation %d", ErrNoWorker, w.LogicalID, w.Generation)
 }
 
-// ReservedIDs lists, in logical id order, the ids a spawn must skip.
-// Only this project's rows ended at or before cutoff can be reused.
-// Lost rows have no end time and other projects keep their ids forever.
-func (s *Store) ReservedIDs(ctx context.Context, project string, cutoff time.Time) ([]string, error) {
-	ns, err := nanos(cutoff)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT logical_id FROM workers
-WHERE project <> ? OR retired_at IS NULL OR retired_at > ?
-ORDER BY logical_id`, project, ns)
+// ReservedIDs lists, in logical id order, every id any project's worker ever
+// had. A spawn skips them all, so an id names one worker for good (A80).
+func (s *Store) ReservedIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT logical_id FROM workers ORDER BY logical_id")
 	if err != nil {
 		return nil, fmt.Errorf("%w: read reserved worker ids: %w", ErrStore, err)
 	}

@@ -108,9 +108,8 @@ func TestTeamUpSharesReservationAfterReopen(t *testing.T) {
 	res, err := f.svc.Up(ctx, workforce.UpRequest{})
 	require.NoError(t, err)
 	require.Len(t, res.Workers, 3)
-	assert.Equal(t, "ha-coder-3", res.Workers[0].ID)
-	assert.Equal(t, int64(1), res.Workers[0].Generation)
-	assert.Equal(t, "ha-coder-4", res.Workers[1].ID)
+	assert.Equal(t, "ha-coder-4", res.Workers[0].ID, "neither the failed nor the retired id")
+	assert.Equal(t, "ha-coder-5", res.Workers[1].ID)
 	assert.Equal(t, "ha-qa-2", res.Workers[2].ID)
 }
 

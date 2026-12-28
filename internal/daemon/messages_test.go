@@ -926,19 +926,18 @@ func TestDispatcherLogsAWaitOnce(t *testing.T) {
 func TestDispatcherReturnsAnEndedQueueToItsBoss(t *testing.T) {
 	t.Parallel()
 
-	retire := func(t *testing.T, st *store.Store) {
+	retire := func(t *testing.T, st *store.Store, _ func(string)) {
 		t.Helper()
 		require.NoError(t, st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-1"}, store.StatusRetired, time.Now()))
 	}
-	tests := map[string]func(t *testing.T, st *store.Store){
+	tests := map[string]func(t *testing.T, st *store.Store, exec func(string)){
 		"retired": retire,
-		"its id bound again": func(t *testing.T, st *store.Store) {
+		"its id bound again": func(t *testing.T, st *store.Store, exec func(string)) {
 			t.Helper()
-			retire(t, st)
-			gen, err := st.BindWorker(t.Context(), store.Worker{LogicalID: "ha-coder-1", Provider: "claude", Project: "ha", Group: "coder", PaneID: "w14:p2", TerminalID: "term_w14:p2"}, time.Now())
-			require.NoError(t, err)
-			require.EqualValues(t, 1, gen)
-			require.NoError(t, st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-1", Generation: 1}, store.StatusActive, time.Now()))
+			retire(t, st, exec)
+			// As a build that gave an ended id out again left it (before A80).
+			exec(`UPDATE workers SET generation = 1, status = 'active', retired_at = NULL,
+pane_id = 'w14:p2', terminal_id = 'term_w14:p2' WHERE logical_id = 'ha-coder-1'`)
 		},
 	}
 	for name, end := range tests {
@@ -947,7 +946,7 @@ func TestDispatcherReturnsAnEndedQueueToItsBoss(t *testing.T) {
 			th, p, dir := haTeam(t)
 			st := stateStore(t, dir, th)
 			m := sent(t, st, coder, aPane, "for the coder")
-			end(t, st)
+			end(t, st, func(q string) { execDB(t, dir, th, q) })
 			serving(t, teamOpts(t, dir, th, workforceConfig(t)), th.fakeHerdr)
 
 			got := eventuallyState(t, st, m.ID, store.MessageDelivered)

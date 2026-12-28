@@ -132,8 +132,7 @@ FROM workers WHERE logical_id = ?1 AND retired_at IS NULL`, logicalID).Scan(&old
 // status is left as it is.
 //
 // The worker keeps its generation (I1): its queued messages belong to the
-// replacement. Only a logical id reused after its retirement starts a new
-// generation, whose session inherits nothing.
+// replacement.
 //
 // ErrNoHandoff means id is not pending. ErrNotBound means the worker is no
 // longer live at the handoff's generation: it was retired, or its id reused,

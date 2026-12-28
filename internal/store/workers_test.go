@@ -317,7 +317,7 @@ func TestBindWorkerLifecycle(t *testing.T) {
 
 	require.NoError(t, s.SetWorkerStatus(ctx, w, store.StatusActive, t0.Add(time.Second)))
 	_, err = s.BindWorker(ctx, store.Worker{LogicalID: "ha-coder-2", Provider: "claude", PaneID: "w14:p9", TerminalID: "term_b"}, t0.Add(2*time.Second))
-	require.ErrorIs(t, err, store.ErrWorkerLive, "a live id is never rebound")
+	require.ErrorIs(t, err, store.ErrIDUsed, "a live id is never rebound")
 	w.Status = store.StatusActive
 	live, err := s.Workers(ctx)
 	require.NoError(t, err)
@@ -335,27 +335,40 @@ func TestBindWorkerLifecycle(t *testing.T) {
 	assert.Empty(t, live)
 
 	_, err = s.BindWorker(ctx, store.Worker{LogicalID: "ha-coder-2", Provider: "claude", Project: "assay", Group: "qa", PaneID: "w14:pA", TerminalID: "term_c"}, t0.Add(time.Hour))
-	require.ErrorIs(t, err, store.ErrWorkerLive, "another project's id is never taken over (QA #78 F4)")
+	require.ErrorIs(t, err, store.ErrIDUsed, "another project's id is never taken over (QA #78 F4)")
 	unchanged, err := s.WorkerRow(ctx, "ha-coder-2")
 	require.NoError(t, err)
 	assert.Equal(t, row, unchanged)
+}
 
-	again := store.Worker{LogicalID: "ha-coder-2", Provider: "codex", Project: "herdr-agentisan", Group: "qa", PaneID: "w14:pA", TerminalID: "term_c"}
-	gen, err = s.BindWorker(ctx, again, t0.Add(time.Hour))
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), gen)
-	row, err = s.WorkerRow(ctx, "ha-coder-2")
-	require.NoError(t, err)
-	again.Generation, again.Status = 1, store.StatusStarting
-	assert.Equal(t, store.Row{Worker: again, CreatedAt: t0}, row.InUTC(), "the new group, the row's first creation")
-	require.ErrorIs(t, s.SetWorkerStatus(ctx, w, store.StatusRetired, t0.Add(2*time.Hour)), store.ErrNoWorker,
-		"a write planned on generation 0 never ends generation 1")
+// TestBindWorkerNeverRebindsAnID: an id that has a row is refused, however
+// its worker ended, and the row stays as it is (A80).
+func TestBindWorkerNeverRebindsAnID(t *testing.T) {
+	t.Parallel()
+	s := open(t, dbPath(t))
+	ctx := t.Context()
+	for _, status := range []string{store.StatusRetired, store.StatusFailed, store.StatusGone, "lost"} {
+		seedWorker(t, s, status, "w14:"+status, 0)
+		if status == "lost" {
+			require.NoError(t, s.MarkWorkerLost(ctx, liveRow(t, s, status)))
+		} else {
+			require.NoError(t, s.SetWorkerStatus(ctx, liveRow(t, s, status), status, t1))
+		}
+		before, err := s.WorkerRow(ctx, status)
+		require.NoError(t, err)
+		again := before.Worker
+		again.PaneID, again.TerminalID, again.Provider = "w14:p9", "term_again", "claude"
+		_, err = s.BindWorker(ctx, again, t1.Add(365*24*time.Hour))
+		require.ErrorIs(t, err, store.ErrIDUsed, status)
+		after, err := s.WorkerRow(ctx, status)
+		require.NoError(t, err)
+		assert.Equal(t, before, after, status)
+	}
 }
 
 // TestBindWorkerRecordsTheRouting: a bind records the routing decision the
-// worker was launched with, or none, and a bind of a retired id writes its
-// own over the last one's, so a reused id never inherits a decision (A50).
-// Workers, the poll's read, leaves it out.
+// worker was launched with, or none (A50). Workers, the poll's read, leaves it
+// out.
 func TestBindWorkerRecordsTheRouting(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))
@@ -377,19 +390,6 @@ func TestBindWorkerRecordsTheRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, live, 1)
 	assert.Nil(t, live[0].Routing)
-
-	for _, next := range []*store.Routing{
-		{Role: "coder", Provider: "claude", Binding: "claude_mid", ModelID: "claude-sonnet-5-5", Effort: "high", PolicyVersion: "v1-0123456789ab", RoutedAt: t0.Add(time.Hour)},
-		nil,
-	} {
-		require.NoError(t, s.SetWorkerStatus(ctx, store.Worker{LogicalID: "ha-coder-1", Generation: row.Generation}, store.StatusRetired, t0))
-		gen, err := s.BindWorker(ctx, store.Worker{LogicalID: "ha-coder-1", Provider: "claude", Project: "herdr-agentisan", Group: "coder", PaneID: "w14:p8", TerminalID: "term_b", Routing: next}, t0)
-		require.NoError(t, err)
-		row, err = s.WorkerRow(ctx, "ha-coder-1")
-		require.NoError(t, err)
-		assert.Equal(t, gen, row.Generation)
-		assert.Equal(t, next, row.InUTC().Routing, "the new bind's, with no override left over")
-	}
 
 	_, err = s.BindWorker(ctx, store.Worker{LogicalID: "ha-coder-2", Provider: "claude", Project: "herdr-agentisan", Group: "coder", PaneID: "w14:p9", TerminalID: "term_c", Routing: &store.Routing{Role: "coder"}}, t0)
 	require.ErrorIs(t, err, store.ErrInvalid, "a decision with no time")
@@ -430,17 +430,14 @@ func TestAHandoffKeepsTheRouting(t *testing.T) {
 	assert.Equal(t, "claude", row.Provider)
 }
 
-// TestBindWorkerReusesALostID: a lost row is live, so starting and active
-// never bring it back, while an ending retires it; BindWorker alone reuses
-// its id, at the next generation with the new terminal and the shell cleared
-// for the team poll to read (A35).
-func TestBindWorkerReusesALostID(t *testing.T) {
+// TestALostRowIsNeverBroughtBack: a lost row is live, so starting and active
+// never bring it back, while an ending retires it (A35).
+func TestALostRowIsNeverBroughtBack(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))
 	ctx := t.Context()
 	t0 := time.Date(2026, 10, 19, 20, 0, 0, 0, time.UTC)
 	seedWorker(t, s, "w", "w14:p2", 3)
-	require.NoError(t, s.SetWorkerShell(ctx, liveRow(t, s, "w"), 4242, 77))
 	require.NoError(t, s.MarkWorkerLost(ctx, liveRow(t, s, "w")))
 	lost := liveRow(t, s, "w")
 	for _, status := range []string{store.StatusStarting, store.StatusActive} {
@@ -448,23 +445,14 @@ func TestBindWorkerReusesALostID(t *testing.T) {
 	}
 	assert.Equal(t, lost, liveRow(t, s, "w"))
 
-	gen, err := s.BindWorker(ctx, store.Worker{LogicalID: "w", Provider: "claude", Project: "agentisan", Group: "coders", PaneID: "w14:p9", TerminalID: "term_new"}, t0)
-	require.NoError(t, err)
-	assert.Equal(t, int64(4), gen)
-	assert.Equal(t, store.Worker{
-		LogicalID: "w", Project: "agentisan", Group: "coders", PaneID: "w14:p9", Generation: 4,
-		TerminalID: "term_new", Status: store.StatusStarting, Provider: "claude",
-	}, liveRow(t, s, "w"), "a row with no provider takes the new bind's (A66)")
-
-	require.NoError(t, s.MarkWorkerLost(ctx, liveRow(t, s, "w")))
-	require.NoError(t, s.SetWorkerStatus(ctx, liveRow(t, s, "w"), store.StatusRetired, t0), "an ending retires a lost row")
+	require.NoError(t, s.SetWorkerStatus(ctx, lost, store.StatusRetired, t0), "an ending retires a lost row")
 	row, err := s.WorkerRow(ctx, "w")
 	require.NoError(t, err)
 	assert.Equal(t, store.StatusRetired, row.Status)
 }
 
 // TestBindWorkerKeepsAnotherProjectsID: a lost row is never bound into
-// another project, and ReservedIDs lists every other project's id,
+// another project, and ReservedIDs lists every project's id,
 // retired or not, which a spawn must not take (QA #78 F4).
 func TestBindWorkerKeepsAnotherProjectsID(t *testing.T) {
 	t.Parallel()
@@ -477,19 +465,16 @@ func TestBindWorkerKeepsAnotherProjectsID(t *testing.T) {
 	lost := liveRow(t, s, "w")
 
 	_, err := s.BindWorker(ctx, store.Worker{LogicalID: "w", Provider: "claude", Project: "assay", Group: "coders", PaneID: "w14:p9", TerminalID: "term_new"}, t1)
-	require.ErrorIs(t, err, store.ErrWorkerLive)
-	assert.Contains(t, err.Error(), "w is live, or is another project's than assay")
+	require.ErrorIs(t, err, store.ErrIDUsed)
+	assert.Contains(t, err.Error(), "worker id is already used: w")
 	assert.Equal(t, lost, liveRow(t, s, "w"), "nothing changed")
 
-	ids, err := s.ReservedIDs(ctx, "assay", t1)
+	ids, err := s.ReservedIDs(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"v", "w"}, ids, "the retired row's id too")
-	ids, err = s.ReservedIDs(ctx, "agentisan", t1)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"w"}, ids, "only the lost row remains reserved at home")
 }
 
-func TestReservedIDsByRecordedEnd(t *testing.T) {
+func TestReservedIDsAreEveryIDEverUsed(t *testing.T) {
 	t.Parallel()
 	s := open(t, dbPath(t))
 	ctx := t.Context()
@@ -501,66 +486,15 @@ func TestReservedIDsByRecordedEnd(t *testing.T) {
 		require.NoError(t, s.SetWorkerStatus(ctx, liveRow(t, s, status), status, t1))
 	}
 
-	for _, tc := range []struct {
-		cutoff time.Time
-		want   []string
-	}{
-		{t1.Add(-48 * time.Hour), []string{"failed", "gone", "live", "lost", "retired"}},
-		{t1.Add(-time.Nanosecond), []string{"failed", "gone", "live", "lost", "retired"}},
-		{t1, []string{"live", "lost"}},
-		{t1.Add(time.Nanosecond), []string{"live", "lost"}},
-	} {
-		ids, err := s.ReservedIDs(ctx, "agentisan", tc.cutoff)
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, ids, "cutoff %v", tc.cutoff)
-	}
+	ids, err := s.ReservedIDs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"failed", "gone", "live", "lost", "retired"}, ids, "however long ago it ended")
 
-	_, err := s.ReservedIDs(ctx, "agentisan", time.Time{})
-	require.ErrorIs(t, err, store.ErrInvalid)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	_, err = s.ReservedIDs(cancelled, "agentisan", t1)
+	_, err = s.ReservedIDs(cancelled)
 	require.ErrorIs(t, err, store.ErrStore)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-// TestBindWorkerFailsAStaleHandoff: a handoff left pending on a row retired
-// by a path that did not end it fails when the id is bound again, in the same
-// transaction, so it neither holds the new generation's inbox nor blocks its
-// own handoff, and it never completes. A bind refused because the id is live
-// leaves its handoff pending (#29's QA N2, NERD-5261 B3).
-func TestBindWorkerFailsAStaleHandoff(t *testing.T) {
-	t.Parallel()
-	s := open(t, dbPath(t))
-	ctx := t.Context()
-	seedWorker(t, s, "w", "w14:p1", 0)
-	done, err := s.BeginHandoff(ctx, "w", "w14:p2", terminal("w14:p2"), t1)
-	require.NoError(t, err)
-	require.NoError(t, s.CompleteHandoff(ctx, done, t1))
-	stale, err := s.BeginHandoff(ctx, "w", "w14:p7", terminal("w14:p7"), t1)
-	require.NoError(t, err)
-	retire(t, s, "w")
-
-	gen, err := s.BindWorker(ctx, store.Worker{LogicalID: "w", Provider: "claude", Project: "agentisan", Group: "coders", PaneID: "w14:p9", TerminalID: "term_new"}, t1.Add(time.Hour))
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), gen)
-	assert.Equal(t, "failed", handoffState(t, s, stale))
-	assert.Equal(t, "acknowledged", handoffState(t, s, done), "a handoff that completed stays completed")
-	assert.False(t, liveRow(t, s, "w").HandoffPending)
-	// Active, as spawn marks it once its agent is up: a starting inbox waits.
-	require.NoError(t, s.SetWorkerStatus(ctx, store.Worker{LogicalID: "w", Generation: gen}, store.StatusActive, t1.Add(time.Hour)))
-	send(t, s, worker("w"), boss, "for the new session")
-	assert.Equal(t, "for the new session", claim(t, s, worker("w")).Body, "the inbox is the new generation's")
-	_, err = s.BeginHandoff(ctx, "w", "w14:pA", "term_next", t1.Add(2*time.Hour))
-	require.NoError(t, err, "the new generation can hand off")
-	require.ErrorIs(t, s.CompleteHandoff(ctx, stale, t1.Add(2*time.Hour)), store.ErrNoHandoff)
-
-	seedWorker(t, s, "v", "w15:p2", 0)
-	held, err := s.BeginHandoff(ctx, "v", "w15:p7", terminal("w15:p7"), t1)
-	require.NoError(t, err)
-	_, err = s.BindWorker(ctx, store.Worker{LogicalID: "v", Provider: "claude", PaneID: "w15:p9", TerminalID: "term_other"}, t1.Add(time.Hour))
-	require.ErrorIs(t, err, store.ErrWorkerLive)
-	assert.Equal(t, "pending", handoffState(t, s, held), "a refused bind changes nothing")
 }
 
 // TestSetWorkerStatusEndings: failed and gone retire a row as retired does;

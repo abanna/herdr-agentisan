@@ -280,7 +280,7 @@ func newWorkerSpawnCmd() *cobra.Command {
 		Short: "Add workers to a group, each in a tab of its own under Agentisan",
 		Long: "Adds --count workers of the type --group, refused whole when they would\n" +
 			"pass the group's slots or the repo fails the preflight (tdaddy in a Go\n" +
-			"repo). Each gets the lowest free logical id, <short>-<type>-<n>, as its\n" +
+			"repo). Each gets the lowest available <short>-<type>-<n> never bound in state.db, as its\n" +
 			"tab label and agent name. With [routing] enabled, routing chooses\n" +
 			"their model and effort from the type's role and --task-file (A50).\n" +
 			"They run --provider, else the packet's provider_preference, else the\n" +

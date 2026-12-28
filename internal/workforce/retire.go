@@ -230,7 +230,7 @@ func (s *Service) unmoved(ctx context.Context, tg target) error {
 	if err != nil {
 		return fmt.Errorf("read worker %s: %w", row.LogicalID, err)
 	}
-	if now.RetiredAt.IsZero() && (now.Generation != row.Generation || now.TerminalID != row.TerminalID) {
+	if now.RetiredAt.IsZero() && now.TerminalID != row.TerminalID {
 		return fmt.Errorf("%w: %s moved to %s since retire read it; nothing was closed", ErrPaneChanged, row.LogicalID, now.PaneID)
 	}
 	return nil
