@@ -98,6 +98,30 @@ func TestWorkersReadsTheActiveBindings(t *testing.T) {
 	}
 }
 
+func TestEverHadWorkerCountsEveryStatus(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{
+		store.StatusStarting, store.StatusActive, store.StatusLost,
+		store.StatusRetired, store.StatusGone, store.StatusFailed,
+	} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			s := open(t, dbPath(t))
+			_, err := store.DB(s).ExecContext(t.Context(), `INSERT INTO workers
+				(logical_id, project, grp, pane_id, generation, status, created_at, retired_at)
+				VALUES ('w', 'ha', 'coder', 'w1:p1', 0, ?1, 0,
+					CASE WHEN ?1 IN ('retired', 'failed', 'gone') THEN 1 END)`, status)
+			require.NoError(t, err)
+			had, err := s.EverHadWorker(t.Context(), "ha")
+			require.NoError(t, err)
+			assert.True(t, had)
+			had, err = s.EverHadWorker(t.Context(), "ha-other")
+			require.NoError(t, err)
+			assert.False(t, had)
+		})
+	}
+}
+
 // TestWorkersOnAClosedStore fails the way every other read does.
 func TestWorkersOnAClosedStore(t *testing.T) {
 	t.Parallel()
@@ -106,6 +130,8 @@ func TestWorkersOnAClosedStore(t *testing.T) {
 	require.NoError(t, s.Close())
 
 	_, err = s.Workers(context.Background())
+	require.ErrorIs(t, err, store.ErrStore)
+	_, err = s.EverHadWorker(t.Context(), "ha")
 	require.ErrorIs(t, err, store.ErrStore)
 }
 

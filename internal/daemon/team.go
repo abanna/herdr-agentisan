@@ -304,7 +304,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 	// A pane's rest is pane.list's status, so a failed agent list does not
 	// stop the idle clock, nor the notices of a status change.
 	tp.idle.Observe(m, now)
-	tp.notices.observe(m, agents, agentsErr == nil, now)
+	tp.notices.observe(ctx, m, agents, agentsErr == nil, now)
 	o.observeCtx(ctx, c, tp.notices, m, now)
 	tp.notices.usageReady = agentsErr == nil && rowsErr == nil
 	if agentsErr == nil && rowsErr == nil {
