@@ -637,8 +637,10 @@ The daemon polls every 3 seconds. Until it sees a new pane, the old pane
 can still read and the new one can be refused, even after a rename. Once
 it sees both panes, the next read checks the name directly. A refused hook
 ends silently. If you rename an idle session by hand, its next hook starts
-after its next turn. The old session's plain wait can still answer with a
-count and leave the new hook silent for that post.
+after its next turn. The old session's plain wait is refused once the daemon
+sees that the name has moved. Until the poll has seen both panes, or if the
+name lookup fails, that wait can still answer with a count and leave the new
+hook silent for that post.
 
 If the name lookup fails, the board checks a fresh agent list. If both
 fail, a new read, a new wait or a page check during `--skip` can fail when

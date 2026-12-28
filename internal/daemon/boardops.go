@@ -333,7 +333,8 @@ func (b *board) placeWait(ctx context.Context, hook bool) (boardCaller, error) {
 
 // wait answers once a post past req.After is on the caller's board, at
 // once if one is there already, or once req's timeout passes, counted from
-// the op's start, so a slow placement still ends inside the op's budget. A
+// the op's start, so a slow first placement still ends inside the op's budget. It
+// places the caller again before it answers, but for a hook's timeout. A
 // later wait for the same boss or dashboard ends it (ErrSuperseded), and so does the
 // daemon stopping (ErrStopping): the server closes only once every op
 // answered. A hook's (Wake) has a place of its own for each session: it
@@ -422,6 +423,9 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 				}
 				return st, err
 			}
+			if err := b.stillPlaced(ctx, who, gone); err != nil {
+				return BoardStateResult{}, err
+			}
 			if who.Reader == store.ReaderBoss {
 				b.told.Store(who.Project, st.Newest)
 			}
@@ -432,6 +436,12 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 		case <-gone:
 			return BoardStateResult{}, ErrSuperseded
 		case <-timer.C:
+			// A hook's next ask places it, and a refusal here would end the hook.
+			if req.Wake == "" {
+				if err := b.stillPlaced(ctx, who, gone); err != nil {
+					return BoardStateResult{}, err
+				}
+			}
 			st.TimedOut = true
 			return st, nil
 		case <-ctx.Done():

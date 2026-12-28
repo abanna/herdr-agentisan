@@ -41,7 +41,15 @@ func ServeWakes(t testing.TB, dir string, st *store.Store, place func(context.Co
 	socket = filepath.Join(dir, "d.sock")
 	b := newBoard(st, place)
 	b.delivery = delivery
-	srv, err := listen(opsCtx, socket, func() HealthInfo { return HealthInfo{} }, nil, nil, b.ops(), zerolog.Nop())
+	ops := b.ops()
+	for name, o := range ops {
+		run := o.run
+		o.run = func(ctx context.Context, args json.RawMessage) (any, error) {
+			return run(context.WithValue(ctx, boardRequestKey{}, new(int)), args)
+		}
+		ops[name] = o
+	}
+	srv, err := listen(opsCtx, socket, func() HealthInfo { return HealthInfo{} }, nil, nil, ops, zerolog.Nop())
 	if err != nil {
 		stopOps()
 		t.Fatalf("serve the board ops: %v", err)
@@ -59,6 +67,12 @@ func ServeWakes(t testing.TB, dir string, st *store.Store, place func(context.Co
 	}
 	return socket, stop, waiting
 }
+
+type boardRequestKey struct{}
+
+// BoardRequest tells one request to a served board from another: every
+// placement of a request's caller gets the same one.
+func BoardRequest(ctx context.Context) any { return ctx.Value(boardRequestKey{}) }
 
 // PlaceBoardCaller is the daemon's placement of a board op's caller (A60).
 func PlaceBoardCaller(view func() (*team.Model, map[string]string), c paneProber, stat report.StatFunc, uid int) func(context.Context, Peer) (BoardCaller, error) {
