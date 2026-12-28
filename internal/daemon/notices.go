@@ -101,9 +101,21 @@ func noticeConfig(c settings.NoticeConfig) notice.Config {
 }
 
 // observe takes one poll's model and, when agent.list answered it (named),
-// its agents.
-func (n *notices) observe(m team.Model, agents []herdr.AgentInfo, named bool, now time.Time) {
-	n.batch.Add(now, n.watch.Observe(m, agents, named))
+// its agents. Each start notice names team check until the project's first
+// worker row. If history is unreadable, keep the ordinary start notice.
+func (n *notices) observe(ctx context.Context, m team.Model, agents []herdr.AgentInfo, named bool, now time.Time) {
+	found := n.watch.Observe(m, agents, named)
+	for i, f := range found {
+		if f.Kind != notice.Started {
+			continue
+		}
+		if had, err := n.board.st.EverHadWorker(ctx, f.Project); err != nil {
+			n.board.log.Warn().Err(err).Str("project", f.Project).Msg("start notice: cannot read worker history")
+		} else if !had {
+			found[i].Text += ". Run herdr-agentisan team check --project " + f.Project
+		}
+	}
+	n.batch.Add(now, found)
 }
 
 // observeCtx tells each boss the context levels its panes crossed in m

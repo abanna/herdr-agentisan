@@ -873,17 +873,6 @@ func TestRetireRereadsTheRowUnderTheLock(t *testing.T) {
 			f.h.dropPane(w.PaneID) // a live handoff renews its terminal: the old one is listed nowhere
 			return f.st.RekeyWorker(context.Background(), row, "w10:p51", "term_renewed")
 		},
-		"bound again at a new generation meanwhile": func(f *fixture, w worker, row store.Worker) error {
-			if err := f.st.SetWorkerStatus(context.Background(), row, store.StatusRetired, time.Now()); err != nil {
-				return err
-			}
-			again := store.Worker{LogicalID: w.ID, Provider: "claude", Project: "herdr-agentisan", Group: "coder", PaneID: w.PaneID, TerminalID: row.TerminalID}
-			if _, err := f.st.BindWorker(context.Background(), again, time.Now()); err != nil {
-				return err
-			}
-			f.h.pane(w.PaneID).tokens = map[string]string{team.HandoffKey: "⟳ READY"}
-			return nil
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -904,7 +893,7 @@ func TestRetireRereadsTheRowUnderTheLock(t *testing.T) {
 			assert.Empty(t, f.h.params("pane.close"))
 			now := f.row(t, w.ID)
 			assert.True(t, now.RetiredAt.IsZero(), "still live")
-			assert.NotEqual(t, []any{row.Generation, row.TerminalID}, []any{now.Generation, now.TerminalID}, "bound anew")
+			assert.NotEqual(t, row.TerminalID, now.TerminalID, "bound anew")
 		})
 	}
 }

@@ -503,9 +503,7 @@ func (s *Service) stateOf(ctx context.Context, t settings.Team, p *settings.Prof
 	if err != nil {
 		return state{}, fmt.Errorf("read workers: %w", err)
 	}
-	// Spawn and team up hold each ended id for a full day from its recorded end.
-	cutoff := s.now().Add(-24 * time.Hour)
-	reserved, err := s.Store.ReservedIDs(ctx, t.Project, cutoff)
+	reserved, err := s.Store.ReservedIDs(ctx)
 	if err != nil {
 		return state{}, fmt.Errorf("read reserved ids: %w", err)
 	}

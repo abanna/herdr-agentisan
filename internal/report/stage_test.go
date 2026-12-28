@@ -20,6 +20,7 @@ import (
 
 // stageParams decodes one pane.report_metadata request as herdr reads it.
 type stageParams struct {
+	Seq    uint64            `json:"seq"`
 	PaneID string            `json:"pane_id"`
 	Source string            `json:"source"`
 	Tokens map[string]string `json:"tokens"`
@@ -48,7 +49,7 @@ func TestStagePushesTheTokenContract(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, "pane.report_metadata", reqs[0].Method)
-	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"1761066000","stage":"build_test","stage_at":"1761066000"},"ttl_ms":86400000}`, string(reqs[0].Params))
+	checkOrderedPatch(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"1761066000","stage":"build_test","stage_at":"1761066000"},"ttl_ms":86400000}`, string(reqs[0].Params))
 	assert.Equal(t, uint64(86_400_000), uint64(report.StageTTL/time.Millisecond), "herdr's maximum TTL")
 }
 
@@ -498,7 +499,7 @@ func TestStageBoundsTheCallByCallTimeout(t *testing.T) {
 	lineage := report.ReadLineage(5000, newProcTable(map[int]report.Stat{5000: {PPID: 600, Start: 9}, 600: {PPID: 1, Start: 5}}).stat)
 	start := time.Now()
 	got, err := report.Stage(context.Background(), rep,
-		report.Pane{SocketPath: "/x", PaneID: "w1:p1", Lineage: lineage}, "NERD-5253", "review")
+		report.Pane{SocketPath: t.TempDir() + "/sock", PaneID: "w1:p1", Lineage: lineage}, "NERD-5253", "review")
 	require.NoError(t, err)
 	assert.Equal(t, "w2:p1", got.PaneID)
 
@@ -594,7 +595,7 @@ func TestStageWrapsTheReportError(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 
-	_, err := report.Stage(t.Context(), errReporter{err: boom}, report.Pane{SocketPath: "/x", PaneID: "w1:p1"}, "NERD-5253", "review")
+	_, err := report.Stage(t.Context(), errReporter{err: boom}, report.Pane{SocketPath: t.TempDir() + "/sock", PaneID: "w1:p1"}, "NERD-5253", "review")
 	require.ErrorIs(t, err, boom)
 	assert.Contains(t, err.Error(), "w1:p1")
 }

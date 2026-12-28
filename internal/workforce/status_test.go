@@ -92,13 +92,7 @@ func TestStatusReportsGenerationZeroAndReuse(t *testing.T) {
 	}
 	check("0")
 
-	row := f.row(t, w.ID).Worker
-	f.markLost(t, w.ID)
-	row.TerminalID, row.Provider = "new-terminal", "claude"
-	f.h.setPane(w.PaneID, func(p *fakePane) { p.terminal = row.TerminalID })
-	gen, err := f.st.BindWorker(t.Context(), row, time.Now())
-	require.NoError(t, err)
-	require.Equal(t, int64(1), gen)
+	f.exec(t, "UPDATE workers SET generation = 1 WHERE logical_id = ?", w.ID) // an id reused before A80 held it for good
 	check("1")
 }
 
