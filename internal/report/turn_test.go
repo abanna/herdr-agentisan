@@ -185,7 +185,7 @@ func TestTurnPushesTheTokenContract(t *testing.T) {
 
 			reqs := srv.Requests()
 			require.Equal(t, []string{reportM}, methods(reqs))
-			assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":`+tc.tokens+`,"ttl_ms":86400000}`, string(reqs[0].Params))
+			checkOrderedPatch(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":`+tc.tokens+`,"ttl_ms":86400000}`, string(reqs[0].Params))
 		})
 	}
 }
@@ -375,7 +375,7 @@ func TestTurnBoundsTheCallByCallTimeout(t *testing.T) {
 	lineage := report.ReadLineage(5000, newProcTable(oursProcs()).stat).WithCmdline(argv(claudeArgv))
 	start := time.Now()
 	got, err := report.Turn(context.Background(), rep,
-		report.Pane{SocketPath: "/x", PaneID: "w1:p1", Lineage: lineage}, strings.NewReader(claudeStop("item: NERD-1")))
+		report.Pane{SocketPath: t.TempDir() + "/sock", PaneID: "w1:p1", Lineage: lineage}, strings.NewReader(claudeStop("item: NERD-1")))
 	require.NoError(t, err)
 	assert.Equal(t, report.TurnResult{Item: "NERD-1", PaneID: "w2:p1", Cleared: true}, got)
 
@@ -452,7 +452,7 @@ func TestTurnDrainsStdin(t *testing.T) {
 		payload string
 	}{
 		"outside a pane":    {payload: claudeStop(strings.Repeat("x", 200<<10))},
-		"over the size cap": {pane: report.Pane{SocketPath: "/nowhere", PaneID: "w1:p1"}, payload: claudeStop(strings.Repeat("x", report.MaxTurnHookBytes+256<<10))},
+		"over the size cap": {pane: report.Pane{SocketPath: t.TempDir() + "/sock", PaneID: "w1:p1"}, payload: claudeStop(strings.Repeat("x", report.MaxTurnHookBytes+256<<10))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

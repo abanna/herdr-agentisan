@@ -424,6 +424,7 @@ func TestReportStageSurvivesACd(t *testing.T) {
 	require.NotEqual(t, dirs[0], dirs[1], "the two reports ran in different directories")
 
 	var params []string
+	var previous uint64
 	for _, r := range srv.Requests() {
 		if r.Method != "pane.report_metadata" {
 			continue
@@ -436,7 +437,11 @@ func TestReportStageSurvivesACd(t *testing.T) {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		assert.Equal(t, []string{"pane_id", "source", "tokens", "ttl_ms"}, keys, "nothing but the pane keys the tokens")
+		assert.Equal(t, []string{"pane_id", "seq", "source", "tokens", "ttl_ms"}, keys, "nothing but the pane keys the tokens")
+		var seq uint64
+		require.NoError(t, json.Unmarshal(p["seq"], &seq))
+		assert.Greater(t, seq, previous)
+		previous = seq
 	}
 	require.Len(t, params, 2)
 	assert.JSONEq(t, `{"pane_id":"w14:p1","source":"agentisan","tokens":{"item":"NERD-5253","item_at":"(now)","stage":"review","stage_at":"(now)"},"ttl_ms":86400000}`, params[0])

@@ -2,15 +2,20 @@ package report
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gofrs/flock"
+	"golang.org/x/sys/unix"
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 )
@@ -221,7 +226,15 @@ type TurnResult struct {
 // resolved as Stage resolves it, after the host check checkTurnHost makes.
 // One herdr.CallTimeout bounds the whole report.
 func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
+	defer cancel()
+	slot, orderErr := pane.reserve(ctx)
+	defer slot.release()
+	late := time.AfterFunc(time.Second, slot.release)
 	hook, err := ParseTurnHook(r)
+	if !late.Stop() {
+		cancel()
+	}
 	if pane.SocketPath == "" || pane.PaneID == "" {
 		return TurnResult{}, ErrNotInPane
 	}
@@ -242,8 +255,10 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		return TurnResult{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, herdr.CallTimeout)
-	defer cancel()
+	seq, err := slot.wait(ctx, orderErr)
+	if err != nil {
+		return TurnResult{}, err
+	}
 	target, err := ResolvePane(ctx, rep, pane)
 	if err != nil {
 		return TurnResult{}, err
@@ -268,7 +283,7 @@ func Turn(ctx context.Context, rep Reporter, pane Pane, r io.Reader) (TurnResult
 		}
 	}
 	err = rep.ReportPaneMetadata(ctx, herdr.PaneMetadata{
-		PaneID: target, Source: Source, Tokens: tokens, TTLMillis: uint64(StageTTL / time.Millisecond),
+		Seq: seq, PaneID: target, Source: Source, Tokens: tokens, TTLMillis: uint64(StageTTL / time.Millisecond),
 	})
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("report %s and %s to %s: %w", ItemKey, StageKey, target, err)
@@ -323,4 +338,74 @@ func (l *Lineage) mayRunCodex() bool {
 		}
 	}
 	return false
+}
+
+type reportSlot struct {
+	own   *flock.Flock
+	ahead []*flock.Flock
+}
+
+func (s reportSlot) release() {
+	if s.own != nil {
+		_ = s.own.Close()
+	}
+}
+
+// Reserve before stdin or resolution, by inherited pane id even across moves.
+// Join after the highest live slot, never in a hole left by a dead writer.
+func (p Pane) reserve(ctx context.Context) (reportSlot, error) {
+	var s reportSlot
+	if p.SocketPath == "" || p.PaneID == "" {
+		return s, ErrNotInPane
+	}
+	prefix := fmt.Sprintf("%s.%x", p.SocketPath, sha256.Sum256([]byte(p.PaneID)))
+	lock := func(i, flags int) *flock.Flock {
+		return flock.New(fmt.Sprintf("%s.%d", prefix, i), flock.SetFlag(flags|unix.O_NOFOLLOW|unix.O_NONBLOCK))
+	}
+	gate := lock(0, unix.O_CREAT)
+	if _, err := gate.TryLockContext(ctx, time.Millisecond); err != nil {
+		return s, fmt.Errorf("enter report queue: %w", err)
+	}
+	defer gate.Close() //nolint:errcheck // Process exit also releases the lock.
+	next := 1
+	for i := 1; ; i++ {
+		previous := lock(i, 0)
+		free, err := previous.TryLock()
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return s, fmt.Errorf("probe report slot: %w", err)
+		}
+		if free {
+			_ = previous.Close()
+			continue
+		}
+		s.ahead = append(s.ahead, previous)
+		next = i + 1
+	}
+	s.own = lock(next, unix.O_CREAT)
+	if _, err := s.own.TryLockContext(ctx, time.Millisecond); err != nil {
+		return s, fmt.Errorf("reserve report slot: %w", err)
+	}
+	return s, nil
+}
+
+// Wait for every predecessor, since any intervening writer can time out.
+// Seq also fences a request still in flight when its writer died.
+func (s reportSlot) wait(ctx context.Context, err error) (int64, error) {
+	if err := errors.Join(err, ctx.Err()); err != nil {
+		return 0, fmt.Errorf("order report: %w", err)
+	}
+	for _, previous := range s.ahead {
+		if _, err := previous.TryRLockContext(ctx, time.Millisecond); err != nil {
+			return 0, fmt.Errorf("wait for report: %w", err)
+		}
+		_ = previous.Close()
+	}
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		return 0, fmt.Errorf("order report: %w", err)
+	}
+	return now.Nano(), nil
 }

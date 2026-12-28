@@ -282,6 +282,15 @@ daemon-restart advice.
 
 Any agent, a boss, QA or research pane included, pushes its own `item` and
 `stage` at the edges of its turns, with no command typed by hand.
+`report turn` and `report stage` take turns writing to the same pane.
+They need a writable folder beside herdr’s socket. They leave two empty lock
+files per pane there, plus one for each extra overlapping report. Later
+reports reuse those files. A report can wait up to five seconds and is then
+discarded. A stopped report process blocks its pane until it continues or is
+killed. If reading the hook input takes more than one second, the hook gives up
+its place and discards the report. If a new item is lost, a later stage can
+appear beside the previous item. State both together to correct it.
+
 `report turn` runs as an async `UserPromptSubmit` and `Stop` hook, reads
 what the turn's text states, and sets the same tokens as `report stage`:
 
