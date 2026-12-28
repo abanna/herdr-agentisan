@@ -498,22 +498,28 @@ func TestTurnPayloadEncodings(t *testing.T) {
 	}
 }
 
-// TestTurnSizeCap: a payload of exactly MaxTurnHookBytes is read whole and
-// reports; one byte more reports nothing.
+// Pad on the left so the closing brace is the last allowed byte.
 func TestTurnSizeCap(t *testing.T) {
 	t.Parallel()
-	payload := claudeStop("BOSS: x")
-	exact := payload + strings.Repeat(" ", report.MaxTurnHookBytes-len(payload))
-	for in, want := range map[string]error{exact: nil, exact + " ": report.ErrMalformed} {
-		srv := herdrtest.Start(t, okReply)
-		pane := report.Pane{SocketPath: srv.Path, PaneID: "w14:p1"}
-		_, err := report.Turn(t.Context(), herdr.Client{SocketPath: srv.Path}, pane, strings.NewReader(in))
-		if want == nil {
-			require.NoError(t, err, "exactly the cap")
-			continue
-		}
-		require.ErrorIs(t, err, want, "one past the cap")
-	}
+	const payload = `{"hook_event_name":"Stop","agent_id":"a1","last_assistant_message":"BOSS: x"}`
+	exact := strings.Repeat(" ", report.MaxTurnHookBytes-len(payload)) + payload
+	require.Len(t, exact, 4<<20)
+
+	hook, err := report.ParseTurnHook(strings.NewReader(exact))
+	require.NoError(t, err, "exactly the cap")
+	require.Equal(t, report.TurnHook{Event: report.EventStop, AgentID: "a1", Text: "BOSS: x"}, hook)
+
+	_, err = report.ParseTurnHook(strings.NewReader(exact + " "))
+	require.ErrorIs(t, err, report.ErrMalformed, "one past the cap")
+
+	// Turn checks the parse error and subagent ID before waiting for its
+	// place, so even a read past the one-second deadline tests the cap.
+	pane := report.Pane{SocketPath: t.TempDir() + "/sock", PaneID: "w14:p1"}
+	client := herdr.Client{SocketPath: pane.SocketPath}
+	_, err = report.Turn(t.Context(), client, pane, strings.NewReader(exact))
+	require.ErrorIs(t, err, report.ErrSubagent)
+	_, err = report.Turn(t.Context(), client, pane, strings.NewReader(exact+" "))
+	require.ErrorIs(t, err, report.ErrMalformed)
 }
 
 func TestAHookThatCannotReadItselfReportsNothing(t *testing.T) {
