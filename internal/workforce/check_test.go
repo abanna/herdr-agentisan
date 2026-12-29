@@ -156,6 +156,28 @@ func TestCheckNamesUnverifiedWorkBeforeTheFirstWorker(t *testing.T) {
 	assert.Contains(t, rows[4].Next, "skill install")
 }
 
+func TestCheckProjectNamesCodexFolderTrustStep(t *testing.T) {
+	t.Parallel()
+	f, _ := checkFixture(t)
+	rows := checkRows(t, f)
+	assert.Equal(t, "project", rows[0].Check)
+	assert.Equal(t, "fine", rows[0].State)
+	assert.Contains(t, rows[0].Next, "Codex asks once per folder whether to trust it. "+
+		"Before the first Codex worker starts, the user runs codex --no-daemon once in a herdr pane in the project's repo and answers the prompt.")
+	assert.Equal(t, []workforce.CheckRow{
+		{Check: "boss", State: "fine", Detail: "ha-boss is on pane " + f.boss + " in workspace " + f.ws + ", tab ha-boss running claude"},
+		{
+			Check: "delivery", State: "unknown", Detail: "No matching daemon route. Validate settings and restart after edits.",
+			Impact: "Messages may be held or typed into a form", Next: "herdr plugin action invoke nerdsrun.agentisan.daemon-restart",
+		},
+		{Check: "tdaddy", State: "fine", Detail: "Go spawn preflight found no blocker"},
+		{
+			Check: "skill", State: "missing", Detail: "No project copy of herdr-workforce for Claude",
+			Impact: "The boss may follow different instructions for workers and board mail", Next: "herdr-agentisan skill install --project-dir '" + f.repo + "'",
+		},
+	}, rows[1:])
+}
+
 func TestCheckRemindsNothingWithoutARepo(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, strings.Replace(teamConfig, "REPO", "/nonexistent-364", 1))

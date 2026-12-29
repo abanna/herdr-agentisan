@@ -608,6 +608,8 @@ func (s *Service) Check(ctx context.Context, project string) ([]CheckRow, error)
 		"Missing tracker access can stop coding. Verify the installed coding skill can read the named issue. " +
 		"A rejected test command can leave suites unverified. Check the exact wrapper with the installed coding skill. " +
 		"A heavy job can exhaust memory. Verify its launcher enforces a limit before running it. " +
+		"Codex asks once per folder whether to trust it. Before the first Codex worker starts, " +
+		"the user runs codex --no-daemon once in a herdr pane in the project's repo and answers the prompt. " +
 		"For the dashboard, set up the turn hooks and tell each worker to end every turn with " +
 		"item: <id> followed immediately by BOSS: <stage> on the last line. With no boss, the last line is STATUS: <stage>."
 	if rows[0].Next != "" {

@@ -42,6 +42,10 @@ the installed instructions and say what remains unknown. Keep the test
 wrapper. A lock alone cannot prove a cap. Give each worker the dashboard
 closing lines.
 
+Codex asks once per folder whether to trust it. Before the first Codex
+worker starts, the user runs codex --no-daemon once in a herdr pane in
+the project's repo and answers the prompt.
+
 The boss owns the size and makeup of its team. The herdr-agentisan daemon
 executes the boss's commands and never spawns, retires or replaces an agent on
 its own (ADR-001 D1). The user and herdr can still close panes or rename tabs,
