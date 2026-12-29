@@ -184,17 +184,20 @@ func TestAHooksTimeoutIsNotPlacedAgain(t *testing.T) {
 
 // A shift change while the old pane's wait is placed again, on each way out of
 // a wait: once the new pane waits too, the old wait is superseded, though its
-// pane is refused by then. Until it does, the old wait is refused with the pane
-// that holds the boss's name, and marks nothing, so the new pane finds the post.
+// pane has lost the name or moved to another project. Until then the old wait
+// gets the original refusal. Neither exit marks the page read.
 func TestAShiftChangeEndsTheOldWait(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		req  daemon.BoardWaitRequest
-		post bool
+		req   daemon.BoardWaitRequest
+		post  bool
+		moved bool
 	}{
-		"a post":             {daemon.BoardWaitRequest{Timeout: time.Minute}, true},
-		"a timeout":          {daemon.BoardWaitRequest{Timeout: 200 * time.Millisecond}, false},
-		"a filtered timeout": {daemon.BoardWaitRequest{Timeout: 200 * time.Millisecond, Skip: &[]string{"ci_passed"}}, false},
+		"a post":                       {daemon.BoardWaitRequest{Timeout: time.Minute}, true, false},
+		"a timeout":                    {daemon.BoardWaitRequest{Timeout: 200 * time.Millisecond}, false, false},
+		"a filtered page":              {daemon.BoardWaitRequest{Timeout: time.Minute, Skip: &[]string{"ci_passed"}}, true, false},
+		"a filtered page after a move": {daemon.BoardWaitRequest{Timeout: time.Minute, Skip: &[]string{"ci_passed"}}, true, true},
+		"a filtered timeout":           {daemon.BoardWaitRequest{Timeout: 200 * time.Millisecond, Skip: &[]string{"ci_passed"}}, false, false},
 	} {
 		for _, replaced := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: ", the new pane waits", false: ", the new pane has yet to wait"}[replaced], func(t *testing.T) {
@@ -215,13 +218,23 @@ func TestAShiftChangeEndsTheOldWait(t *testing.T) {
 						case <-release:
 						case <-ctx.Done():
 						}
+						if tc.moved {
+							moved := theBoss
+							moved.Project = "assay"
+							return moved, nil
+						}
 						return place(oldPane)
 					default:
 						return place(newPane)
 					}
 				})
+				page := tc.post && tc.req.Skip != nil
+				if page {
+					quietPost(t, r.st)
+					boardPost(t, r.st, "ha", "review needed")
+				}
 				old := r.own(t.Context(), tc.req)
-				if tc.post {
+				if tc.post && !page {
 					r.inForce(1)
 					boardPost(t, r.st, "ha", "review needed")
 				}
@@ -241,7 +254,25 @@ func TestAShiftChangeEndsTheOldWait(t *testing.T) {
 					assert.Equal(t, "superseded", refusedWith(t, err))
 				} else {
 					assert.Equal(t, "not_allowed", refusedWith(t, err))
-					assert.ErrorContains(t, err, "w1:pE")
+					switch {
+					case tc.moved:
+						assert.EqualError(t, err, "daemon: not_allowed: "+daemon.ErrNotAllowed.Error())
+					case page:
+						_, refusal := place(oldPane)
+						require.ErrorIs(t, refusal, daemon.ErrNotAllowed)
+						assert.EqualError(t, err, "daemon: not_allowed: "+refusal.Error())
+					default:
+						assert.ErrorContains(t, err, "w1:pE")
+					}
+				}
+				if page {
+					t.Run("both posts stay unread", func(t *testing.T) {
+						state, err := r.st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
+						require.NoError(t, err)
+						assert.Zero(t, state.Mark)
+						assert.Equal(t, 2, state.Unread)
+					})
+					return
 				}
 				if !tc.post {
 					boardPost(t, r.st, "ha", "review needed")

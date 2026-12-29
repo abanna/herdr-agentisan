@@ -243,7 +243,7 @@ the boss's name, it answers `not_allowed` and says the caller's place changed,
 with the pane that holds the name. Once that pane waits too, the old wait ends
 with `superseded` instead. If herdr cannot say in time where the caller is, the
 wait answers as if nothing changed. Two cases differ: a `--skip` wait with
-posts to check can answer `not_allowed` without that reason, even after the
+posts to check can answer `not_allowed` without that reason unless the
 new pane waits, and a `--wake` wait that times out is not placed again.
 
 With the wake hooks installed (README, "The team board"), `board wait --wake`

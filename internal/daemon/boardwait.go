@@ -62,11 +62,19 @@ pages:
 			}
 		}
 		now, err := b.place(ctx, peerFrom(ctx))
+		if err == nil && now != who {
+			err = ErrNotAllowed
+		}
+		// A later wait takes precedence over the old pane's refusal (#394).
+		if errors.Is(err, ErrNotAllowed) {
+			select {
+			case <-gone:
+				return BoardStateResult{}, ErrSuperseded
+			default:
+			}
+		}
 		if err != nil {
 			return BoardStateResult{}, err
-		}
-		if now != who {
-			return BoardStateResult{}, ErrNotAllowed
 		}
 		through := page.Posts[len(page.Posts)-1].Seq
 		unread := len(page.Posts) + page.More
