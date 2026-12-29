@@ -1161,12 +1161,14 @@ func TestSpawnPromptRequiresCompleteCleanup(t *testing.T) {
 		cancelAtClose bool
 		closeStore    bool
 		screens       map[string]string
+		failCloseFor  string
+		cause         error
 		refused       bool
 	}{
 		"both named and closed": {refused: true},
-		"one close refused": {panes: 1, setup: func(_ *testing.T, f *fixture) {
-			f.h.fail["pane.close"], f.h.failAfter["pane.close"] = "server_unavailable", 1
-		}},
+		// The closes run concurrently. Refuse by worker name so both orders are covered.
+		"first worker close refused":  {panes: 1, failCloseFor: "ha-coder-1", cause: workforce.ErrHerdr},
+		"second worker close refused": {panes: 1, failCloseFor: "ha-coder-2", cause: workforce.ErrHerdr},
 		"close answer lost": {setup: func(t *testing.T, f *fixture) {
 			wrapHerdr(t, f, func(r herdrtest.Request, next func() herdrtest.Reply) herdrtest.Reply {
 				reply := next()
@@ -1183,6 +1185,22 @@ func TestSpawnPromptRequiresCompleteCleanup(t *testing.T) {
 						if p.name == "ha-coder-1" {
 							p.terminal, p.name = "term_stranger", ""
 						}
+					}
+				}
+			}
+		}},
+		"one pane moved": {panes: 2, cause: workforce.ErrPaneChanged, setup: func(_ *testing.T, f *fixture) {
+			f.h.onCall = func(method string) {
+				if method != "pane.get" {
+					return
+				}
+				for _, p := range f.h.panes {
+					if p.name == "ha-coder-1" {
+						// Keep the terminal listed under a new ID and reissue its old ID.
+						replacement := f.h.newPane(p.ws, p.tab)
+						p.id, replacement.id = replacement.id, p.id
+						f.h.onCall = nil
+						return
 					}
 				}
 			}
@@ -1206,6 +1224,7 @@ func TestSpawnPromptRequiresCompleteCleanup(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f.h.screen, f.h.screenByWorker = "Trust this folder?", tc.screens
+			f.h.failCloseFor = tc.failCloseFor
 			switch {
 			case tc.cancelAtClose:
 				f.h.onCall = func(method string) {
@@ -1225,13 +1244,21 @@ func TestSpawnPromptRequiresCompleteCleanup(t *testing.T) {
 			res, err := f.svc.Spawn(ctx, workforce.SpawnRequest{Group: "coder", Provider: "codex", Count: 2})
 			require.ErrorContains(t, err, "directory-trust prompt")
 			assert.Len(t, res.Workers, tc.up)
-			assert.Len(t, f.h.paneIDs(), 1+tc.panes)
+			panes := f.h.paneIDs()
+			assert.Len(t, panes, 1+tc.panes)
+			if tc.cause != nil {
+				assert.ErrorIs(t, err, tc.cause)
+			}
+			if tc.failCloseFor != "" {
+				assert.ElementsMatch(t, []string{f.boss, f.row(t, tc.failCloseFor).PaneID}, panes)
+			}
 			if tc.refused {
 				assert.ErrorIs(t, err, workforce.ErrSpawnPrompt)
 				assert.NotErrorIs(t, err, workforce.ErrSpawnFailed)
 				assert.ErrorContains(t, err, "only after the user")
 			} else {
 				assert.ErrorIs(t, err, workforce.ErrSpawnFailed)
+				assert.NotErrorIs(t, err, workforce.ErrSpawnPrompt)
 				assert.NotContains(t, err.Error(), "spawn again")
 			}
 			if tc.closeStore {

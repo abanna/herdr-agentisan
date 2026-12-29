@@ -59,6 +59,8 @@ type fakeHerdr struct {
 	screen string
 	// screenByWorker overrides screen for individual workers.
 	screenByWorker map[string]string
+	// failCloseFor rejects pane.close for this worker, regardless of call order.
+	failCloseFor string
 	// updateAvailable blocks a Codex's agent.start at its update picker
 	// unless its args end in the override (A65).
 	updateAvailable bool
@@ -427,6 +429,9 @@ func (f *fakeHerdr) answer(r herdrtest.Request) herdrtest.Reply {
 			return errReply("pane_not_found")
 		}
 		closed := f.panes[i]
+		if f.failCloseFor != "" && closed.name == f.failCloseFor {
+			return errReply("server_unavailable")
+		}
 		f.panes = slices.Delete(f.panes, i, i+1)
 		if !slices.ContainsFunc(f.panes, func(x *fakePane) bool { return x.tab == closed.tab }) {
 			f.tabs = slices.DeleteFunc(f.tabs, func(t *fakeTab) bool { return t.id == closed.tab })
