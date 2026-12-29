@@ -121,6 +121,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 
 ## Layout
 
+- `.github/workflows/release.yml` — the owner's new protected `vMAJOR.MINOR.PATCH` tag builds one attested Linux/amd64 archive after CI passes on that main commit. The last job saves a draft for the owner to publish.
 - `herdr-plugin.toml` — the plugin manifest herdr reads: every action execs `bin/herdr-agentisan <subcommand>`, and its panes are the btop popup and the dashboard split.
 - `claude-plugin/` — the Claude Code plugin that gives a worker whose command passes its own `--settings` the turn hooks, and a boss the wake hooks: the sample's (#239, A90).
 - `cmd/herdr-agentisan/` — the plugin binary's entrypoint, wiring config, logging (stderr only; stdout is the command's output) and tracing, with no logic.
