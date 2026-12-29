@@ -40,6 +40,8 @@ func TestCheckAgentCommand(t *testing.T) {
 		"--bare after other flags":              {argv: []string{"claude", "--model", "opus", "--bare"}},
 		"--bare=true":                           {argv: []string{"claude", "--bare=true"}},
 		"codex --bare":                          {argv: []string{"codex", "--bare"}},
+		"--safe-mode":                           {argv: []string{"claude", "--safe-mode"}},
+		"--safe-mode=true":                      {argv: []string{"claude", "--model", "opus", "--safe-mode=true"}},
 		"--setting-sources=... with project":    {argv: []string{"claude", "--setting-sources=user,project,local"}, ok: true},
 		"--setting-sources=project alone":       {argv: []string{"claude", "--setting-sources=project"}, ok: true},
 		"--setting-sources ... with project":    {argv: []string{"claude", "--setting-sources", "user,project"}, ok: true},

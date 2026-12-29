@@ -221,8 +221,11 @@ same as `dir`, `env` and `argv`. The parts of the launch:
   refused, which the docs do not promise.
 
 It is still Claude in the project's repo, so D12 holds and the repo's
-Agentisan bundle loads, but not its MCP servers. Its skills cannot run, since
-`--tools` leaves out the Skill tool, which is intended.
+Agentisan bundle loads, but not its MCP servers. In a repo with the Agentisan
+plugin instead of the bundle, the plugin must be on in the project's settings,
+or the debugger is refused: on for the user only, it is off in this session.
+Its skills cannot run, since `--tools` leaves out the Skill tool, which is
+intended.
 
 What still reaches past the allow list and the fence:
 

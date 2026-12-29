@@ -89,6 +89,7 @@ func loadWithin(t *testing.T, opts settings.LoadOptions, fifos []string) (settin
 // MaxFileBytes is refused, a symlink is followed, and a dangling one reads
 // as missing. Not parallel: one row changes the working directory.
 func TestLoadFilesystemClasses(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // A dangling marker must never find the real Claude CLI.
 	tests := map[string]struct {
 		setup   func(t *testing.T, f *fsFixture)
 		project string // "app" unless set; "-" selects none
@@ -326,7 +327,9 @@ func TestLoadFilesystemClasses(t *testing.T) {
 					return os.Symlink(filepath.Join(t.TempDir(), "gone"), p)
 				})
 			},
-			wantErr: settings.ErrBypassesAgentisan,
+			check: func(t *testing.T, r settings.Resolved) {
+				assert.ErrorIs(t, r.Profile.AskPlugin(), settings.ErrBypassesAgentisan)
+			},
 		},
 		"the bundle marker is a directory": {
 			setup: func(t *testing.T, f *fsFixture) {

@@ -497,6 +497,10 @@ func (s *Service) load(ctx context.Context, sel Selector) (state, error) {
 	if err != nil {
 		return state{}, err
 	}
+	// Only spawn and team up load, so they alone ask for the plugin here.
+	if err := p.AskPlugin(); err != nil {
+		return state{}, configFailed(err)
+	}
 	return s.stateOf(ctx, t, p, l)
 }
 
@@ -595,12 +599,16 @@ func (s *Service) Check(ctx context.Context, project string) ([]CheckRow, error)
 		return rows, nil //nolint:nilerr // an unknown project gets setup steps
 	}
 	var repo string
-	_, err = settings.Load(settings.LoadOptions{InspectedRepo: &repo, ConfigDir: s.ConfigDir, Project: project, LookupEnv: s.LookupEnv, Stat: s.Stat})
+	res, err := settings.Load(settings.LoadOptions{InspectedRepo: &repo, ConfigDir: s.ConfigDir, Project: project, LookupEnv: s.LookupEnv, Stat: s.Stat})
 	rows[0].Detail = project + " has short name " + t.Short + " and repo " + cmp.Or(repo, "(unverified)")
-	if err != nil {
+	switch {
+	case err != nil:
 		rows[0].State, rows[0].Detail = missing, rows[0].Detail+". "+err.Error()
 		rows[0].Next = "Correct the named setting. For a missing Agentisan bundle, follow “Cold start” in the agentisan-skills README from the project root. Run " + validate + " --project " + quote(project) + " && " + restart
-	} else {
+	case res.Profile.Plugin:
+		rows[0].Detail += ". No " + settings.BundleMarker + " there, and team check asks no plugin"
+		rows[0].Next = "Without the plugin, follow “Cold start” in the agentisan-skills README for the bundle. Run " + validate + " --project " + quote(project) + " && " + restart
+	default:
 		rows[0].State, rows[0].Impact, rows[0].Next = fine, "", ""
 	}
 	agent := cmp.Or(s.checkBoss(ctx, t, &rows[1]), s.checkDelivery(t, &rows[2], file, restart))

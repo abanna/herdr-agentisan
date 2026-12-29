@@ -32,6 +32,9 @@ func Locate(repo, clientVersion string) (Launch, error) {
 	for _, rel := range []string{settings.BundleMarker, serverFile} {
 		path := filepath.Join(repo, filepath.FromSlash(rel))
 		info, err := os.Stat(path)
+		if rel == settings.BundleMarker && errors.Is(err, os.ErrNotExist) && settings.CheckPlugin(repo, "") == nil {
+			return Launch{}, ErrPluginStage
+		}
 		if err != nil {
 			return Launch{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}

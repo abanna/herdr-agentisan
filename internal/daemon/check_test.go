@@ -22,6 +22,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/skillinstall"
 	"github.com/abanna/herdr-agentisan/internal/store"
+	"github.com/abanna/herdr-agentisan/internal/testtmp"
 )
 
 type checkFinding struct {
@@ -68,7 +69,7 @@ func TestTeamCheckAnswers(t *testing.T) {
 		name, agent, mode, states string
 	}{
 		{"fine", "claude", "board", "fine fine fine fine fine"},
-		{"new Go repo", "", "held", "missing missing unknown missing missing"},
+		{"new Go repo", "", "held", "unknown missing unknown missing missing"},
 		{"non-Go", "codex", "typed", "fine fine fine fine unknown"},
 		{"unknown project", "claude", "board", "missing unknown unknown unknown unknown"},
 		{"invalid project", "claude", "board", "missing unknown unknown unknown unknown"},
@@ -87,6 +88,12 @@ func TestTeamCheckAnswers(t *testing.T) {
 			}
 			fresh := tc.name == "new Go repo"
 			if fresh {
+				t.Setenv("TMPDIR", testtmp.Disk())
+				bin := t.TempDir()
+				t.Setenv("PATH", bin)
+				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+				const list = "#!/bin/sh\necho probe >> \"$PWD/probes\"\necho '[]'\n"
+				require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte(list), 0o700))
 				th = startTeamHerdr(t, []herdr.WorkspaceInfo{{WorkspaceID: "w1", Label: "ha"}},
 					[]map[string]any{tabOf("w1:t1", "w1", "1")}, []map[string]any{paneOf("w1:p1", "w1:t1")})
 				p, dir = newPrompter(th), shortDir(t)
@@ -131,6 +138,7 @@ func TestTeamCheckAnswers(t *testing.T) {
 			}
 			serving(t, opts, th.fakeHerdr)
 			polled(t, th.srv, 2)
+			assert.NoFileExists(t, filepath.Join(repo, "probes"), "a poll must not check plugins")
 			health := healthy(t, dir, th.fakeHerdr).Delivery["ha"]
 			require.Equal(t, tc.mode, health.Mode)
 			st := stateStore(t, dir, th)
@@ -146,6 +154,9 @@ func TestTeamCheckAnswers(t *testing.T) {
 				project = "New Team"
 			}
 			rows := runCheck(t, th, dir, project)
+			if fresh {
+				assert.NoFileExists(t, filepath.Join(repo, "probes"), "team check must not ask a plugin")
+			}
 			after, err := st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
 			require.NoError(t, err)
 			assert.Equal(t, before, after)

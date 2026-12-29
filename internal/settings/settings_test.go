@@ -422,7 +422,6 @@ func TestLoadErrors(t *testing.T) {
 		project   string // defaults to app
 		set       []string
 		env       map[string]string
-		noBundle  bool
 		noDir     bool
 		wantErr   error
 		wantIn    []string
@@ -773,10 +772,6 @@ func TestLoadErrors(t *testing.T) {
 			shared: app, set: []string{`agent.command=["claude","--bare"]`},
 			wantErr: settings.ErrBypassesAgentisan, wantIn: []string{"agent.command", "--set"},
 		},
-		"no Agentisan bundle in the repo": {
-			shared: app, noBundle: true,
-			wantErr: settings.ErrBypassesAgentisan, wantIn: []string{settings.BundleMarker},
-		},
 		"--set without =": {
 			shared: app, set: []string{"color"},
 			wantErr: settings.ErrInvalid, wantIn: []string{"--set"},
@@ -790,9 +785,6 @@ func TestLoadErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			repo, dir := newRepo(t), t.TempDir()
-			if tc.noBundle {
-				repo = t.TempDir()
-			}
 			if tc.shared != "" || tc.emptyFile {
 				writeFile(t, dir, settings.FileName, tc.shared, repo)
 			}

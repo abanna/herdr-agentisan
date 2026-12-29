@@ -112,6 +112,9 @@ func newConfigResolveCmd() *cobra.Command {
 				}
 			}
 			if res.Profile != nil {
+				if err := res.Profile.AskPlugin(); err != nil {
+					return fmt.Errorf("config resolve: %w", err)
+				}
 				if err := res.Profile.CheckRoutingProviders(); err != nil {
 					return fmt.Errorf("config resolve: %w", err)
 				}

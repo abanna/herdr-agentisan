@@ -48,6 +48,20 @@ herdr runs the plugin from `herdr-plugin.toml`; see
    `herdr-agentisan team status --project P` before filling empty slots with
    `herdr-agentisan team up --project P`.
 
+### The Agentisan plugin in place of the bundle
+
+A repo without `.claude/version.txt` qualifies when `claude plugin list --json`
+there shows `agentisan-skills@nerds-run` installed, on and free of load errors.
+`config resolve --project`, `worker spawn` and `team up` ask; nothing else does.
+`team check` reports such a repo as `unknown` and names `config resolve`, and
+`stage read`, run by hand, asks too and prints `stage unknown`.
+
+A Codex worker also needs `agentisan@personal`: its command must be `codex` with
+`-c plugins.agentisan@personal.enabled=true`, and may add only `--no-daemon` and
+`--sandbox` with its value. A coder, qa or precheck worker takes
+`danger-full-access`, review takes `read-only`, and any other type takes either.
+The debugger loads only the project's settings, so switch the plugin on there.
+
 ## Quick start
 
 ```bash
