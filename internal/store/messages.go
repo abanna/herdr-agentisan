@@ -606,3 +606,56 @@ func CleanReason(reason string) string {
 	}
 	return reason
 }
+
+// WaitingMail summarizes a worker's overdue queue without its contents.
+type WaitingMail struct {
+	Worker   string    `json:"worker"`
+	Count    int       `json:"count"`
+	OldestID string    `json:"oldest_id"`
+	Since    time.Time `json:"since"`
+	Reason   string    `json:"reason"`
+}
+
+// WaitingMail counts queued and dispatching worker mail older than a minute in project.
+func (s *Store) WaitingMail(ctx context.Context, project string, now time.Time) ([]WaitingMail, error) {
+	// Only expose known reasons. A refusal's free-form detail can echo the prompt.
+	const query = `WITH waiting AS (
+		SELECT recipient, id, created_at, state, reason,
+			count(*) OVER (PARTITION BY recipient) AS total,
+			row_number() OVER (PARTITION BY recipient ORDER BY created_at, seq) AS position
+		FROM messages
+		WHERE project = ?1 AND recipient_kind = 'worker'
+			AND state IN ('queued', 'dispatching') AND created_at < ?2
+	)
+	SELECT recipient, total, id, created_at, CASE
+		WHEN EXISTS (SELECT 1 FROM handoffs WHERE logical_id = recipient AND state = 'pending') THEN 'handoff pending'
+		WHEN state = 'dispatching' AND reason = '' THEN 'attempt in progress'
+		WHEN reason = '' THEN 'no attempt recorded'
+		WHEN reason IN ('worker binding could not be verified', 'waiting for worker check') THEN reason
+		WHEN reason GLOB 'herdr agent.prompt: agent_blocked:*' THEN 'agent_blocked'
+		WHEN reason GLOB 'herdr agent.prompt: agent_not_ready:*' THEN 'agent_not_ready'
+		WHEN reason GLOB 'herdr agent.prompt: agent_not_found:*' THEN 'agent_not_found'
+		WHEN reason GLOB 'herdr agent.prompt: agent_target_ambiguous:*' THEN 'agent_target_ambiguous'
+		WHEN reason GLOB 'herdr agent.prompt: empty_agent_prompt:*' THEN 'empty_agent_prompt'
+		ELSE 'prompt not sent' END
+	FROM waiting WHERE position = 1 ORDER BY recipient`
+	rows, err := s.db.QueryContext(ctx, query, project, now.Add(-time.Minute).UnixNano())
+	if err != nil {
+		return nil, fmt.Errorf("%w: waiting mail: %w", ErrStore, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only; rows.Err reports what matters
+	var out []WaitingMail
+	for rows.Next() {
+		var m WaitingMail
+		var since int64
+		if err := rows.Scan(&m.Worker, &m.Count, &m.OldestID, &since, &m.Reason); err != nil {
+			return nil, fmt.Errorf("%w: waiting mail: %w", ErrStore, err)
+		}
+		m.Since = time.Unix(0, since).UTC()
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: waiting mail: %w", ErrStore, err)
+	}
+	return out, nil
+}

@@ -543,8 +543,11 @@ even if delivery succeeds on the next pass.
 
 If herdr never answers the prompt that types the alert, the daemon
 does not repeat that write or send a second alert for the same hold.
-The original message stays queued (#400). A board avoids this typed
-write. See [delivery limits and recovery](docs/messaging.md#limits).
+The original message stays queued. After a minute, a successful
+`team status` for the project it was sent under lists it in
+`data.waiting_mail`, even during delivery or after a restart.
+Renaming the project can hide earlier mail. Do not resend it.
+A board avoids this typed write. See [delivery limits and recovery](docs/messaging.md#limits).
 
 This is an interim improvement of typed delivery. It does not supersede ADR-002 (proposed, #398).
 
@@ -839,7 +842,7 @@ drives them.
 | --- | --- |
 | `team check --project P` | [Check setup](#start-a-new-team) for an explicit project. An unknown name gets setup instructions. No first-start gate. |
 | `worker ctx` | Your confirmed worker pane's measured context percentage, age in seconds and the soft, hard and ceiling percentages used for rotation notices |
-| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records. If the agent on an active worker's current pane is unnamed or uses a name other than the worker's ID, `warnings` explains why [mail waits](docs/messaging.md) unless a handoff is pending (#356). It also reports an unnamed boss or a held board boss with no detected agent (#216). If only a worker's pane in the boss tab bears the boss's name, you get a warning even for posted mail (#264). In the worker's own tab only the general rename advice applies to waiting mail. [Free the name first](docs/messaging.md#which-pane-is-the-boss) |
+| `team status [--project p]` | Every group's counts and open slots, and each worker's status, ctx, item, stage (and whether it is old), idle time and the provider its row records. `waiting_mail` lists workers with mail over a minute old still queued or being tried under this project name, including during handoffs. If the agent on an active worker's current pane is unnamed or uses a name other than the worker's ID, `warnings` explains why [mail waits](docs/messaging.md) unless a handoff is pending (#356). It also reports an unnamed boss or a held board boss with no detected agent (#216). If only a worker's pane in the boss tab bears the boss's name, you get a warning even for posted mail (#264). In the worker's own tab only the general rename advice applies to waiting mail. [Free the name first](docs/messaging.md#which-pane-is-the-boss) |
 | `team up [--project p]` | Fills each group up to its `workers` count, empty slots only, so a full team gets none; opens the team's dashboard above the boss when none is open |
 | `team digest [--project p] [--json]` | The team's open PRs with each one's head commit and draft mark, each seat's agent, ctx, status, idle time, item and stage, and the test slots as one block of text, at most 120 characters a line, from the daemon's cached snapshot: it calls neither herdr nor GitHub and reads no board. Without `--project`, the team of the pane's `HERDR_WORKSPACE_ID`; `--json` prints the snapshot |
 | `team digest --board` | Uses herdr to place the caller, then previews the reader's mark, newest seq, unread count and up to ten unread posts (oldest first) with the count left, followed by that team's cached digest. No mark moves. Use `board read` to consume posts. Workers are refused. Incompatible with `--project`, `--read-in` and `--json` |
