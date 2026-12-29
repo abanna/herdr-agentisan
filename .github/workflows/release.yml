@@ -1,0 +1,80 @@
+# GitHub uses the tagged commit's workflow. A different branch can change or omit these checks.
+# Signed-in readers can download the artifact and Sigstore records the proof publicly before owner approval.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions: {}
+concurrency: release-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read, attestations: write, id-token: write}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Require the manifest version and green CI on this main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ github.event.created }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $CREATED == true ]] || fail "Push a new version tag."
+          [[ $GITHUB_REF_PROTECTED == true ]] || fail "Protect v* tags in Settings > Rules > Rulesets."
+          [[ $GITHUB_ACTOR == "$GITHUB_REPOSITORY_OWNER" ]] || fail "The owner must push the tag."
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || fail "Tag a commit on main."
+          trap 'fail "Check the version in herdr-plugin.toml against the tag."' ERR
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("herdr-plugin.toml", "rb"))["version"])')
+          test "v$version" = "$GITHUB_REF_NAME"
+          trap 'fail "CI must pass on this main commit. Then re-run failed jobs."' ERR
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -er '.workflow_runs[0] | select(.event == "push" and .head_branch == "main"
+              and .head_sha == env.GITHUB_SHA and .status == "completed" and .conclusion == "success") | .id')
+          gh api "$api/runs/$run/jobs?per_page=100" |
+            jq -e 'all(.jobs[]; .head_sha == env.GITHUB_SHA and
+              .status == "completed" and .conclusion == "success") and
+              (["lint","test","security","docs","tidy","hooks","modernize"] - [.jobs[].name] == [])'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build and pack linux/amd64
+        run: |
+          test "$(go env GOVERSION)" = "$(awk '$1 == "toolchain" {print $2}' go.mod)"
+          config=github.com/abanna/herdr-agentisan/internal/config
+          mkdir bin dist
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/ \
+            -ldflags "-X $config.Version=${GITHUB_REF_NAME#v} -X $config.Commit=$GITHUB_SHA" \
+            ./cmd/herdr-agentisan ./cmd/devctl
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            -czf dist/herdr-agentisan_linux_amd64.tar.gz bin herdr-plugin.toml claude-plugin roles
+          cd dist && sha256sum -- *.tar.gz > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: {subject-path: 'dist/*', create-storage-record: false}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with: {name: "dist-${{ github.run_attempt }}", path: dist, if-no-files-found: error}
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+      - name: Create a draft only if no release or draft exists for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          trap 'echo "::error::Cannot confirm the tag still points to this commit."' ERR
+          gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" | jq -e '.sha == env.GITHUB_SHA'
+          trap 'echo "::error::Check for an existing release or draft for this tag."' ERR
+          gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+            jq -e 'all(.[][]; .tag_name != env.GITHUB_REF_NAME)'
+          trap - ERR
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes -- \
+            herdr-agentisan_linux_amd64.tar.gz SHA256SUMS
