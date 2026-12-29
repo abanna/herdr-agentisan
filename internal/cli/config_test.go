@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/cli"
 	"github.com/abanna/herdr-agentisan/internal/jev"
+	"github.com/abanna/herdr-agentisan/internal/plugin"
 	"github.com/abanna/herdr-agentisan/internal/routing"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 )
@@ -96,7 +99,7 @@ func TestConfigResolveText(t *testing.T) {
 
 	out, err := runCtx(configCtx(t, nil, nil), "config", "resolve", "--project", "app", "--config-dir", dir)
 	require.NoError(t, err)
-	assert.Equal(t, `agent.command = ["claude"]  # default
+	assert.Equal(t, fileLine(dir, true)+`agent.command = ["claude"]  # default
 color = "#123456"  # project
 integrations.github.token = { env = "GITHUB_TOKEN" }  # shared
 integrations.linear.token = { op = "`+linearRef+`" }  # project
@@ -116,7 +119,7 @@ func TestConfigResolveWithoutAProjectListsThem(t *testing.T) {
 
 	out, err := runCtx(configCtx(t, nil, nil), "config", "resolve", "--config-dir", dir)
 	require.NoError(t, err)
-	assert.Equal(t, `agent.command = ["claude"]  # default
+	assert.Equal(t, fileLine(dir, true)+`agent.command = ["claude"]  # default
 integrations.github.token = { env = "GITHUB_TOKEN" }  # shared
 notices.delivery = "typed"  # default
 notices.gap = 30  # default
@@ -126,9 +129,10 @@ routing policy: `+defaultPolicy(t)+`
 projects: alpha, app
 `, out)
 
-	out, err = runCtx(configCtx(t, nil, nil), "config", "resolve", "--config-dir", t.TempDir())
+	empty := t.TempDir()
+	out, err = runCtx(configCtx(t, nil, nil), "config", "resolve", "--config-dir", empty)
 	require.NoError(t, err, "no shared file: the defaults alone")
-	assert.Equal(t, `agent.command = ["claude"]  # default
+	assert.Equal(t, fileLine(empty, false)+`agent.command = ["claude"]  # default
 notices.delivery = "typed"  # default
 notices.gap = 30  # default
 notices.repeat = 300  # default
@@ -280,7 +284,8 @@ func TestConfigResolveJSON(t *testing.T) {
 }
 
 // TestConfigResolveConfigDir: the directory comes from --config-dir, else
-// HERDR_PLUGIN_CONFIG_DIR, else the command fails naming both.
+// HERDR_PLUGIN_CONFIG_DIR; with nothing to work one out from, the command
+// fails naming both.
 func TestConfigResolveConfigDir(t *testing.T) {
 	t.Parallel()
 	dir, _ := configFixture(t)
@@ -325,6 +330,321 @@ func TestConfigResolveConfigDir(t *testing.T) {
 			assert.Contains(t, out, "color = \"#123456\"  # project")
 		})
 	}
+}
+
+// writeSettings writes a shared file whose notices.gap is gap into dir,
+// created as needed, and returns the file's path.
+func writeSettings(t *testing.T, dir, gap string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	file := filepath.Join(dir, settings.FileName)
+	body := "schema_version = 1\n[notices]\ngap = " + gap + "\n[integrations.linear]\ntoken = { op = \"" + linearRef + "\" }\n"
+	require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+	return file
+}
+
+// fileLine is the line that opens the text output for the shared file in dir.
+func fileLine(dir string, found bool) string {
+	return "config file: " + strconv.Quote(filepath.Join(dir, settings.FileName)) + " (found: " + strconv.FormatBool(found) + ")\n"
+}
+
+// herdrFolder is where herdr keeps this plugin's config under base.
+func herdrFolder(base string) string {
+	return filepath.Join(base, "herdr", "plugins", "config", plugin.ID)
+}
+
+// TestConfigResolveFindsHerdrsFolder: with no folder passed the command reads
+// herdr's own for this plugin (A51, #362).
+func TestConfigResolveFindsHerdrsFolder(t *testing.T) {
+	t.Parallel()
+	home, xdg := t.TempDir(), t.TempDir()
+	underHome := writeSettings(t, herdrFolder(filepath.Join(home, ".config")), "41")
+	underXDG := writeSettings(t, herdrFolder(xdg), "42")
+
+	for name, tc := range map[string]struct {
+		env       map[string]string
+		file, gap string
+	}{
+		"HOME":                          {map[string]string{"HOME": home}, underHome, "41"},
+		"XDG_CONFIG_HOME":               {map[string]string{"HOME": home, "XDG_CONFIG_HOME": xdg}, underXDG, "42"},
+		"HERDR_PLUGIN_CONFIG_DIR empty": {map[string]string{"HOME": home, "HERDR_PLUGIN_CONFIG_DIR": ""}, underHome, "41"},
+		"XDG_CONFIG_HOME not UTF-8":     {map[string]string{"HOME": home, "XDG_CONFIG_HOME": "\xff"}, underHome, "41"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runCtx(configCtx(t, tc.env, nil), "config", "resolve")
+			require.NoError(t, err)
+			assert.Contains(t, out, fileLine(filepath.Dir(tc.file), true))
+			assert.Contains(t, out, "notices.gap = "+tc.gap+"  # shared\n")
+		})
+	}
+}
+
+// TestConfigResolveFolderOrder: the flag wins over the variable, and the
+// variable over herdr's own folder.
+func TestConfigResolveFolderOrder(t *testing.T) {
+	t.Parallel()
+	flag, variable, home := t.TempDir(), t.TempDir(), t.TempDir()
+	writeSettings(t, flag, "51")
+	writeSettings(t, variable, "52")
+	writeSettings(t, herdrFolder(filepath.Join(home, ".config")), "53")
+	env := map[string]string{"HOME": home, "HERDR_PLUGIN_CONFIG_DIR": variable}
+
+	t.Run("the flag wins over the variable", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCtx(configCtx(t, env, nil), "config", "resolve", "--config-dir", flag)
+		require.NoError(t, err)
+		assert.Contains(t, out, "notices.gap = 51  # shared\n")
+		assert.Contains(t, out, fileLine(flag, true))
+	})
+	t.Run("the variable wins over the fallback", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCtx(configCtx(t, env, nil), "config", "resolve")
+		require.NoError(t, err)
+		assert.Contains(t, out, "notices.gap = 52  # shared\n")
+		assert.Contains(t, out, fileLine(variable, true))
+	})
+}
+
+// TestConfigResolveNamesTheFile: text output opens with the file and --json
+// carries it in fields. A passed folder without the file still resolves the
+// defaults, and the output says the file was not found.
+func TestConfigResolveNamesTheFile(t *testing.T) {
+	t.Parallel()
+	full, empty, home := filepath.Join(t.TempDir(), `a "b" é's`), t.TempDir(), t.TempDir()
+	writeSettings(t, full, "41")
+	// The fallback has a file, which a passed folder without one never reads.
+	writeSettings(t, herdrFolder(filepath.Join(home, ".config")), "53")
+
+	for name, tc := range map[string]struct {
+		dir   string
+		found bool
+	}{
+		"found":     {full, true},
+		"not found": {empty, false},
+	} {
+		for from, args := range map[string][]string{"flag": {"--config-dir", tc.dir}, "variable": nil} {
+			t.Run(name+" by "+from, func(t *testing.T) {
+				t.Parallel()
+				env := map[string]string{"HOME": home}
+				if args == nil {
+					env["HERDR_PLUGIN_CONFIG_DIR"] = tc.dir
+				}
+				file := filepath.Join(tc.dir, settings.FileName)
+				args := append([]string{"config", "resolve"}, args...)
+
+				out, err := runCtx(configCtx(t, env, nil), args...)
+				require.NoError(t, err)
+				assert.True(t, strings.HasPrefix(out, fileLine(tc.dir, tc.found)+"agent.command"), "output: %s", out)
+				assert.NotContains(t, out, "notices.gap = 53")
+
+				out, err = runCtx(configCtx(t, env, nil), append(args, "--json")...)
+				require.NoError(t, err)
+				var got map[string]any
+				require.NoError(t, json.Unmarshal([]byte(out), &got), "output: %s", out)
+				assert.Equal(t, file, got["config_file"])
+				assert.Equal(t, tc.found, got["config_found"])
+			})
+		}
+	}
+}
+
+// TestConfigResolveFileStaysOnOneLine: the path is quoted, so whatever its
+// folder is called the text keeps one line for it.
+func TestConfigResolveFileStaysOnOneLine(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ key, folder, want string }{
+		"a newline": {"XDG_CONFIG_HOME", "a\nb", `/a\nb/herdr/`},
+		"not UTF-8": {"HERDR_PLUGIN_CONFIG_DIR", "a\xff", `/a\xff/herdr/`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			base := filepath.Join(t.TempDir(), tc.folder)
+			env := map[string]string{tc.key: base}
+			if tc.key == "HERDR_PLUGIN_CONFIG_DIR" {
+				env[tc.key] = herdrFolder(base)
+			}
+			writeSettings(t, herdrFolder(base), "41")
+			out, err := runCtx(configCtx(t, env, nil), "config", "resolve")
+			require.NoError(t, err)
+			first, rest, _ := strings.Cut(out, "\n")
+			assert.True(t, strings.HasPrefix(first, `config file: "/`), first)
+			assert.Contains(t, first, tc.want)
+			assert.True(t, strings.HasSuffix(first, `/herdr-agentisan.toml" (found: true)`), first)
+			assert.True(t, strings.HasPrefix(rest, "agent.command"), rest)
+		})
+	}
+}
+
+// TestConfigResolveJSONRefusesAPathItCannotCarry: JSON holds no invalid
+// UTF-8, and the replacement character in its place can name another file, so
+// --json refuses, before any secret is read.
+func TestConfigResolveJSONRefusesAPathItCannotCarry(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dir := filepath.Join(base, "a\xff")
+	writeSettings(t, dir, "41")
+	writeSettings(t, filepath.Join(base, "a\xef\xbf\xbd"), "42")
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		args []string
+	}{
+		"by flag":     {args: []string{"--config-dir", dir}},
+		"by variable": {env: map[string]string{"HERDR_PLUGIN_CONFIG_DIR": dir}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runCtx(configCtx(t, tc.env, nil), append([]string{"config", "resolve", "--json", "--check-secrets"}, tc.args...)...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `--json cannot carry the path "`)
+			assert.Contains(t, err.Error(), `/a\xff/herdr-agentisan.toml"`)
+			assert.NotContains(t, out, "values")
+		})
+	}
+}
+
+// TestConfigResolvePassedFolderWithoutTheProject: a passed folder without a
+// file has no projects, so --project fails there and names the file.
+func TestConfigResolvePassedFolderWithoutTheProject(t *testing.T) {
+	t.Parallel()
+	empty := t.TempDir()
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		args []string
+	}{
+		"by flag":     {args: []string{"--config-dir", empty}},
+		"by variable": {env: map[string]string{"HERDR_PLUGIN_CONFIG_DIR": empty}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := runCtx(configCtx(t, tc.env, nil), append([]string{"config", "resolve", "--project", "app"}, tc.args...)...)
+			require.ErrorIs(t, err, settings.ErrNoProject)
+			assert.Contains(t, err.Error(), filepath.Join(empty, settings.FileName))
+		})
+	}
+}
+
+// TestConfigResolveNoFileInHerdrsFolder: with no folder passed and no file in
+// herdr's own, the command fails naming the full path it looked at.
+func TestConfigResolveNoFileInHerdrsFolder(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	file := filepath.Join(herdrFolder(filepath.Join(home, ".config")), settings.FileName)
+
+	for name, args := range map[string][]string{
+		"plain": nil, "project": {"--project", "app"}, "json": {"--json"}, "check secrets": {"--check-secrets"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runCtx(configCtx(t, map[string]string{"HOME": home}, nil), append([]string{"config", "resolve"}, args...)...)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.Contains(t, err.Error(), file)
+			assert.NotContains(t, out, "routing", "nothing resolved is printed")
+		})
+	}
+}
+
+// TestConfigResolveFileKinds: whichever way the folder is found, a link is
+// followed, a link to nothing is no file (an error only in herdr's own
+// folder), and what the command cannot read fails by its path, never as
+// missing.
+func TestConfigResolveFileKinds(t *testing.T) {
+	t.Parallel()
+	unreadable := func(t *testing.T, path string) {
+		t.Helper()
+		if os.Geteuid() == 0 {
+			t.Skip("root reads any file")
+		}
+		require.NoError(t, os.Chmod(path, 0))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o700) }) // #nosec G302 -- lets TempDir's cleanup in
+	}
+	kinds := map[string]struct {
+		put            func(t *testing.T, file string)
+		found, missing bool
+	}{
+		"a link": {found: true, put: func(t *testing.T, file string) {
+			t.Helper()
+			require.NoError(t, os.Symlink(writeSettings(t, t.TempDir(), "41"), file))
+		}},
+		"a link to nothing": {missing: true, put: func(t *testing.T, file string) {
+			t.Helper()
+			require.NoError(t, os.Symlink("/nonexistent/x", file))
+		}},
+		"a folder": {put: func(t *testing.T, file string) {
+			t.Helper()
+			require.NoError(t, os.Mkdir(file, 0o750))
+		}},
+		"an unreadable file": {put: func(t *testing.T, file string) {
+			t.Helper()
+			unreadable(t, writeSettings(t, filepath.Dir(file), "41"))
+		}},
+		"an unreadable folder": {put: func(t *testing.T, file string) {
+			t.Helper()
+			unreadable(t, filepath.Dir(writeSettings(t, filepath.Dir(file), "41")))
+		}},
+	}
+	for kind, tc := range kinds {
+		for _, from := range []string{"flag", "HERDR_PLUGIN_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"} {
+			t.Run(kind+" by "+from, func(t *testing.T) {
+				t.Parallel()
+				base := t.TempDir()
+				dir, env, args := base, map[string]string{from: base}, []string{"config", "resolve"}
+				switch from {
+				case "flag":
+					args = append(args, "--config-dir", base)
+				case "XDG_CONFIG_HOME":
+					dir = herdrFolder(base)
+				case "HOME":
+					dir = herdrFolder(filepath.Join(base, ".config"))
+				}
+				passed := dir == base
+				file := filepath.Join(dir, settings.FileName)
+				require.NoError(t, os.MkdirAll(dir, 0o750))
+				tc.put(t, file)
+
+				out, err := runCtx(configCtx(t, env, nil), args...)
+				switch {
+				case tc.found:
+					require.NoError(t, err)
+					assert.Contains(t, out, "notices.gap = 41  # shared\n")
+				case tc.missing && passed:
+					require.NoError(t, err)
+					assert.Contains(t, out, fileLine(dir, false))
+				default:
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), file)
+					assert.Equal(t, tc.missing, errors.Is(err, fs.ErrNotExist), "%v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestConfigResolveRefusesARelativeFolder: a folder worked out as relative is
+// refused, so a file planted below the working directory is never read and
+// none of its references reaches op.
+func TestConfigResolveRefusesARelativeFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name, env := range map[string]map[string]string{
+		"XDG_CONFIG_HOME empty":    {"HOME": "/nonexistent", "XDG_CONFIG_HOME": ""},
+		"XDG_CONFIG_HOME relative": {"HOME": "/nonexistent", "XDG_CONFIG_HOME": "rel"},
+		"HOME empty":               {"HOME": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := configCtx(t, env, nil)
+			writeSettings(t, plugin.ConfigDir(func(k string) (string, bool) { v, ok := env[k]; return v, ok }), "41")
+			out, err := runCtx(ctx, "config", "resolve", "--check-secrets")
+			require.ErrorIs(t, err, settings.ErrNoConfigDir)
+			assert.Contains(t, err.Error(), "--config-dir")
+			assert.NotContains(t, out, "notices.gap")
+		})
+	}
+	t.Run("a passed one is read as before", func(t *testing.T) {
+		writeSettings(t, "passed", "41")
+		out, err := runCtx(configCtx(t, nil, nil), "config", "resolve", "--config-dir", "passed")
+		require.NoError(t, err)
+		assert.Contains(t, out, "notices.gap = 41  # shared\n")
+	})
 }
 
 func TestConfigResolveCheckSecrets(t *testing.T) {
@@ -536,7 +856,7 @@ func TestConfigResolveRendersAnyValue(t *testing.T) {
 			out, err := runCtx(configCtx(t, nil, nil), args...)
 			require.NoError(t, err)
 			assert.Contains(t, out, tc.wantText+"\n")
-			assert.Len(t, strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 12, "one line per leaf, then the routing policy: %q", out)
+			assert.Len(t, strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 13, "the file, one line per leaf, then the routing policy: %q", out)
 
 			out, err = runCtx(configCtx(t, nil, nil), append(args, "--json")...)
 			require.NoError(t, err)
@@ -663,7 +983,7 @@ func TestConfigResolveWarnsOfTheRetiredAttentionTable(t *testing.T) {
 			}
 			out, errOut := resolve(dir, args...)
 			if tc.set == "" && len(tc.tables) == 0 && !strings.Contains(tc.toml, "other") {
-				assert.Equal(t, strings.ReplaceAll(want, cleanRepo, repo), out, "stdout is as if the table were not there")
+				assert.Equal(t, strings.NewReplacer(cleanRepo, repo, clean, dir).Replace(want), out, "stdout is as if the table were not there")
 			}
 			assert.NotContains(t, out, "attention")
 			want := ""

@@ -983,8 +983,13 @@ way to a premium binding (ADR-001 A63). An override is a binding's name,
 which binds only workers of that binding's provider, so `coder =
 "claude_strong"` leaves a Codex coder on its own default, or a list of them,
 one per provider, such as `coder = ["claude_strong", "codex_strong"]`.
-`config resolve` shows each key with its layer, then `routing policy:`, the
-version a decision records; with `--project` it also refuses an override
+`config resolve` finds the shared file by itself unless `--config-dir` or
+`HERDR_PLUGIN_CONFIG_DIR` names a folder, and says which file it read. With
+no file in a folder you name, it shows the defaults and `found: false`, or
+with `--project` knows no such project. With none in the folder it found by
+itself, it fails and names the path. It shows each key with its layer, then
+`routing policy:`, the version a decision records; with `--project` it also
+refuses an override
 a worker type's spawns under either provider it may run would be refused
 for at the role's effort, such as a binding switched off in `[routing.bindings]`, and
 a model in another provider's table. Routing routes within the provider the

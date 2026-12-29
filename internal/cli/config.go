@@ -57,6 +57,8 @@ type resolveOutput struct {
 	// RoutingPolicy is the version of the routing policy [routing] makes
 	// (A50).
 	RoutingPolicy string `json:"routing_policy"`
+	ConfigFile    string `json:"config_file"`
+	ConfigFound   bool   `json:"config_found"`
 }
 
 type secretOutput struct {
@@ -89,16 +91,20 @@ func newConfigResolveCmd() *cobra.Command {
 			lookup := lookupEnvFrom(ctx)
 			dir := configDir
 			if dir == "" {
-				dir = plugin.EnvFrom(lookup).ConfigDir
+				dir = plugin.ConfigDir(lookup)
 			}
 			res, err := settings.Load(settings.LoadOptions{
 				ConfigDir: dir, Project: project, Set: sets, LookupEnv: lookup,
+				Derived: configDir == "" && plugin.EnvFrom(lookup).ConfigDir == "",
 			})
 			if errors.Is(err, settings.ErrNoConfigDir) {
 				return fmt.Errorf("pass --config-dir or set HERDR_PLUGIN_CONFIG_DIR (herdr/plugins/config/nerdsrun.agentisan under $XDG_CONFIG_HOME if set, else ~/.config): %w", err)
 			}
 			if err != nil {
 				return fmt.Errorf("config resolve: %w", err)
+			}
+			if asJSON && res.File != strings.ToValidUTF8(res.File, "") {
+				return fmt.Errorf("config resolve: --json cannot carry the path %q", res.File)
 			}
 			for _, w := range res.Warnings {
 				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+w); err != nil {
@@ -134,7 +140,7 @@ func newConfigResolveCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&project, "project", "", "resolve this project's profile")
-	c.Flags().StringVar(&configDir, "config-dir", "", "directory holding herdr-agentisan.toml (default $HERDR_PLUGIN_CONFIG_DIR)")
+	c.Flags().StringVar(&configDir, "config-dir", "", "directory holding herdr-agentisan.toml (default $HERDR_PLUGIN_CONFIG_DIR, else herdr's own for this plugin)")
 	// StringArray, not StringSlice: a slice splits on commas and would cut
 	// --set rotation.thresholds=[50,60,70] into three.
 	c.Flags().StringArrayVar(&sets, "set", nil, "override a value as key.path=<toml value>; repeatable")
@@ -145,6 +151,7 @@ func newConfigResolveCmd() *cobra.Command {
 
 func resolveJSON(res settings.Resolved, policy string, statuses []settings.SecretStatus, checked bool) resolveOutput {
 	out := resolveOutput{Values: res.Values, Sources: res.Sources, Projects: res.Projects, RoutingPolicy: policy}
+	out.ConfigFile, out.ConfigFound = res.File, res.FileFound
 	if res.Project != "" {
 		out.Project = &res.Project
 	}
@@ -163,6 +170,7 @@ func resolveJSON(res settings.Resolved, policy string, statuses []settings.Secre
 
 func writeResolved(w io.Writer, res settings.Resolved, policy string, statuses []settings.SecretStatus) error {
 	var b strings.Builder
+	fmt.Fprintf(&b, "config file: %q (found: %t)\n", res.File, res.FileFound)
 	for _, l := range res.Leaves() {
 		fmt.Fprintf(&b, "%s = %s  # %s\n", l.Path, settings.FormatValue(l.Value), l.Layer)
 	}

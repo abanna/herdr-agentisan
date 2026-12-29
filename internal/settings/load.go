@@ -41,9 +41,9 @@ func defaults() *source {
 // With no project selected it resolves the defaults, the shared tables and
 // the overrides, and lists the projects; every project still has to pass the
 // field rules and the D12 command checks, so a bare resolve lints the whole
-// file. A missing shared or repo file is not an error.
+// file. A missing repo file is no error, nor a missing shared one unless Derived.
 func Load(opts LoadOptions) (Resolved, error) {
-	if opts.ConfigDir == "" {
+	if opts.ConfigDir == "" || (opts.Derived && !filepath.IsAbs(opts.ConfigDir)) {
 		return Resolved{}, ErrNoConfigDir
 	}
 	if opts.LookupEnv == nil {
@@ -57,6 +57,9 @@ func Load(opts LoadOptions) (Resolved, error) {
 	shared, projects, err := loadShared(sharedPath)
 	if err != nil {
 		return Resolved{}, err
+	}
+	if opts.Derived && shared == nil {
+		return Resolved{}, fmt.Errorf("settings file %s: %w", sharedPath, fs.ErrNotExist)
 	}
 	var warnings []string
 	if shared != nil {
@@ -88,7 +91,7 @@ func Load(opts LoadOptions) (Resolved, error) {
 				return Resolved{}, err
 			}
 		}
-		return Resolved{Values: m.values, Sources: m.sources, Projects: names, Teams: teams, Warnings: warnings}, nil
+		return Resolved{Values: m.values, Sources: m.sources, Projects: names, Teams: teams, Warnings: warnings, File: sharedPath, FileFound: shared != nil}, nil
 	}
 
 	project, ok := projects[opts.Project]
@@ -136,6 +139,7 @@ func Load(opts LoadOptions) (Resolved, error) {
 		Projects: names,
 		Teams:    teams,
 		Warnings: warnings,
+		File:     sharedPath, FileFound: shared != nil,
 	}, nil
 }
 
