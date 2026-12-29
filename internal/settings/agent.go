@@ -15,7 +15,7 @@ const settingSourcesFlag = "--setting-sources"
 
 // CheckAgentCommand enforces D12 on an agent argv: it must name claude or
 // codex, and must not start a session that skips the repo's Agentisan
-// bundle, either with --bare or with a --setting-sources list that leaves out
+// bundle, either with --bare or --safe-mode or with a --setting-sources list that leaves out
 // project. Whether the bundle is installed is checked by Load, which knows
 // the repo.
 func CheckAgentCommand(argv []string) error {
@@ -28,8 +28,8 @@ func CheckAgentCommand(argv []string) error {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
 		switch {
-		case arg == "--bare" || strings.HasPrefix(arg, "--bare="):
-			return fmt.Errorf("%w: --bare skips the repo's Agentisan bundle", ErrBypassesAgentisan)
+		case arg == "--bare" || strings.HasPrefix(arg, "--bare=") || arg == "--safe-mode" || strings.HasPrefix(arg, "--safe-mode="):
+			return fmt.Errorf("%w: %s skips the repo's Agentisan bundle", ErrBypassesAgentisan, arg)
 		case arg == settingSourcesFlag:
 			i++
 			if i >= len(argv) || !includesProject(argv[i]) {

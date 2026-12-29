@@ -84,6 +84,7 @@ var (
 
 // Profile is one project's resolved configuration.
 type Profile struct {
+	Plugin bool // The selected repo uses Agentisan plugins in place of the bundle.
 	// Name is the profile's key under [projects].
 	Name string
 	// Repo is the absolute path of the project's repo, after ~ expansion.

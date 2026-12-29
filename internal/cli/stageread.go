@@ -66,6 +66,10 @@ func newStageReadCmd() *cobra.Command {
 			defer cancel()
 			locate := bundleLocatorFrom(ctx)
 			st, err := bundle.ReadInstalledState(ctx, func(root string) (bundle.Launch, error) { return locate(root, config.Version) }, repo, workDir)
+			if errors.Is(err, bundle.ErrPluginStage) {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "stage unknown")
+				return err //nolint:wrapcheck // trivial write
+			}
 			if err != nil {
 				return fmt.Errorf("stage read: %w", err)
 			}

@@ -128,12 +128,15 @@ func Load(opts LoadOptions) (Resolved, error) {
 	if err != nil {
 		return Resolved{}, err
 	}
-	if err := checkBundle(repo, opts.Stat, m.at("repo")); err != nil {
+	profile := buildProfile(opts.Project, m.values)
+	if err := checkBundle(repo, opts.Stat, m.at("repo")); errors.Is(err, fs.ErrNotExist) {
+		profile.Plugin = true // AskPlugin decides, for what starts workers.
+	} else if err != nil {
 		return Resolved{}, err
 	}
 	return Resolved{
 		Project:  opts.Project,
-		Profile:  buildProfile(opts.Project, m.values),
+		Profile:  profile,
 		Values:   m.values,
 		Sources:  m.sources,
 		Projects: names,

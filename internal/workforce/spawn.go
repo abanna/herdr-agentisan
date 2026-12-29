@@ -731,6 +731,14 @@ func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger
 	if err := checkFamily(typ, c.model, kind); err != nil {
 		return nil, err
 	}
+	if p.Plugin {
+		if err := settings.CheckPlugin(p.Repo, typ, agent.Command...); err != nil {
+			if typ == settings.DebuggerType {
+				err = fmt.Errorf("%w; a debugger loads only the project's settings, so switch the plugin on there", err)
+			}
+			return nil, fmt.Errorf("%w: %w", settings.ErrBypassesAgentisan, err)
+		}
+	}
 	if kind == claudeKind {
 		// A copy: the debugger's launch shares its map across workers.
 		env = maps.Clone(env)

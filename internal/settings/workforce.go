@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -401,4 +404,116 @@ func groupAgent(g map[string]any) (out Agent, provider string, byProvider map[st
 	a, _ := g[agentKey].(map[string]any)
 	provider, _ = a[providerKey].(string)
 	return agentIn(a), provider, providerAgents(a)
+}
+
+// Only reciprocal Git links can extend a project installation to a worktree.
+func linkedTo(repo, main string) bool {
+	git := filepath.Join(repo, ".git")
+	raw, _ := readRegular(git)
+	d, ok := strings.CutPrefix(strings.TrimSuffix(string(raw), "\n"), "gitdir: ")
+	if !ok || !filepath.IsAbs(main) || filepath.Clean(d) != d || filepath.Dir(d) != filepath.Join(main, ".git", "worktrees") {
+		return false
+	}
+	back, _ := readRegular(filepath.Join(d, "gitdir"))
+	return strings.TrimSuffix(string(back), "\n") == git
+}
+
+// AskPlugin refuses a profile whose repo has neither the bundle nor the plugin.
+// Only config resolve, worker spawn and team up ask a provider.
+func (p Profile) AskPlugin() error {
+	if !p.Plugin {
+		return nil
+	}
+	if why := CheckPlugin(p.Repo, ""); why != nil {
+		return fmt.Errorf("%w: no %s in %s, and %w", ErrBypassesAgentisan, BundleMarker, p.Repo, why)
+	}
+	return nil
+}
+
+// codexPluginFlag switches the plugin on for one codex invocation.
+const codexPluginFlag = "plugins.agentisan@personal.enabled=true"
+
+// codexArgs reports whether args are -c codexPluginFlag once, with at most
+// --no-daemon and --sandbox, in any order and nothing else. The sandbox is
+// typ's own; a type without one takes either the workforce uses.
+func codexArgs(typ string, args []string) bool {
+	modes := []string{SandboxFor(typ)}
+	if modes[0] == "" {
+		modes = []string{SandboxReadOnly, SandboxFullAccess}
+	}
+	daemon, sandbox := reviewCommand[1], reviewCommand[2]
+	left := map[string]int{"-c": 1, daemon: 1, sandbox: 1}
+	for i := 0; i < len(args); i++ {
+		opt := args[i]
+		if left[opt]--; left[opt] < 0 {
+			return false
+		}
+		if opt != daemon {
+			if i++; i == len(args) || opt == "-c" && args[i] != codexPluginFlag || opt == sandbox && !slices.Contains(modes, args[i]) {
+				return false
+			}
+		}
+	}
+	return left["-c"] == 0
+}
+
+// CheckPlugin verifies the effective provider listing in the worker's directory.
+func CheckPlugin(repo, typ string, argv ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var list struct {
+		Installed []struct {
+			ID, PluginID, Scope, ProjectPath string
+			Installed, Enabled               bool
+			Errors, ErrorDetails             []json.RawMessage
+		}
+	}
+	var dst any = &list.Installed
+	name, args := routing.Claude, []string{}
+	if executable(argv) == routing.Codex {
+		if argv[0] != routing.Codex || !codexArgs(typ, argv[1:]) {
+			return fmt.Errorf("codex requires -c %s with only --no-daemon and the worker's sandbox", codexPluginFlag)
+		}
+		name, args, dst = routing.Codex, []string{"-c", codexPluginFlag}, &list
+	} else {
+		// Claude takes these before "plugin"; after it they are unknown.
+		for i, arg := range argv {
+			if flag, _, joined := strings.Cut(arg, "="); flag == settingSourcesFlag || flag == "--settings" {
+				if !joined && i+1 < len(argv) {
+					arg += "=" + argv[i+1]
+				}
+				args = append(args, arg)
+			}
+		}
+	}
+	// claude and codex record a project by its real directory.
+	if real, err := filepath.EvalSymlinks(repo); err == nil {
+		repo = real
+	}
+	cmd := exec.CommandContext(ctx, name, append(args, "plugin", "list", "--json")...)
+	cmd.Dir, cmd.WaitDelay = repo, 250*time.Millisecond
+	killGroup(cmd)
+	raw, err := cmd.Output()
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("%s plugin list timed out: %w", name, ctx.Err())
+	case err != nil:
+		return fmt.Errorf("%s plugin list failed: %w", name, err)
+	case json.Unmarshal(raw, dst) != nil:
+		return fmt.Errorf("%s plugin list returned invalid JSON", name)
+	}
+	for _, r := range list.Installed {
+		user := r.Scope == "user" && r.ProjectPath == ""
+		local := (r.Scope == "local" || r.Scope == "project") && (r.ProjectPath == repo || linkedTo(repo, r.ProjectPath))
+		switch {
+		case name == routing.Codex && (r.PluginID != "agentisan@personal" || !r.Installed), name == routing.Claude && (r.ID != "agentisan-skills@nerds-run" || !user && !local):
+			continue
+		case len(r.Errors)+len(r.ErrorDetails) > 0:
+			return fmt.Errorf("%s reports Agentisan load errors", name)
+		case !r.Enabled:
+			return fmt.Errorf("%s: Agentisan is not enabled here", name)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s: Agentisan is not installed here", name)
 }
