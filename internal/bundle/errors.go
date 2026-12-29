@@ -20,7 +20,7 @@ var (
 	// the server would not start or died before its handshake, an
 	// incompatible version, or an operation it does not have.
 	ErrUnavailable = errors.New("the agentisan bundle is unavailable")
-	// ErrPluginStage means the plugin is enabled but stage reads await its MCP launcher.
+	// ErrPluginStage means the plugin is enabled but claude names no one install directory for it.
 	ErrPluginStage = errors.New("plugin stage unknown")
 	// ErrVersion means the server's handshake is not the pinned one:
 	// another protocol, name or bundle version below 0.19.0, or no tools.

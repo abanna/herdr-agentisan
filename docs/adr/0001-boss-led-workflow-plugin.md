@@ -232,7 +232,7 @@ Each group's slot cap in the profile bounds machine load. The boss scales freely
 
 ### D12. Agentisan runs every workflow, and tdaddy is required in Go projects
 
-Every session the daemon launches, boss or worker, starts through Agentisan with its workflow skills loaded. A profile whose agent command bypasses Agentisan fails `config resolve`.
+Every session the daemon launches, boss or worker, starts in a repo where Agentisan is installed: the repo carries the bundle (`.claude/version.txt`), or `claude plugin list --json` run there shows the Agentisan plugin installed, enabled and free of load errors. `config resolve`, `worker spawn` and `team up` refuse a repo with neither, and a profile whose agent command bypasses Agentisan. The check proves the installation, not that a session loaded a skill.
 
 Agentisan enforces tdaddy in Go projects through its project rules. The daemon double-checks at spawn time: in a repo with a `go.mod`, `team up` and `worker spawn` refuse to launch unless tdaddy is configured, and the error explains how to configure it.
 

@@ -424,7 +424,7 @@ func (p Profile) AskPlugin() error {
 	if !p.Plugin {
 		return nil
 	}
-	if why := CheckPlugin(p.Repo, ""); why != nil {
+	if why := CheckPlugin(p.Repo, "", nil); why != nil {
 		return fmt.Errorf("%w: no %s in %s, and %w", ErrBypassesAgentisan, BundleMarker, p.Repo, why)
 	}
 	return nil
@@ -458,13 +458,15 @@ func codexArgs(typ string, args []string) bool {
 }
 
 // CheckPlugin verifies the effective provider listing in the worker's directory.
-func CheckPlugin(repo, typ string, argv ...string) error {
+// A non-nil root gets the install directory, if the accepted rows name one absolute one.
+func CheckPlugin(repo, typ string, root *string, argv ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var list struct {
 		Installed []struct {
 			ID, PluginID, Scope, ProjectPath string
 			Installed, Enabled               bool
+			InstallPath                      string
 			Errors, ErrorDetails             []json.RawMessage
 		}
 	}
@@ -502,16 +504,25 @@ func CheckPlugin(repo, typ string, argv ...string) error {
 	case json.Unmarshal(raw, dst) != nil:
 		return fmt.Errorf("%s plugin list returned invalid JSON", name)
 	}
+	var roots []string
 	for _, r := range list.Installed {
 		user := r.Scope == "user" && r.ProjectPath == ""
 		local := (r.Scope == "local" || r.Scope == "project") && (r.ProjectPath == repo || linkedTo(repo, r.ProjectPath))
 		switch {
 		case name == routing.Codex && (r.PluginID != "agentisan@personal" || !r.Installed), name == routing.Claude && (r.ID != "agentisan-skills@nerds-run" || !user && !local):
 			continue
+		case roots != nil && (!r.Enabled || len(r.Errors)+len(r.ErrorDetails) > 0):
+			continue // the first row for this repo decides; a later bad one adds no directory
 		case len(r.Errors)+len(r.ErrorDetails) > 0:
 			return fmt.Errorf("%s reports Agentisan load errors", name)
 		case !r.Enabled:
 			return fmt.Errorf("%s: Agentisan is not enabled here", name)
+		}
+		roots = append(roots, r.InstallPath)
+	}
+	if roots != nil {
+		if root != nil && len(slices.Compact(roots)) == 1 && filepath.IsAbs(roots[0]) {
+			*root = roots[0]
 		}
 		return nil
 	}
