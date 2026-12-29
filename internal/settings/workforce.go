@@ -490,7 +490,7 @@ func CheckPlugin(repo, typ string, argv ...string) error {
 	if real, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = real
 	}
-	cmd := exec.CommandContext(ctx, name, append(args, "plugin", "list", "--json")...)
+	cmd := exec.CommandContext(ctx, name, append(args, "plugin", "list", "--json")...) // #nosec G204 -- claude or codex, with the user's own flags
 	cmd.Dir, cmd.WaitDelay = repo, 250*time.Millisecond
 	killGroup(cmd)
 	raw, err := cmd.Output()
