@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abanna/herdr-agentisan/internal/bundle"
+	"github.com/abanna/herdr-agentisan/internal/bundle/bundletest"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/testtmp"
 )
@@ -47,6 +48,19 @@ printf '%s\n' "$LIST"
 	assert.Equal(t, "stage unknown\n", out)
 	_, err = runBundle(t.Context(), "stage", "read", "--repo", repo, "--work-dir", t.TempDir())
 	assert.ErrorIs(t, err, bundle.ErrRefused)
+
+	// With the install directory in the listing, the plugin's server is started
+	// and the real stage is read. The stand-in uv records what it was given.
+	root, seen := filepath.Join(t.TempDir(), "0.37.1"), filepath.Join(t.TempDir(), "argv")
+	uv := fmt.Sprintf("#!/bin/sh\nprintf '%%s ' \"$@\" >%q\n%s=ok %s=verify exec %q\n", seen, bundletest.ModeEnv, bundletest.StageEnv, os.Args[0])
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "uv"), []byte(uv), 0o700))
+	t.Setenv("LIST", fmt.Sprintf(`[{"id":"agentisan-skills@nerds-run","scope":"user","enabled":true,"installPath":%q}]`, root))
+	out, err = runBundle(t.Context(), args...)
+	require.NoError(t, err)
+	assert.Contains(t, out, "stage verify · ")
+	argv, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	assert.Contains(t, string(argv), "--with-editable "+filepath.Join(root, "scripts")+" -- python -IB -m agentisan.mcp.server")
 	t.Setenv("LIST", "[]")
 	_, err = runBundle(t.Context(), args...)
 	assert.ErrorIs(t, err, bundle.ErrUnavailable)

@@ -43,7 +43,7 @@ repo and `~/.agents/skills` yourself. Back up local edits outside
 Before assigning work, read the project row's `next` even on `fine`.
 Tell the user the task's tracker, whether the coding skill can read that issue, whether
 it accepts the exact test command, and the heavy job's own memory cap.
-In a trusted project, if the installed bundle offers `workflow.probe`,
+In a trusted project, if the installed bundle or plugin offers `workflow.probe`,
 ask it once at the project root through its MCP server. Supply `tracker`
 only when the task names it. Give the result and next step separately
 for the tracker mapping and Basic's test command form. A mapping cannot
@@ -284,8 +284,9 @@ change nothing. Run them again freely. For `board read` and `board wait --skip`,
   `worker spawn` refuse unless `tdaddy` is on the daemon's PATH and the repo's Taskfile has
   `tdaddy:index` and `tdaddy:impact` tasks. Pass the error's instructions to
   the user. Do not work around it.
-- **Agentisan.** Every session the daemon launches runs under Agentisan. A
-  profile whose agent command bypasses Agentisan fails before any spawn.
+- **Agentisan.** Every session the daemon launches runs in a repo with the
+  Agentisan bundle or the Agentisan plugin. A repo with neither, or a profile
+  whose agent command bypasses Agentisan, fails before any spawn.
 
 ## Message a worker or a boss
 

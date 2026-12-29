@@ -744,7 +744,7 @@ func plan(p *settings.Profile, typ string, c choice, ids []string, dbg *debugger
 		return nil, err
 	}
 	if p.Plugin {
-		if err := settings.CheckPlugin(p.Repo, typ, agent.Command...); err != nil {
+		if err := settings.CheckPlugin(p.Repo, typ, nil, agent.Command...); err != nil {
 			if typ == settings.DebuggerType {
 				err = fmt.Errorf("%w; a debugger loads only the project's settings, so switch the plugin on there", err)
 			}

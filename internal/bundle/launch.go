@@ -29,11 +29,17 @@ func Locate(repo, clientVersion string) (Launch, error) {
 	if !filepath.IsAbs(repo) {
 		return Launch{}, fmt.Errorf("%w: the repo %q is not an absolute path", ErrRefused, repo)
 	}
+	root, scripts, isolate := "", filepath.Join(repo, ".claude", "scripts"), "-I"
 	for _, rel := range []string{settings.BundleMarker, serverFile} {
 		path := filepath.Join(repo, filepath.FromSlash(rel))
 		info, err := os.Stat(path)
-		if rel == settings.BundleMarker && errors.Is(err, os.ErrNotExist) && settings.CheckPlugin(repo, "") == nil {
-			return Launch{}, ErrPluginStage
+		if rel == settings.BundleMarker && errors.Is(err, os.ErrNotExist) && settings.CheckPlugin(repo, "", &root) == nil {
+			if root == "" {
+				return Launch{}, ErrPluginStage
+			}
+			// -B: python writes no bytecode into the folder claude installed.
+			scripts, isolate = filepath.Join(root, "scripts"), "-IB"
+			break
 		}
 		if err != nil {
 			return Launch{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -66,8 +72,8 @@ func Locate(repo, clientVersion string) (Launch, error) {
 	return Launch{
 		Argv: []string{
 			uv, "--directory", repo, "--no-config", "run", "--no-project", "--isolated", "--no-env-file",
-			"--with-editable", filepath.Join(repo, ".claude", "scripts"),
-			"--", "python", "-I", "-m", "agentisan.mcp.server",
+			"--with-editable", scripts,
+			"--", "python", isolate, "-m", "agentisan.mcp.server",
 		},
 		Dir:           repo,
 		Env:           slices.DeleteFunc(os.Environ(), dropLaunchEnv),

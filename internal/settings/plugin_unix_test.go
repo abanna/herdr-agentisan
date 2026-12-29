@@ -26,7 +26,7 @@ func TestCheckPluginSymlinkedRepo(t *testing.T) {
 	require.NoError(t, os.Symlink(repo, link))
 	pluginCLI(t, repo)
 	t.Setenv("REPLY", fmt.Sprintf(`[{"id":"agentisan-skills@nerds-run","scope":"local","projectPath":%q,"enabled":true}]`, repo))
-	assert.NoError(t, settings.CheckPlugin(link, ""))
+	assert.NoError(t, settings.CheckPlugin(link, "", nil))
 }
 
 // The real CLIs start processes of their own, which hold stdout: the time
@@ -37,7 +37,7 @@ func TestCheckPluginTimeoutKillsChildren(t *testing.T) {
 	t.Setenv("PATH", bin)
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n/bin/sleep 30 &\necho $! >"+pid+"\nwait\n"), 0o700))
 	start := time.Now()
-	require.ErrorContains(t, settings.CheckPlugin(repo, ""), "timed out")
+	require.ErrorContains(t, settings.CheckPlugin(repo, "", nil), "timed out")
 	assert.Less(t, time.Since(start), 10*time.Second)
 	raw, err := os.ReadFile(pid)
 	require.NoError(t, err)

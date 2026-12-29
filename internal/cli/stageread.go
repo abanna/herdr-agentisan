@@ -49,7 +49,7 @@ func newStageReadCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "read",
 		Short: "Print a worktree's workflow stage, ticket and update time, read through the bundle's MCP server",
-		Long: "Starts the Agentisan bundle installed in --repo (the project's main checkout)\n" +
+		Long: "Starts the Agentisan bundle of --repo (the main checkout), or its Claude plugin,\n" +
 			"as an MCP server over stdio, asks it for the workflow state of --work-dir\n" +
 			"(convergence.read_state) and stops it (NERD-5790). One --timeout bounds the\n" +
 			"start-up, the handshake and the read; when it ends the server's process group\n" +
