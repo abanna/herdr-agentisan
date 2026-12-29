@@ -165,7 +165,10 @@ func TestCheckProjectNamesCodexFolderTrustStep(t *testing.T) {
 	assert.Contains(t, rows[0].Next, "Codex asks once per folder whether to trust it. "+
 		"Before the first Codex worker starts, the user runs codex --no-daemon once in a herdr pane in the project's repo and answers the prompt.")
 	assert.Equal(t, []workforce.CheckRow{
-		{Check: "boss", State: "fine", Detail: "ha-boss is on pane " + f.boss + " in workspace " + f.ws + ", tab ha-boss running claude"},
+		{
+			Check: "boss", State: "fine", Detail: "ha-boss is on pane " + f.boss + " in workspace " + f.ws + ", tab ha-boss running claude",
+			Next: "Before team up, opening the dashboard or the first boss shift, set the name once by hand even if it already matches. " + findWorkspace,
+		},
 		{
 			Check: "delivery", State: "unknown", Detail: "No matching daemon route. Validate settings and restart after edits.",
 			Impact: "Messages may be held or typed into a form", Next: "herdr plugin action invoke nerdsrun.agentisan.daemon-restart",
@@ -178,6 +181,20 @@ func TestCheckProjectNamesCodexFolderTrustStep(t *testing.T) {
 	}, rows[1:])
 }
 
+const findWorkspace = "First find your team's workspace with herdr workspace list, then run herdr workspace rename <workspace> herdr-agentisan"
+
+func TestCheckDuplicateWorkspaceLabels(t *testing.T) {
+	t.Parallel()
+	f, _ := checkFixture(t)
+	f.h.addWorkspace("herdr-agentisan")
+	row := checkRows(t, f)[1]
+	assert.Equal(t, "fine", row.State)
+	assert.Contains(t, row.Detail, "in workspace "+f.ws+",")
+	assert.Contains(t, row.Next, "Several workspaces")
+	assert.Contains(t, row.Next, "first in sidebar order")
+	assert.NotContains(t, row.Next, "rename")
+}
+
 func TestCheckRemindsNothingWithoutARepo(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, strings.Replace(teamConfig, "REPO", "/nonexistent-364", 1))
@@ -188,6 +205,9 @@ func TestCheckNeverPicksAPaneToRename(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, state, hint string }{
 		{"workspace", "missing", "No workspace"},
+		{"workspace worker", "missing", "belongs to worker ha-coder-7"},
+		{"workspace unnamed", "missing", "No workspace"},
+		{"workspace unverified", "unknown", "may belong to a worker"},
 		{"tab 1", "missing", "No tab"},
 		{"unnamed", "missing", "herdr agent rename"},
 		{"worker", "missing", "worker"},
@@ -198,16 +218,17 @@ func TestCheckNeverPicksAPaneToRename(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f, _ := checkFixture(t)
-			switch tc.name {
-			case "workspace":
+			if strings.HasPrefix(tc.name, "workspace") {
 				f.h.workspaces[0].label = "elsewhere"
+			}
+			switch tc.name {
 			case "tab 1":
 				f.h.tabs[0].label = "1"
-			case "unnamed":
+			case "unnamed", "workspace unnamed":
 				f.h.setPane(f.boss, func(p *fakePane) { p.name = "" })
-			case "worker":
+			case "worker", "workspace worker":
 				f.bindRow(t, "ha-coder-7", "coder", f.boss)
-			case "unverified":
+			case "unverified", "workspace unverified":
 				f.svc.MaybeWorker = func(string) bool { return true }
 			case "no agent":
 				f.h.setPane(f.boss, func(p *fakePane) { p.agent = "" })
@@ -219,8 +240,23 @@ func TestCheckNeverPicksAPaneToRename(t *testing.T) {
 			assert.Equal(t, tc.state, row.State)
 			assert.Contains(t, row.Detail+row.Next, tc.hint)
 			assert.NotContains(t, row.Next, "rename "+f.boss+" ha-boss")
+			if strings.HasPrefix(tc.name, "workspace") {
+				assert.Contains(t, row.Detail, "No workspace labelled herdr-agentisan")
+				assert.Contains(t, row.Next, findWorkspace)
+				assert.NotContains(t, row.Next, "herdr workspace rename "+f.ws)
+				assert.NotContains(t, row.Next, "\n")
+				assert.Equal(t, []string{"pane.list", "workspace.list", "tab.list", "agent.list"}, f.h.methods())
+				if tc.name == "workspace" || tc.name == "workspace worker" {
+					assert.Contains(t, row.Detail, "ha-boss is on pane "+f.boss+" in workspace "+f.ws+", tab ha-boss")
+				}
+				if tc.state == "missing" {
+					assert.Contains(t, row.Next, "boss tab ha-boss")
+					assert.Contains(t, row.Next, "herdr pane list")
+					assert.Contains(t, row.Next, "herdr agent rename <verified ID> ha-boss")
+				}
+			}
 			switch tc.name {
-			case "worker":
+			case "worker", "workspace worker":
 				assert.Contains(t, row.Next, "herdr agent rename "+f.boss+" ha-coder-7")
 				assert.NotContains(t, row.Next, "unused name")
 				assert.Contains(t, row.Detail, "ha-coder-7")
@@ -236,7 +272,7 @@ func TestCheckNeverPicksAPaneToRename(t *testing.T) {
 			case "unnamed":
 				assert.Contains(t, row.Detail, "No eligible pane")
 				assert.Contains(t, row.Next, "herdr pane list")
-			case "unverified":
+			case "unverified", "workspace unverified":
 				assert.NotContains(t, row.Next, "agent rename")
 			}
 			assert.Equal(t, "missing", rows[4].State, "independent file checks still run")

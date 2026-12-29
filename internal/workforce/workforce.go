@@ -661,6 +661,13 @@ func (s *Service) Check(ctx context.Context, project string) ([]CheckRow, error)
 	return rows, nil
 }
 
+const renameWorkspace = "First find your team's workspace with herdr workspace list, then run herdr workspace rename <workspace> "
+
+// MissingLabel explains how to restore an exact match.
+func MissingLabel(project string) string {
+	return "No workspace labelled " + project + ". " + renameWorkspace + project
+}
+
 func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) string {
 	boss := tabsOf(t).BossTab()
 	r.Next = "Restore access to herdr and worker state, then run herdr-agentisan team status"
@@ -670,11 +677,12 @@ func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) s
 		r.Detail = err.Error()
 		return ""
 	}
-	ws, _ := tabsOf(t).Workspace(l.Workspaces)
+	ws, ignored := tabsOf(t).Workspace(l.Workspaces)
 	r.State, r.Detail = missing, "No eligible pane named "+boss+" in tab "+boss
 	r.Next = "Run herdr pane list. Verify the boss's own pane ID, then run herdr agent rename <verified ID> " + boss
 	if ws == "" {
-		r.Detail, r.Next = "No workspace labelled "+t.Project, "Label the workspace "+t.Project+" and the boss tab "+boss+". "+r.Next
+		r.Detail = "No workspace labelled " + t.Project
+		r.Next = renameWorkspace + t.Project + ". Label the boss tab " + boss + ". " + r.Next
 	} else if !slices.ContainsFunc(l.Tabs, func(tab herdr.TabInfo) bool { return tab.WorkspaceID == ws && tab.Label == boss }) {
 		r.Detail, r.Next = "No tab labelled "+boss+" in "+t.Project, "Label the boss tab "+boss+". "+r.Next
 	}
@@ -689,6 +697,10 @@ func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) s
 		case !ok || s.MaybeWorker != nil && s.MaybeWorker(a.PaneID):
 			r.Next = "Verify the worker binding with herdr-agentisan team status before renaming any pane"
 			r.State, r.Detail = unknown, "Pane "+a.PaneID+" could not be verified and may belong to a worker"
+			if ws == "" {
+				r.Detail += ". No workspace labelled " + t.Project
+				r.Next += ". " + renameWorkspace + t.Project
+			}
 		case id != "":
 			r.Detail += ". " + holder + " belongs to worker " + id
 			r.Next = "Verify the worker with herdr-agentisan team status. Only if the binding is confirmed, run herdr agent rename " + a.PaneID + " " + id + ". " + r.Next
@@ -700,6 +712,10 @@ func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) s
 			r.Detail, r.Next = holder+" but no agent was detected", "Start the boss agent in its verified pane"
 		default:
 			*r = CheckRow{Check: "boss", State: fine, Detail: holder + " running " + p.Agent}
+			r.Next = "Before team up, opening the dashboard or the first boss shift, set the name once by hand even if it already matches. " + renameWorkspace + t.Project
+			if len(ignored) != 0 {
+				r.Next = "Several workspaces have this label. Only the first in sidebar order counts. Verify which one belongs to your team."
+			}
 			return p.Agent
 		}
 		break
