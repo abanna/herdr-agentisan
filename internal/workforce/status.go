@@ -16,6 +16,7 @@ import (
 // StatusRequest is team status.
 type StatusRequest struct {
 	Selector
+	Prove MessageCaller `json:"-"`
 }
 
 // Member is one pane of a team: a worker, or one of the boss's panes.
@@ -127,6 +128,20 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 		return StatusResult{}, err
 	}
 	t, err := selectTeam(req.Selector, teams, l)
+	rs := make(team.Resolvers, len(teams))
+	for i, cfg := range teams {
+		rs[i] = tabsOf(cfg)
+	}
+	var missing string
+	if lost := rs.MissingLabels(l.Layout); len(lost) != 0 && req.Prove != nil {
+		if pane, proofErr := req.Prove(l.Panes); proofErr == nil && pane != "" {
+			p, _ := l.pane(pane)
+			missing = lost[p.TabID]
+		}
+	}
+	if errors.Is(err, ErrBadRequest) && missing != "" {
+		return StatusResult{}, fmt.Errorf("%w. %s", err, MissingLabel(missing))
+	}
 	if err != nil {
 		return StatusResult{}, err
 	}
@@ -145,6 +160,9 @@ func (s *Service) Status(ctx context.Context, req StatusRequest) (StatusResult, 
 	}
 	out := StatusResult{Project: t.Project, Layout: t.Layout, Workspaces: slices.Clone(pr.Workspaces), Groups: []GroupStatus{}, Boss: []Member{}, Unbound: unbound(t.Project, l, rows), Warnings: s.bossUnnamed(ctx, t, pr)}
 	out.Warnings = append(out.Warnings, l.workerNameWarnings(rows, t.Project, nil)...)
+	if missing == t.Project {
+		out.Warnings = append(out.Warnings, MissingLabel(missing))
+	}
 	if out.Workspaces == nil {
 		out.Workspaces = []string{}
 	}

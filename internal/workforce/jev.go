@@ -22,6 +22,8 @@ type keyError struct{ error }
 
 func (keyError) Is(target error) bool { return target == routing.ErrJevKey }
 
+const jevDeliveryUnknown = "Jev request attempted, delivery unknown"
+
 // askJev applies the answer or fallback and reports the request's status.
 // An empty status means no request went out, even if Ask tried to read a key.
 func (s *Service) askJev(ctx context.Context, p *settings.Profile, policy routing.Policy, d routing.Decision, task *routing.Task) (routing.Decision, string) {
@@ -36,7 +38,7 @@ func (s *Service) askJev(ctx context.Context, p *settings.Profile, policy routin
 	ans, err := s.Jev.Ask(ctx, envFile, body, policy.JevTimeout())
 	switch {
 	case errors.Is(err, jev.ErrCall):
-		return policy.ApplyJev(d, "", nil, err), "Jev request attempted, delivery unknown"
+		return policy.ApplyJev(d, "", nil, err), jevDeliveryUnknown
 	case errors.Is(err, jev.ErrNoKey):
 		return policy.ApplyJev(d, "", nil, keyError{err}), ""
 	}
