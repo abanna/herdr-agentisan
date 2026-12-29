@@ -47,6 +47,27 @@ type Tabs struct {
 // BossTab is the label of the boss's tab.
 func (t Tabs) BossTab() string { return t.Short + "-" + BossGroup }
 
+// MissingLabels maps each unique displaced boss tab to its missing
+// project for diagnostics only. Never suggest renaming another team's workspace.
+func (rs Resolvers) MissingLabels(l Layout) map[string]string {
+	byName := map[string][]herdr.TabInfo{}
+	for _, tab := range l.Tabs {
+		byName[tab.Label] = append(byName[tab.Label], tab)
+	}
+	lost := map[string]string{}
+	for _, t := range rs {
+		tabs := byName[t.BossTab()]
+		if id, _ := t.Workspace(l.Workspaces); id != "" || len(tabs) != 1 || tabs[0].TabID == "" {
+			continue
+		}
+		i := slices.IndexFunc(l.Workspaces, func(w herdr.WorkspaceInfo) bool { return w.WorkspaceID != "" && w.WorkspaceID == tabs[0].WorkspaceID })
+		if i >= 0 && !slices.ContainsFunc(rs, func(r Tabs) bool { return r.Project == l.Workspaces[i].Label }) {
+			lost[tabs[0].TabID] = t.Project
+		}
+	}
+	return lost
+}
+
 // DashboardLabel is the label team up gives a team's dashboard pane. A
 // worker's tab label ends in -<n>, so it is never one.
 func DashboardLabel(short string) string { return short + "-dashboard" }

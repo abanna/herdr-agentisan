@@ -20,8 +20,13 @@ herdr runs the plugin from `herdr-plugin.toml`; see
    Check every `missing` and `unknown` row. A `fine` row has an empty `impact`.
    The command changes nothing and starts no workers.
 2. In `herdr-agentisan.toml`, give `[projects.P]` an absolute `repo` path and a
-   unique `short` code. Label the workspace P and both the boss tab and the
-   boss agent `<short>-boss`. Verify the pane before giving it the name.
+   unique `short` code. Use `herdr workspace list` and `herdr tab list` to
+   verify the team's workspace and boss tab. Before `team up`, opening the
+   dashboard or the first boss shift, set the workspace name once by hand
+   with `herdr workspace rename <workspace> P`, even if it already shows P.
+   Replace `<workspace>` with the verified ID. Leave other teams' names alone.
+   Label both the boss tab and the boss agent `<short>-boss`. Verify the
+   pane before giving it the name.
 3. Typed mail can answer an open form. For a Claude boss set
    `delivery = "board"` under `[projects.P.notices]`. Validate the file with
    `herdr-agentisan config resolve --config-dir DIR --project P`, run herdr's
@@ -827,6 +832,15 @@ name. The boss's tab is `<short>-boss`, and each worker gets a tab like
 `herdr-agentisan.toml`. The workspace's `$team` counts workers. The daemon
 reads the teams at startup, so run the `daemon-restart` action after adding
 one. See ADR-001 A19.
+
+An automatic name can follow the dashboard's folder when the original
+boss pane closes. If the team disappears, check `herdr workspace list`
+and `herdr tab list` for the team's `<short>-boss` tab. If no workspace
+has the project name, restore it on the verified workspace with
+`herdr workspace rename <workspace> P`, replacing P with the project name.
+Wait one poll (normally three seconds) and retry `board read`. If several
+workspaces show P, only the first in sidebar order counts. Check which
+belongs to the team before changing anything.
 
 The old `◆ <group>` workspaces are ordinary workspaces outside every team
 (NERD-5670). They get no `$team` token, team snapshot, or focused team

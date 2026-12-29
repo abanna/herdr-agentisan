@@ -17,8 +17,18 @@ allowed-tools: Bash
 Start a new team with `herdr-agentisan team check --project P`, using its
 project name for P. Read all five rows even on exit 0. Follow `next` for a
 `missing` prerequisite and verify anything `unknown`. The check only reports.
-Confirm the workspace, boss tab and agent name before any rename. Check the
-running route before starting workers. Typed mail can answer an open form.
+Confirm the workspace, boss tab and agent name before any rename. Have the
+owner find the team's workspace with `herdr workspace list` and verify the
+`<short>-boss` tab with `herdr tab list`. Before `team up`, opening the
+dashboard or the first boss shift, the owner sets the name once by hand
+with `herdr workspace rename <workspace> P`, using the verified workspace
+ID even if the name already matches. An automatic name can change to the
+dashboard's folder when the old boss pane closes. If P disappears, repeat
+the check and rename, wait one poll and retry `board read`. If several
+workspaces show P, only the first in sidebar order counts. Never guess
+which one to rename.
+
+Check the running route before starting workers. Typed mail can answer an open form.
 For Claude, set `delivery = "board"` under `[projects.P.notices]`, validate
 with `herdr-agentisan config resolve --config-dir DIR --project P` and run
 herdr's `daemon-restart` action after changes. Check again and follow the

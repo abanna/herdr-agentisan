@@ -281,6 +281,7 @@ func (o Options) pushTeam(ctx context.Context, c herdr.Client, st *store.Store, 
 		}
 	}
 	m := team.Build(l, tp.cfg, rows)
+	m.MissingLabels = tp.cfg.MissingLabels(l)
 	m.WorkerRowsUnread = rowsErr != nil
 	m.MaybeWorker = tp.bind.unverified
 	now := o.Now()

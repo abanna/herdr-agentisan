@@ -176,6 +176,7 @@ func workforceOps(svc *workforce.Service, ready *atomic.Bool, queued func(contex
 			if err := decodeArgs(args, &req); err != nil {
 				return nil, err
 			}
+			req.Prove = messageCaller(ctx, svc.Herdr)
 			return svc.Status(ctx, req)
 		}},
 		OpWorkerCtx: {code: workforceCode, run: func(ctx context.Context, args json.RawMessage) (any, error) {

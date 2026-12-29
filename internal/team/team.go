@@ -55,6 +55,8 @@ type Model struct {
 	WorkerRowsUnread bool
 	// MaybeWorker holds the ids of the panes that may be a live worker's (#370).
 	MaybeWorker map[string]bool
+
+	MissingLabels map[string]string // diagnostic only, by boss tab ID
 }
 
 // Project is one configured project's team.

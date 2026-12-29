@@ -563,6 +563,12 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 		if failed != nil {
 			return boardCaller{}, failed
 		}
+		if len(m.MissingLabels) > 0 {
+			callers := slices.DeleteFunc(slices.Clone(panes), func(p herdr.PaneInfo) bool { return !probe(p.PaneID).in })
+			if failed == nil && len(callers) == 1 && m.MissingLabels[callers[0].TabID] != "" {
+				return boardCaller{}, fmt.Errorf("%w: %s", ErrNotAllowed, workforce.MissingLabel(m.MissingLabels[callers[0].TabID]))
+			}
+		}
 		return boardCaller{}, fmt.Errorf("%w: the caller runs in no team's boss place, nor in the dashboard in a boss's place or tab", ErrNotAllowed)
 	}
 }
