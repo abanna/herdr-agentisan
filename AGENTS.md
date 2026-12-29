@@ -164,52 +164,28 @@ exercise the exported surface an agent would actually call.
 
 ## Test impact (tdaddy)
 
-`tdaddy` maps a change to the tests that actually exercise it, across package
-boundaries a hand-picked `go test ./thatpackage/` would miss.
+Use tdaddy to find possible callers and tests across packages. Confirm
+the links with gopls against your current edits. Keep edit hooks off.
 
-```bash
-task tdaddy:index     # rebuild the graph (purges first, deliberately)
-task tdaddy:impact    # what your working-tree changes affect
-```
-
-**Run it on demand, not on every edit — and do not add a PostToolUse hook.**
-Measured in this repo: one impact query takes ~12s, while the entire test
-suite (84 tests) runs in ~0.7s (~2.2s with `-race`). Asking which tests to
-run costs about 15x more than running all of them, so an edit-loop hook is
-pure tax here. The hooks tdaddy can install (`tdaddy hook claude|codex
-install`) were tried and deliberately removed.
-
-Selectivity is weak on widely imported files: `config.go` flags 41 of 84
-tests (~49%), which does not narrow much. Leaf files narrow better
-(`coverage.go` -> 23 of 84, ~27%; `parity.go` -> 25 of 84, ~30%). These
-counts will keep moving as the suite grows; re-measure with `tdaddy impact
---files <path> --max-tests 0` rather than trusting the numbers here
-indefinitely.
-
-tdaddy earns its keep on repositories whose suites take minutes; its cost is
-roughly constant (BadgerDB open dominates), so the ratio is what decides. Use
-it here for the occasional "what does this actually touch?" question --
-especially the cross-package answer -- and run `task check` for everything else.
+1. Run `task tdaddy:index` when setting up each checkout, after a graph
+   schema change or when the graph is stale.
+2. Before changing a function, run `tdaddy callers <id>` and
+   `tdaddy callees <id>`. Use the fully qualified function name as the ID.
+3. Before committing, run `task tdaddy:impact`. After committing, run
+   `tdaddy impact --diff=<base>...HEAD --max-tests 0` with your base ref
+   to check only committed changes.
+4. Keep stderr and the full report. Check graph freshness, the verdict
+   and its reasons. Run the full suite on escalation or exit code 3.
+5. By default, impact lists at most 50 test names. Both commands in step 3
+   remove that limit. Verify the names with `go test -list .` in each
+   affected package. Check separately for tests that read Markdown,
+   golden files or other inputs at runtime.
 
 **Its answer is advisory, never the gate.** `task check` is the gate,
 whatever tdaddy says a change affects. Having tdaddy set up is not optional,
 though: ADR-001 D12 and I8 require it for every worker in a Go repo, and
 `internal/preflight` checks it (`tdaddy --version` runs from the daemon's
 PATH, and the Taskfile has `tdaddy:index` and `tdaddy:impact`).
-
-Three traps, all encoded as comments in `Taskfile.yml`:
-
-1. **Purge before reindexing.** An incremental index on an existing store
-   roughly doubles it, and a bloated store has been observed to *shift* risk
-   scores — it answers wrong, not slowly. `tdaddy:index` passes `--force`.
-2. **Never pipe `tdaddy impact` through `tail`.** The staleness warning is in
-   the header and the risk score is in the footer; `| tail -N` drops the one
-   line that says whether the number can be trusted.
-3. **`--max-tests` defaults to 50 and truncates** with only a trailing note.
-   `tdaddy:impact` passes `--max-tests 0`.
-
-`.tdad/` is gitignored (~100MB BadgerDB). If tdaddy hangs on exit it can orphan
-`.tdad/data/LOCK`; check `pgrep tdaddy` and remove the lock before retrying.
 
 ## Rules
 
