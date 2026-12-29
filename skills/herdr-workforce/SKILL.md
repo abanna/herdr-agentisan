@@ -187,7 +187,7 @@ shell's command-not-found error is not such an object.
 | Result | Meaning | What you do |
 | --- | --- | --- |
 | `ok` true | The daemon ran the command | Act on `data`. Tell the user about any `data.warnings`, such as messages that cannot reach the boss |
-| one of the command's refusal codes below | Refused before anything in the team changed | Act on `error.message` (see Refusals), never by `herdr agent prompt`, whatever it says: fix the command (a verb or flag the build lacks is unavailable), send a `too_large` body by file under the same saved ID ([messaging.md](references/messaging.md#body)), or for `daemon_unavailable` restore plugin and daemon access (the `daemon-restart` action) or tell the user |
+| one of the command's refusal codes below | Refused before a team change, except for the confirmed cleanup in `spawn_prompt` | Act on `error.message` (see Refusals), never by `herdr agent prompt`, whatever it says: fix the command (a verb or flag the build lacks is unavailable), send a `too_large` body by file under the same saved ID ([messaging.md](references/messaging.md#body)), or for `daemon_unavailable` restore plugin and daemon access (the `daemon-restart` action) or tell the user |
 | any other code, or a missing or malformed result after the command was submitted | The outcome is unknown: the daemon may have changed the team, and may still be running it | Follow [After an unknown outcome](#after-an-unknown-outcome). You can repeat `team status` and `team digest --json` safely |
 
 In `team status`, check `data.waiting_mail` for worker mail over a minute old still queued or being tried under this project name. Do not resend it.
@@ -199,7 +199,7 @@ The refusal codes, by command:
   `preflight_failed`, `invalid_id`, `unknown_role`, `override_refused`,
   `routing_blocked`, `provider_mismatch`
 - `worker spawn`: those of `team up`, and `unknown_group`, `slot_cap`,
-  `provider_refused`
+  `provider_refused`, `spawn_prompt`
 - `worker retire`: `bad_request`, `config_invalid`, `bypasses_agentisan`,
   `unknown_worker`, `not_a_worker`, `handoff_timeout`
 - `send`: `bad_request`, `too_large`, `caller_unverified`, `unknown_sender`,
@@ -253,6 +253,11 @@ change nothing. Run them again freely. For `board read` and `board wait --skip`,
 
 ## Refusals
 
+- **Startup prompt.** On `spawn_prompt`, every worker in this spawn stopped at
+  a named prompt. The daemon marked every row failed and herdr confirmed
+  every pane closed. Only the user answers the prompt. Pass them the steps
+  in the message and wait for their confirmation before spawning again.
+  A prompt named in `spawn_failed` still means an unknown outcome.
 - **Slot cap.** A spawn above a group's slot cap is refused, and the error
   names the cap. The cap changes only in the project's herdr-agentisan
   configuration. Retire or rotate a worker first, or ask the user to raise it.
@@ -260,8 +265,9 @@ change nothing. Run them again freely. For `board read` and `board wait --skip`,
   packet to Jev, a billed request, before it answers `slot_cap`,
   `unknown_group`, `unknown_project`, `bypasses_agentisan` or
   `preflight_failed` after a change. Even on an unchanged team, an invalid
-  stronger model can cause `config_invalid`. Check `team status` for a free
-  slot first. Sending does not prove billing. Report the Jev status in
+  stronger model can cause `config_invalid`, and a startup prompt can cause
+  `spawn_prompt`. Check `team status` for a free slot first.
+  Sending does not prove billing. Report the Jev status in
   `error.message`. For unknown delivery, missing status or no answer,
   tell the user a request may have been billed.
 - **tdaddy (D12, A10).** In a repo with a `go.mod`, `team up` and

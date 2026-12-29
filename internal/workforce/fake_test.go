@@ -57,6 +57,8 @@ type fakeHerdr struct {
 	promptAfter int
 	// screen, when set, is what every pane's screen shows.
 	screen string
+	// screenByWorker overrides screen for individual workers.
+	screenByWorker map[string]string
 	// updateAvailable blocks a Codex's agent.start at its update picker
 	// unless its args end in the override (A65).
 	updateAvailable bool
@@ -531,6 +533,9 @@ func (f *fakeHerdr) answer(r herdrtest.Request) herdrtest.Reply {
 		}
 		if f.screen != "" {
 			screen = f.screen
+		}
+		if pane := f.pane(id); pane != nil {
+			screen = cmp.Or(f.screenByWorker[pane.name], screen)
 		}
 		// herdr answers the first line from the top that matches.
 		re := regexp.MustCompile(pattern)

@@ -112,6 +112,8 @@ var workforceCodes = []struct {
 	{workforce.ErrConfig, "config_invalid"},
 	{workforce.ErrUnknownWorker, "unknown_worker"},
 	{workforce.ErrNotAWorker, "not_a_worker"},
+	{workforce.ErrSpawnPrompt, "spawn_prompt"},
+	{workforce.ErrSpawnFailed, "spawn_failed"}, // before any nested cleanup error
 	{workforce.ErrPaneChanged, "pane_changed"},
 	{workforce.ErrHandoffPending, "handoff_pending"},
 	{workforce.ErrHandoffTimeout, "handoff_timeout"},
@@ -129,7 +131,6 @@ var workforceCodes = []struct {
 	{workforce.ErrSlotCap, "slot_cap"},
 	{workforce.ErrInvalidID, "invalid_id"},
 	{workforce.ErrPreflight, "preflight_failed"},
-	{workforce.ErrSpawnFailed, "spawn_failed"},
 	{workforce.ErrUnknownRecipient, "unknown_recipient"},
 	{workforce.ErrUnknownSender, "unknown_sender"},
 	{store.ErrIDConflict, "message_id_conflict"},

@@ -21,6 +21,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/herdr"
 	"github.com/abanna/herdr-agentisan/internal/herdr/herdrtest"
+	"github.com/abanna/herdr-agentisan/internal/jev"
 	"github.com/abanna/herdr-agentisan/internal/preflight"
 	"github.com/abanna/herdr-agentisan/internal/settings"
 	"github.com/abanna/herdr-agentisan/internal/store"
@@ -1074,7 +1075,7 @@ func TestSpawnRunsCodexOffTheDaemon(t *testing.T) {
 // at any read (A65). Nothing is typed, its pane is closed, no screen quoted.
 func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 	t.Parallel()
-	const step = "start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder, then spawn again"
+	const step = "ask the user to start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder"
 	const update, hooks, trust = "› 1. Update now\n  3. Skip until next version", "Hooks need review", "Trust this folder?\n› 1. Trust and continue"
 	after := func(screen string) func(*fakeHerdr) { // Codex's startup draft gave way to a prompt
 		return func(h *fakeHerdr) {
@@ -1118,10 +1119,21 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 			tc.knobs(f.h)
 
 			_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: tc.group, Count: 1})
-			require.ErrorIs(t, err, workforce.ErrSpawnFailed)
-			want := "spawn failed: ha-" + tc.group + "-1: " + tc.says
+			named := strings.HasPrefix(tc.says, "Codex is at its ")
+			prefix := "spawn failed"
+			if named {
+				require.ErrorIs(t, err, workforce.ErrSpawnPrompt)
+				require.NotErrorIs(t, err, workforce.ErrSpawnFailed)
+				prefix = "spawn stopped at startup"
+			} else {
+				require.ErrorIs(t, err, workforce.ErrSpawnFailed)
+			}
+			want := prefix + ": ha-" + tc.group + "-1: " + tc.says
 			if strings.HasPrefix(tc.says, "Codex ") {
 				want += "; " + step
+			}
+			if named {
+				want += "; spawn again only after the user answers the prompt"
 			}
 			if tc.herdr {
 				assert.Contains(t, err.Error(), want)
@@ -1137,6 +1149,131 @@ func TestSpawnACodexThatStopsAtStartup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpawnPromptRequiresCompleteCleanup(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		setup         func(*testing.T, *fixture)
+		up            int
+		panes         int
+		retired       bool
+		cancelAtClose bool
+		closeStore    bool
+		screens       map[string]string
+		refused       bool
+	}{
+		"both named and closed": {refused: true},
+		"one close refused": {panes: 1, setup: func(_ *testing.T, f *fixture) {
+			f.h.fail["pane.close"], f.h.failAfter["pane.close"] = "server_unavailable", 1
+		}},
+		"close answer lost": {setup: func(t *testing.T, f *fixture) {
+			wrapHerdr(t, f, func(r herdrtest.Request, next func() herdrtest.Reply) herdrtest.Reply {
+				reply := next()
+				if r.Method == "pane.close" {
+					return herdrtest.Reply{Raw: []byte("broken")}
+				}
+				return reply
+			})
+		}},
+		"one pane reissued": {panes: 1, setup: func(_ *testing.T, f *fixture) {
+			f.h.onCall = func(method string) {
+				if method == "pane.get" {
+					for _, p := range f.h.panes {
+						if p.name == "ha-coder-1" {
+							p.terminal, p.name = "term_stranger", ""
+						}
+					}
+				}
+			}
+		}},
+		"one row already retired": {retired: true, setup: func(t *testing.T, f *fixture) {
+			f.h.onCall = func(method string) {
+				if method == "agent.start" && f.h.calls[method] == 0 {
+					assert.NoError(t, f.st.SetWorkerStatus(t.Context(), store.Worker{LogicalID: "ha-coder-1"}, store.StatusRetired, time.Now()))
+				}
+			}
+		}},
+		"cancel at close":   {cancelAtClose: true},
+		"store write fails": {closeStore: true},
+		"one up":            {up: 1, panes: 1, screens: map[string]string{"ha-coder-2": codexComposer}},
+		"first unnamed":     {screens: map[string]string{"ha-coder-1": "Welcome to Codex"}},
+		"last unnamed":      {screens: map[string]string{"ha-coder-2": "Welcome to Codex"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, teamConfig)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.h.screen, f.h.screenByWorker = "Trust this folder?", tc.screens
+			switch {
+			case tc.cancelAtClose:
+				f.h.onCall = func(method string) {
+					if method == "pane.close" {
+						cancel()
+					}
+				}
+			case tc.closeStore:
+				f.h.onCall = func(method string) {
+					if method == "pane.wait_for_output" && f.h.calls[method] == 0 {
+						assert.NoError(t, f.st.Close())
+					}
+				}
+			case tc.setup != nil:
+				tc.setup(t, f)
+			}
+			res, err := f.svc.Spawn(ctx, workforce.SpawnRequest{Group: "coder", Provider: "codex", Count: 2})
+			require.ErrorContains(t, err, "directory-trust prompt")
+			assert.Len(t, res.Workers, tc.up)
+			assert.Len(t, f.h.paneIDs(), 1+tc.panes)
+			if tc.refused {
+				assert.ErrorIs(t, err, workforce.ErrSpawnPrompt)
+				assert.NotErrorIs(t, err, workforce.ErrSpawnFailed)
+				assert.ErrorContains(t, err, "only after the user")
+			} else {
+				assert.ErrorIs(t, err, workforce.ErrSpawnFailed)
+				assert.NotContains(t, err.Error(), "spawn again")
+			}
+			if tc.closeStore {
+				assert.ErrorIs(t, err, store.ErrStore)
+				return
+			}
+			for _, id := range []string{"ha-coder-1", "ha-coder-2"} {
+				status := store.StatusFailed
+				if tc.retired && id == "ha-coder-1" {
+					status = store.StatusRetired
+				}
+				if len(res.Workers) == 1 && id == res.Workers[0].ID {
+					status = store.StatusActive
+				}
+				assert.Equal(t, status, f.row(t, id).Status)
+			}
+		})
+	}
+}
+
+func TestSpawnPromptUnknownJevDelivery(t *testing.T) {
+	t.Parallel()
+	f, _, _ := jevFixture(t, jevOn, jev.Answer{}, jev.ErrCall)
+	f.h.screen = "Hooks need review"
+	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "coder", Provider: "codex", Count: 1, Task: jevTask()})
+	require.ErrorIs(t, err, workforce.ErrSpawnFailed)
+	assert.ErrorContains(t, err, "delivery unknown")
+	assert.ErrorContains(t, err, "hook review")
+	assert.NotContains(t, err.Error(), "spawn again")
+}
+
+func TestUpOnlyNamedPrompts(t *testing.T) {
+	t.Parallel()
+	config := strings.ReplaceAll(teamConfig, "workers = 2", "workers = 0")
+	config = strings.Replace(config, "groups.qa]\nworkers = 1", "groups.qa]\nworkers = 0", 1)
+	config = strings.Replace(config, "groups.review]\nworkers = 0", "groups.review]\nworkers = 1", 1)
+	f := upFixture(t, config)
+	f.h.screen = "Hooks need review"
+	res, err := f.svc.Up(t.Context(), workforce.UpRequest{})
+	require.ErrorIs(t, err, workforce.ErrSpawnFailed)
+	assert.Empty(t, res.Workers)
+	assert.ErrorContains(t, err, "hook review")
 }
 
 // TestSpawnSkipsAvailableCodexUpdate: with a newer Codex on offer, whose
@@ -1493,7 +1630,7 @@ func TestSpawnSeesTheHookReviewByItsTrustLine(t *testing.T) {
 	f.h.screen = "Trust all and continue"
 
 	_, err := f.svc.Spawn(t.Context(), workforce.SpawnRequest{Group: "review", Count: 1})
-	require.ErrorIs(t, err, workforce.ErrSpawnFailed)
+	require.ErrorIs(t, err, workforce.ErrSpawnPrompt)
 	assert.Contains(t, err.Error(), "Codex is at its hook review")
 	assert.Len(t, f.h.params("pane.wait_for_output"), 1, "the trust line refuses on the positive read")
 }
