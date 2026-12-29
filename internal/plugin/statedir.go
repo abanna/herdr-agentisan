@@ -48,7 +48,7 @@ func HerdrStateDir(lookup func(string) (string, bool)) string {
 	return herdrDir(lookup, "XDG_STATE_HOME", ".local/state", "")
 }
 
-// ConfigDir finds the read-in's config as herdr 0.9.5 does in plugin_paths.rs:44.
+// ConfigDir finds the plugin's config directory as herdr 0.9.5 does in plugin_paths.rs:44.
 func ConfigDir(lookup func(string) (string, bool)) string {
 	if dir, _ := lookup("HERDR_PLUGIN_CONFIG_DIR"); dir != "" {
 		return dir

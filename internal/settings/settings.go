@@ -185,6 +185,9 @@ type Resolved struct {
 	Teams []Team
 	// Warnings name each retired table the shared file holds, which is ignored.
 	Warnings []string
+	// File is the shared file's path, and FileFound whether it exists.
+	File      string
+	FileFound bool
 }
 
 // Leaf is one resolved value and the layer it came from.
@@ -198,6 +201,8 @@ type Leaf struct {
 type LoadOptions struct {
 	// ConfigDir holds FileName; usually HERDR_PLUGIN_CONFIG_DIR. Required.
 	ConfigDir string
+	// Derived says ConfigDir was worked out, not passed: it must be absolute and hold FileName.
+	Derived bool
 	// Project selects a profile. Empty resolves defaults, the shared tables
 	// and Set only, and lists the projects.
 	Project string
