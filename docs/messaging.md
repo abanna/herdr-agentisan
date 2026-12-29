@@ -247,9 +247,11 @@ posts to check can answer `not_allowed` without that reason unless the
 new pane waits, and a `--wake` wait that times out is not placed again.
 
 With the wake hooks installed (README, "The team board"), `board wait --wake`
-waits for a Claude boss, one for each session, behind the boss's own wait:
-neither ends the other. Any wait ends when its command is killed or its client
-closes its sending side (`daemon_gone`).
+waits behind the boss's own wait. Neither ends the other. Each running Claude in the boss's place, with its mail on the board, gets one hook wait, identified by `CLAUDE_PID` and the process start time.
+If either is unavailable, the hook uses the session ID. A new hook in the
+same process replaces the old one across `/clear`, compaction and resume.
+Any wait ends when its command is killed or its client closes its sending
+side (`daemon_gone`).
 
 A boss can skip CI passes and approvals while waiting for other posts.
 

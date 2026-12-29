@@ -77,9 +77,13 @@ func payload(session, event string) *strings.Reader {
 
 // hook starts the hook Claude Code runs for session at event.
 func (r *wakeRig) hook(ctx context.Context, session, event string) <-chan error {
+	return r.processHook(ctx, "", session, event)
+}
+
+func (r *wakeRig) processHook(ctx context.Context, claude, session, event string) <-chan error {
 	done := make(chan error, 1)
 	socket := filepath.Join(r.dir, "d.sock")
-	go func() { done <- daemon.BoardWake(ctx, socket, payload(session, event), 10*time.Millisecond) }()
+	go func() { done <- daemon.BoardWake(ctx, socket, claude, payload(session, event), 10*time.Millisecond) }()
 	return done
 }
 
@@ -459,7 +463,7 @@ func TestAHookIsForABoardBossOnly(t *testing.T) {
 	r := &wakeRig{t: t, st: st, dir: dir, waiting: waiting}
 	require.NoError(t, ended(t, r.hook(t.Context(), "s1", "Stop"), "a typed boss's hook waits"))
 	boardPost(t, st, "ha", "left from when the board was on")
-	require.NoError(t, ended(t, r.hook(t.Context(), "s1", "Stop"), "a typed boss's hook waits"))
+	require.NoError(t, ended(t, r.processHook(t.Context(), "claude 7 9", "s1", "Stop"), "a typed boss's hook waits"))
 
 	mode.Store(int64(notice.DeliverHeld))
 	hook := r.hook(t.Context(), "s1", "Stop")
@@ -568,7 +572,7 @@ func TestAHookAsksAgain(t *testing.T) {
 		require.NoError(t, ended(t, (&wakeRig{t: t, dir: dir}).hook(t.Context(), "s1", "Stop"), code))
 	}
 	for _, body := range []string{"", "not json", "{}"} {
-		require.NoError(t, daemon.BoardWake(t.Context(), filepath.Join(shortDir(t), "d.sock"), strings.NewReader(body), time.Minute), body)
+		require.NoError(t, daemon.BoardWake(t.Context(), filepath.Join(shortDir(t), "d.sock"), "", strings.NewReader(body), time.Minute), body)
 	}
 }
 
@@ -594,7 +598,7 @@ func TestAWaitingHookAsksSeldom(t *testing.T) {
 			})
 			synctest.Test(t, func(t *testing.T) {
 				hook := make(chan error, 1)
-				go func() { hook <- daemon.BoardWake(t.Context(), sock, payload("s1", "Stop"), daemon.WakeRetry) }()
+				go func() { hook <- daemon.BoardWake(t.Context(), sock, "", payload("s1", "Stop"), daemon.WakeRetry) }()
 				time.Sleep(time.Hour + daemon.WakeRetry/2)
 				assert.LessOrEqual(t, asked.Load(), int64(time.Hour/daemon.WakeRetry)+1, "asks in an hour of %s", code)
 				ready.Store(true)
@@ -652,7 +656,7 @@ func TestSendWakesABoardBoss(t *testing.T) {
 			serving(t, teamOpts(t, dir, th, cfg), th.fakeHerdr)
 			sock := socketPath(t, dir, th.path)
 			hook := make(chan error, 1)
-			go func() { hook <- daemon.BoardWake(t.Context(), sock, payload("s1", "Stop"), 10*time.Millisecond) }()
+			go func() { hook <- daemon.BoardWake(t.Context(), sock, "", payload("s1", "Stop"), 10*time.Millisecond) }()
 			if mode != "board" {
 				boardPost(t, st, "ha", "left from when the board was on")
 				require.NoError(t, ended(t, hook, "the hook waits on"))
@@ -678,4 +682,156 @@ func TestAHookEndsWithItsContext(t *testing.T) {
 	err := ended(t, hook, "the hook ran on")
 	require.False(t, errors.Is(err, daemon.ErrPostsWait), err)
 	require.NoError(t, err)
+}
+
+// The daemon must replace the wait and the old client must stay gone.
+// A post sent after the handoff wakes exactly the remaining client.
+func TestOneWakeAfterConversationChange(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"clear", "compact", "resume"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			r := newWakeRig(t)
+			older := r.processHook(t.Context(), "claude 7 9", "before", "Stop")
+			r.inForce(1)
+			newer := r.startConversation("after", source)
+			require.NoError(t, ended(t, older, "previous conversation still waits"))
+			r.inForce(1)
+			boardPost(t, r.st, "ha", "for the new conversation")
+			err := ended(t, newer, "lost the first post after takeover")
+			require.ErrorIs(t, err, daemon.ErrPostsWait)
+			assert.ErrorContains(t, err, "1 unread")
+			r.inForce(0)
+		})
+	}
+}
+
+func TestWakeTakeoverDuringDaemonRestart(t *testing.T) {
+	t.Parallel()
+	r := newWakeRig(t)
+	older := r.processHook(t.Context(), "claude 7 9", "before", "Stop")
+	r.inForce(1)
+	r.stop()
+	newer := r.processHook(t.Context(), "claude 7 9", "after", "SessionStart")
+	require.NoError(t, ended(t, older, "older hook kept retrying without a daemon"))
+	boardPost(t, r.st, "ha", "posted while down")
+	r.serve()
+	require.ErrorIs(t, ended(t, newer, "the post was lost on restart"), daemon.ErrPostsWait)
+	r.inForce(0)
+}
+
+func TestSeparateClaudesSharingAConversation(t *testing.T) {
+	t.Parallel()
+	for name, key := range map[string]string{"other process": "claude 8 9", "reused PID": "claude 7 10"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newWakeRig(t)
+			first := r.processHook(t.Context(), "claude 7 9", "same", "Stop")
+			r.inForce(1)
+			second := r.processHook(t.Context(), key, "same", "SessionStart")
+			r.inForce(2)
+			boardPost(t, r.st, "ha", "one post for both")
+			require.ErrorIs(t, ended(t, first, "first displaced"), daemon.ErrPostsWait)
+			require.ErrorIs(t, ended(t, second, "second displaced"), daemon.ErrPostsWait)
+		})
+	}
+}
+
+func TestWakeTakeoverLeavesTheManualWaitInPlace(t *testing.T) {
+	t.Parallel()
+	r := newWakeRig(t)
+	own := r.own(t.Context(), daemon.BoardWaitRequest{})
+	r.inForce(1)
+	old := r.processHook(t.Context(), "claude 7 9", "before", "Stop")
+	r.inForce(2)
+	next := r.processHook(t.Context(), "claude 7 9", "after", "SessionStart")
+	require.NoError(t, ended(t, old, "old wait survived"))
+	r.inForce(2)
+	boardPost(t, r.st, "ha", "for the manual wait")
+	require.NoError(t, ended(t, own, "manual wait displaced"))
+	silent(t, next, "manual wait's post repeated")
+	r.read()
+	boardPost(t, r.st, "ha", "for the hook")
+	require.ErrorIs(t, ended(t, next, "hook lost the next post"), daemon.ErrPostsWait)
+}
+
+// Observe the refusal on the wire before BoardWake turns it into a silent exit.
+func TestProcessWakeSupersedesBeforeAnyPost(t *testing.T) {
+	t.Parallel()
+	r := newWakeRig(t)
+	older := r.own(t.Context(), daemon.BoardWaitRequest{Wake: "claude 7 9"})
+	r.inForce(1)
+	newer := r.processHook(t.Context(), "claude 7 9", "after", "SessionStart")
+	require.Equal(t, "superseded", refusedWith(t, ended(t, older, "no refusal")))
+	boardPost(t, r.st, "ha", "first post")
+	require.ErrorIs(t, ended(t, newer, "new hook displaced"), daemon.ErrPostsWait)
+}
+
+func (r *wakeRig) startConversation(session, source string) <-chan error {
+	start := fmt.Sprintf(`{"session_id":%q,"hook_event_name":"SessionStart","source":%q}`, session, source)
+	done := make(chan error, 1)
+	socket := r.socket
+	go func() {
+		done <- daemon.BoardWake(r.t.Context(), socket, "claude 7 9", strings.NewReader(start), 10*time.Millisecond)
+	}()
+	return done
+}
+
+// An unread post can outlive the conversation. A fresh start tells of it
+// and allows one reminder, even when the session ID stays the same.
+func TestSessionStartRenewsOneReminder(t *testing.T) {
+	t.Parallel()
+	for source, session := range map[string]string{"clear": "after", "compact": "before", "resume": "before"} {
+		for _, before := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/told_%d", source, before), func(t *testing.T) {
+				t.Parallel()
+				r := newWakeRig(t)
+				boardPost(t, r.st, "ha", "still unread")
+				for _, event := range []string{"SessionStart", "Stop"}[:before] {
+					hook := r.processHook(t.Context(), "claude 7 9", "before", event)
+					require.ErrorIs(t, ended(t, hook, "not told before restart"), daemon.ErrPostsWait)
+				}
+				require.ErrorIs(t, ended(t, r.startConversation(session, source), "not told at start"), daemon.ErrPostsWait)
+				r.checkReminder(session)
+			})
+		}
+	}
+}
+
+// A turn can finish while the daemon is away. Its Stop replaces SessionStart
+// before either can answer, so Stop must still tell of the unread post.
+func TestSessionStartWhileDaemonAway(t *testing.T) {
+	t.Parallel()
+	for source, session := range map[string]string{"clear": "after", "compact": "before", "resume": "before"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			r := newWakeRig(t)
+			boardPost(t, r.st, "ha", "still unread")
+			for _, event := range []string{"SessionStart", "Stop"} {
+				hook := r.processHook(t.Context(), "claude 7 9", "before", event)
+				require.ErrorIs(t, ended(t, hook, "not told before restart"), daemon.ErrPostsWait)
+			}
+			old := r.processHook(t.Context(), "claude 7 9", "before", "Stop")
+			r.inForce(1)
+			r.stop()
+			start := r.startConversation(session, source)
+			require.NoError(t, ended(t, old, "start did not take over"))
+			stop := r.processHook(t.Context(), "claude 7 9", session, "Stop")
+			require.NoError(t, ended(t, start, "stop did not take over"))
+			r.serve()
+			require.ErrorIs(t, ended(t, stop, "unread post lost during restart"), daemon.ErrPostsWait)
+			r.checkReminder(session)
+		})
+	}
+}
+
+func (r *wakeRig) checkReminder(session string) {
+	r.t.Helper()
+	stop := func() <-chan error { return r.processHook(r.t.Context(), "claude 7 9", session, "Stop") }
+	require.ErrorIs(r.t, ended(r.t, stop(), "missing reminder"), daemon.ErrPostsWait)
+	next := stop()
+	r.inForce(1)
+	silent(r.t, next, "unread post announced a third time")
+	boardPost(r.t, r.st, "ha", "newer post")
+	require.ErrorIs(r.t, ended(r.t, next, "newer post missed"), daemon.ErrPostsWait)
 }

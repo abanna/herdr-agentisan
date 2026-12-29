@@ -139,6 +139,20 @@ func AnchorsFrom(lookup func(string) (string, bool)) []int {
 	return []int{pid}
 }
 
+// ClaudeKey names the live Claude process that started a hook, or returns ""
+// when its PID or start cannot be read. A reused PID has a different start.
+func ClaudeKey(lookup func(string) (string, bool), stat StatFunc) string {
+	pids := AnchorsFrom(lookup)
+	if len(pids) == 0 || pids[0] <= 1 || stat == nil {
+		return ""
+	}
+	s, err := stat(pids[0])
+	if err != nil || s.Dead {
+		return ""
+	}
+	return fmt.Sprintf("claude %d %d", pids[0], s.Start)
+}
+
 // PIDs lists the lineage's pids, nearest first; nil for a nil Lineage.
 func (l *Lineage) PIDs() []int {
 	if l == nil {

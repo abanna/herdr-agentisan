@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/cli"
 	"github.com/abanna/herdr-agentisan/internal/config"
 	"github.com/abanna/herdr-agentisan/internal/daemon"
+	"github.com/abanna/herdr-agentisan/internal/report"
 )
 
 // wake runs board wait --wake as Claude's Stop hook does: its exit status,
@@ -119,4 +121,53 @@ func TestPrintErrorKeepsOtherErrors(t *testing.T) {
 	require.NotEmpty(t, want.String())
 	assert.Equal(t, want.String(), got.String())
 	assert.Equal(t, 2, cli.ExitCode(fmt.Errorf("%w x", daemon.ErrPostsWait)))
+}
+
+// The installed hook still runs board wait --wake with the old payload.
+// Only the identity on the daemon request changes when Claude names itself.
+func TestExistingWakeHookNamesItsClaude(t *testing.T) {
+	t.Parallel()
+	stat := report.SystemStat()
+	if stat == nil {
+		t.Skip("no process table reader")
+	}
+	self, err := stat(os.Getpid())
+	require.NoError(t, err)
+	e := newDaemonEnv(t)
+	asked := fakeDaemon(t, e, `{"ok":true,"data":{"newest":1,"unread":1}}`)
+	code, stdout, stderr := wake(t, e, map[string]string{"CLAUDE_PID": strconv.Itoa(os.Getpid())})
+	require.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "[agentisan] 1 unread on your team's board. Run: herdr-agentisan board read\n", stderr)
+	assert.JSONEq(t, fmt.Sprintf(`{"v":1,"op":"board.wait","args":{"wake":"claude %d %d","after":0}}`, os.Getpid(), self.Start), <-asked)
+}
+
+func TestWakeFallsBackToTheConversation(t *testing.T) {
+	t.Parallel()
+	for name, env := range map[string]map[string]string{
+		"missing": nil,
+		"bad":     {"CLAUDE_PID": "+23"},
+		"gone":    {"CLAUDE_PID": "2147483647"},
+		"init":    {"CLAUDE_PID": "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDaemonEnv(t)
+			asked := fakeDaemon(t, e, `{"ok":false,"error":{"code":"not_allowed","message":"typed"}}`)
+			code, stdout, stderr := wake(t, e, env)
+			assert.Zero(t, code)
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.JSONEq(t, `{"v":1,"op":"board.wait","args":{"wake":"s1","after":0}}`, <-asked)
+		})
+	}
+}
+
+func TestManualBoardWaitIgnoresClaudePID(t *testing.T) {
+	t.Parallel()
+	e := newDaemonEnv(t)
+	asked := fakeDaemon(t, e, `{"ok":true,"data":{"newest":1,"unread":1}}`)
+	_, _, err := runOut(t, e.lookup(map[string]string{"CLAUDE_PID": strconv.Itoa(os.Getpid())}), "board", "wait")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"v":1,"op":"board.wait","args":{"timeout":1800000000000}}`, <-asked)
 }

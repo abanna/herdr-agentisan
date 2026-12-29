@@ -63,7 +63,7 @@ func TestASessionBesideTheBossIsNotTheBoss(t *testing.T) {
 			refused := decodeReply(t, askLine(t, lb.sock, `{"v":1,"op":"board.wait","args":{"wake":"beside"}}`))
 			require.NotNil(t, refused.Error)
 			require.Equal(t, "not_allowed", refused.Error.Code)
-			require.NoError(t, daemon.BoardWake(t.Context(), lb.sock, payload("beside", "SessionStart"), 10*time.Millisecond))
+			require.NoError(t, daemon.BoardWake(t.Context(), lb.sock, "", payload("beside", "SessionStart"), 10*time.Millisecond))
 
 			for _, ask := range []string{
 				peek,
@@ -86,7 +86,7 @@ func TestASessionBesideTheBossIsNotTheBoss(t *testing.T) {
 			assert.Contains(t, string(r.Data), "for the boss")
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			require.ErrorIs(t, daemon.BoardWake(ctx, lb.sock, payload("beside", "Stop"), 10*time.Millisecond), daemon.ErrPostsWait)
+			require.ErrorIs(t, daemon.BoardWake(ctx, lb.sock, "", payload("beside", "Stop"), 10*time.Millisecond), daemon.ErrPostsWait)
 		})
 	}
 }
