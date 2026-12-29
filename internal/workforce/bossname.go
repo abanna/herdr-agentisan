@@ -79,3 +79,13 @@ func (s *Service) bossUnnamed(ctx context.Context, t settings.Team, pr team.Proj
 	}
 	return []string{fmt.Sprintf("%s has no agent name, so nothing reaches it: %s for it. Run: herdr agent rename %s %s", boss, held(), unnamedPane, boss)}
 }
+
+// typedAtForm is the one warning of up and spawn for a boss whose typed mail
+// can answer its open question form, as team check judges it (#361).
+func (s *Service) typedAtForm(t settings.Team) []string {
+	boss, _, _, atForm := s.bossRoute(t)
+	if !atForm {
+		return nil
+	}
+	return []string{fmt.Sprintf("a message typed to %s can answer its open question form. Run herdr-agentisan team check --project %s", boss, t.Project)}
+}

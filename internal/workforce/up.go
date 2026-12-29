@@ -118,6 +118,7 @@ func (s *Service) Up(ctx context.Context, req UpRequest) (UpResult, error) {
 	res := UpResult{Project: st.team.Project, Groups: fills, Warnings: append(s.warnings(pending), s.bossUnnamed(ctx, st.team, st.model)...)}
 	res.DashboardOutcome = s.ensureDashboard(ctx, st.team.Project)
 	res.Workers, err = s.bringUp(ctx, st.profile.Spawn, pending)
+	res.Warnings = append(res.Warnings, s.typedAtForm(st.team)...)
 	for i := range res.Workers {
 		routedResult(&res.Workers[i], decided[res.Workers[i].Group])
 	}
