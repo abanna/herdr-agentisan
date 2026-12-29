@@ -739,16 +739,18 @@ These wake-up rules apply only to sessions that can read as the boss.
 Two Claude sessions in one pane can both qualify. In separate panes with
 a known name holder, only the named session qualifies.
 
-- **One hook a session** waits while the boss is idle, through daemon restarts
-  too. The boss's own `board wait` goes first: the hook stands behind it, and
-  takes over when that wait ends for any reason.
-- **Normally twice at most.** A boss that does not read is told of a post once
-  more at its next turn's end, then left alone until a newer post or a new
-  session. Hooks that overlap can each tell it, above all when a daemon comes
-  back and posts wait already, so one post can bring several lines.
-- **A reminder, not a receipt.** Its count is of the posts unread when it was
-  taken. The post stays unread on the board whatever happens to the line. Two
-  Claude sessions in the boss's tab, `claude -p` included, are each told.
+- **One hook per running Claude** waits while the boss is idle, even through
+  daemon restarts. The hook uses `CLAUDE_PID` and the process start time to
+  identify Claude. If either is unavailable, it uses the session ID. The
+  boss's own `board wait` goes first. The hook takes over when it ends.
+- **Normally twice at most.** If the boss leaves a post unread, the hook
+  reminds it once at the next turn's end, then waits for a newer post.
+  After `/clear`, compaction or resume, the new hook reports all unread
+  posts again and can give one more reminder. Overlapping hooks can each
+  report the same post, especially when the daemon comes back.
+- **What the count means.** It counts posts unread when the hook checked.
+  A wake leaves those posts unread. Two Claude processes in the boss's tab,
+  `claude -p` included, can each get a wake for the same post.
 - **When nothing wakes an idle boss.** Without a hook or a running
   `board wait`, no post wakes an idle boss. The hook can be missing when the
   hook's process is killed, when the turn it woke was interrupted (Esc) or
@@ -761,12 +763,13 @@ a known name holder, only the named session qualifies.
 - **Its limits.** Claude Code stops waking after 8 wakes in a row in which the
   boss used no tool. It also ends a hook at its `timeout`, here 7 days
   without a turn. Keep that line: without it the limit is 10 minutes.
-- **Its notes.** Each Claude session run in that herdr leaves one file under
-  100 bytes in `wake/` in the daemon's directory, and nothing removes them.
-  Where that file cannot be written or read the hook still waits and tells,
-  but it can repeat after every turn until the boss reads. A failed write puts
-  the reason at the end of the line; a file that can be written but not read
-  gives none. While the daemon is away too, each turn adds a waiting hook.
+- **Its notes.** Each Claude process leaves one file under 100 bytes in
+  `wake/` in the daemon's directory. Hooks that use the session ID leave
+  one file per session instead. The files stay on disk. If the hook cannot
+  write or read its file, it still waits but can repeat the reminder after
+  every turn until the boss reads. A failed write puts the reason at the
+  end of the line. A failed read gives no reason. While the daemon is away
+  too, each turn adds a waiting hook.
 - **Without the hooks**, run `board wait` in the background yourself to
   wake the boss when a post arrives.
 

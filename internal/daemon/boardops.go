@@ -145,8 +145,8 @@ type BoardWaitRequest struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 	// Skip filters from the boss mark, including an explicit empty list.
 	Skip *[]string `json:"skip,omitempty"`
-	// Wake is the Claude session whose hook asks (A90): its wait stands
-	// behind the boss's own. After is then the newest post the session needs
+	// Wake names the Claude process or session (A90). Its wait stands
+	// behind the boss's own. After is then the newest post Claude needs
 	// no more reminder of, nil as it starts, to be told of every unread post.
 	Wake string `json:"wake,omitempty"`
 }
@@ -157,7 +157,7 @@ type boardCaller struct {
 	Project string
 	Reader  string
 	Pane    string
-	// Session is only a wait's key: the Claude session whose hook waits (A90).
+	// Session holds the hook's Wake key (A90), empty for a manual wait.
 	Session string
 }
 
@@ -337,7 +337,7 @@ func (b *board) placeWait(ctx context.Context, hook bool) (boardCaller, error) {
 // places the caller again before it answers, but for a hook's timeout. A
 // later wait for the same boss or dashboard ends it (ErrSuperseded), and so does the
 // daemon stopping (ErrStopping): the server closes only once every op
-// answered. A hook's (Wake) has a place of its own for each session: it
+// answered. A hook's (Wake) has a place of its own for each key: it
 // stands behind the boss's own wait, looks again once that ended, and answers
 // only for posts neither was told of, its caller placed again (A90).
 func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResult, error) {

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -20,8 +21,8 @@ var ErrPostsWait = errors.New("[agentisan]")
 // is not there, or that refused it for now.
 const WakeRetry = 10 * time.Second
 
-// readWakeNote reads what the hooks of one Claude session leave each other in
-// a file: when the newest began, the newest post the session was told of twice
+// readWakeNote reads what hooks of one Claude (or session) share in
+// a file: when the newest began, the newest post Claude was told of twice
 // and the newest it was told of at all. All are 0 where none can be read.
 func readWakeNote(path string) (began, told, heard int64) {
 	raw, _ := os.ReadFile(path) // #nosec G304 -- a hash, in the daemon's own directory
@@ -30,13 +31,14 @@ func readWakeNote(path string) (began, told, heard int64) {
 }
 
 // BoardWake waits for a boss's Claude Code hook, whose payload it is given,
-// until posts its session was not told of twice wait on the board at socket (ADR-001
+// until posts Claude was not told of twice wait on the board at socket (ADR-001
 // A90): ErrPostsWait. An idle boss starts no other hook, so it asks again
 // after a wait's timeout and after any refusal that can pass, a daemon that is
 // not there included. It is nil where there is nothing to wait for: outside
 // herdr (no socket), a daemon that serves no team, no boss's pane, a boss whose
-// mail is typed, a newer hook of the session, or ctx's end.
-func BoardWake(ctx context.Context, socket string, payload io.Reader, pause time.Duration) error {
+// mail is typed, a newer hook of the same Claude, or ctx's end.
+// claude names the process by PID and start time. An empty key uses the session.
+func BoardWake(ctx context.Context, socket, claude string, payload io.Reader, pause time.Duration) error {
 	var hook struct {
 		Session string `json:"session_id"`
 		Event   string `json:"hook_event_name"`
@@ -44,12 +46,18 @@ func BoardWake(ctx context.Context, socket string, payload io.Reader, pause time
 	if err := json.NewDecoder(payload).Decode(&hook); err != nil || hook.Session == "" || socket == "" {
 		return nil //nolint:nilerr // not a hook's call: nothing to tell anyone
 	}
-	note := filepath.Join(filepath.Dir(socket), "wake", fmt.Sprintf("%x", sha256.Sum256([]byte(hook.Session))))
+	// A hook can outlive /clear, compaction or resume. Use the same key for
+	// the wait and its note so the older hook stays gone across restarts.
+	key := cmp.Or(claude, hook.Session)
+	note := filepath.Join(filepath.Dir(socket), "wake", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
 	last, told, heard := readWakeNote(note)
+	if hook.Event == "SessionStart" {
+		told, heard = 0, 0
+	}
 	began := max(time.Now().UnixNano(), last+1) // the clock may have been set back
 	_ = os.MkdirAll(filepath.Dir(note), 0o700)
 	_ = os.WriteFile(note, fmt.Append(nil, began, " ", told, " ", heard), 0o600)
-	req := BoardWaitRequest{Wake: hook.Session, After: &told}
+	req := BoardWaitRequest{Wake: key, After: &told}
 	if hook.Event == "SessionStart" {
 		req.After = nil
 	}
@@ -76,7 +84,7 @@ func BoardWake(ctx context.Context, socket string, payload io.Reader, pause time
 		case errors.As(err, &refused) && (refused.Code == codeNotAllowed || refused.Code == codeUnknownOp):
 			return nil
 		}
-		// One hook of a session stays: the one the note names, however late
+		// One hook per Claude stays: the one the note names, however late
 		// another reached the daemon. Where it names neither, as it could not be
 		// written, the one that reached the daemon last. One that a newer hook
 		// replaced asks once more, as that one may have died.

@@ -538,3 +538,34 @@ func TestProcCmdlineUnreadableFile(t *testing.T) {
 	_, err := report.ProcCmdline(os.DirFS(dir))(300)
 	require.ErrorIs(t, err, report.ErrProcCmdline)
 }
+
+func TestClaudeKeyDistinguishesAReusedPID(t *testing.T) {
+	t.Parallel()
+	table := newProcTable(map[int]report.Stat{7: {Start: 9}, 8: {Start: 9}})
+	key := func(pid string) string {
+		return report.ClaudeKey(func(k string) (string, bool) { return pid, k == "CLAUDE_PID" }, table.stat)
+	}
+	first := key("7")
+	require.Equal(t, "claude 7 9", first)
+	assert.Equal(t, first, key("007"))
+	assert.Equal(t, "claude 8 9", key("8"))
+	table.set(7, report.Stat{Start: 10})
+	assert.Equal(t, "claude 7 10", key("7"))
+}
+
+func TestClaudeKeyNeedsALiveProcess(t *testing.T) {
+	t.Parallel()
+	table := newProcTable(map[int]report.Stat{
+		0: {Start: 1}, 1: {Start: 1}, 2: {Dead: true, Start: 2}, 3: {Start: 3},
+	})
+	for name, pid := range map[string]string{
+		"absent": "", "nonnumeric": "x", "zero": "0", "init": "1", "zombie": "2", "exited": "4",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lookup := func(k string) (string, bool) { return pid, k == "CLAUDE_PID" && pid != "" }
+			assert.Empty(t, report.ClaudeKey(lookup, table.stat))
+		})
+	}
+	assert.Empty(t, report.ClaudeKey(func(string) (string, bool) { return "3", true }, nil))
+}

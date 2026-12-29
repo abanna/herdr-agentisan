@@ -12,6 +12,7 @@ import (
 
 	"github.com/abanna/herdr-agentisan/internal/daemon"
 	"github.com/abanna/herdr-agentisan/internal/plugin"
+	"github.com/abanna/herdr-agentisan/internal/report"
 	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
@@ -152,7 +153,8 @@ func newBoardWaitCmd() *cobra.Command {
 				dir, _ := plugin.StateDir(f.stateDir, lookup)
 				// No socket outside herdr, where a Claude runs this hook too.
 				paths, _ := daemon.PathsFor(dir, plugin.EnvFrom(lookup).SocketPath)
-				return daemon.BoardWake(cmd.Context(), paths.Socket, cmd.InOrStdin(), daemon.WakeRetry)
+				claude := report.ClaudeKey(lookup, report.SystemStat())
+				return daemon.BoardWake(cmd.Context(), paths.Socket, claude, cmd.InOrStdin(), daemon.WakeRetry)
 			}
 			req := daemon.BoardWaitRequest{Timeout: timeout}
 			if cmd.Flags().Changed("skip") {
