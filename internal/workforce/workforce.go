@@ -702,13 +702,22 @@ func (s *Service) checkBoss(ctx context.Context, t settings.Team, r *CheckRow) s
 	return ""
 }
 
+// bossRoute is the daemon's route for t's own boss, whose name is empty when
+// there is none. atForm says that its typed mail can answer an open form (#361).
+func (s *Service) bossRoute(t settings.Team) (boss, mode, provider string, atForm bool) {
+	if s.BossRoute != nil {
+		boss, mode, provider = s.BossRoute(t.Project)
+	}
+	if boss != tabsOf(t).BossTab() {
+		return "", "", "", false
+	}
+	return boss, mode, provider, mode == "typed" && provider == notice.ClaudeAgent
+}
+
 func (s *Service) checkDelivery(t settings.Team, r *CheckRow, file, restart string) string {
 	r.Detail, r.Next = "No matching daemon route. Validate settings and restart after edits.", restart
-	if s.BossRoute == nil {
-		return ""
-	}
-	boss, mode, provider := s.BossRoute(t.Project)
-	if boss != tabsOf(t).BossTab() {
+	boss, mode, provider, atForm := s.bossRoute(t)
+	if boss == "" {
 		return ""
 	}
 	r.Detail = boss + " " + mode + " (last agent: " + cmp.Or(provider, "unseen") + ")"
@@ -719,7 +728,7 @@ func (s *Service) checkDelivery(t settings.Team, r *CheckRow, file, restart stri
 			"and sit idle. Run herdr-agentisan send "+boss+" 'wake-up test' in a herdr pane of another tab. The boss should start "+
 			"a turn by itself within about 10 seconds and mention the unread post. If send answers queued and no turn starts, the hooks are "+
 			"not set up or not running: https://github.com/abanna/herdr-agentisan#report-item-and-stage-from-every-turn"
-	case mode == "typed" && provider == notice.ClaudeAgent:
+	case atForm:
 		r.State, r.Impact = missing, "Typed mail can answer an open form"
 		r.Next = "Set delivery = 'board' under [projects." + settings.FormatValue(t.Project) + ".notices] in " + file + ", then run " + restart
 	case mode == "typed" && provider != "":
