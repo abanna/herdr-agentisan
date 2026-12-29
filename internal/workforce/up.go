@@ -43,7 +43,7 @@ type UpResult struct {
 // is to open but cannot launch (A32), as Spawn is.
 // Groups fill in the team model's order; every worker's tab opens first, then
 // the dashboard, then all the agents start at once. A worker that does not
-// come up fails the op with ErrSpawnFailed, as in Spawn; the others stay.
+// come up fails the op with ErrSpawnFailed; the others stay.
 // Routing decides each group's launch as it does a spawn's (A50), once per
 // group it fills, under the lock and before any tab opens, so a group it
 // refuses refuses the whole up.
@@ -117,7 +117,7 @@ func (s *Service) Up(ctx context.Context, req UpRequest) (UpResult, error) {
 	}
 	res := UpResult{Project: st.team.Project, Groups: fills, Warnings: append(s.warnings(pending), s.bossUnnamed(ctx, st.team, st.model)...)}
 	res.DashboardOutcome = s.ensureDashboard(ctx, st.team.Project)
-	res.Workers, err = s.bringUp(ctx, st.profile.Spawn, pending)
+	res.Workers, err = s.bringUp(ctx, st.profile.Spawn, pending, false)
 	res.Warnings = append(res.Warnings, s.typedAtForm(st.team)...)
 	for i := range res.Workers {
 		routedResult(&res.Workers[i], decided[res.Workers[i].Group])

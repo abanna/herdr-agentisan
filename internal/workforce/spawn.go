@@ -84,7 +84,7 @@ type SpawnResult struct {
 // before anything opens past the group's slots or on a failed preflight (A34).
 // Each gets the lowest free id, a tab of its own (the team's workspace first
 // when it has none) and its agent; one whose agent does not come up has its
-// pane closed and its row failed, named in ErrSpawnFailed; the others stay.
+// pane closed and its row failed, named in ErrSpawnFailed or ErrSpawnPrompt.
 func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (result SpawnResult, err error) {
 	var jevStatus string
 	defer func() {
@@ -184,7 +184,7 @@ func (s *Service) Spawn(ctx context.Context, req SpawnRequest) (result SpawnResu
 		return SpawnResult{}, err
 	}
 	s.tellRouted(ctx, Routed{Op: "worker spawn", Project: st.team.Project, Group: req.Group, Decision: d, Refused: refused}, pending)
-	workers, err := s.bringUp(ctx, st.profile.Spawn, pending)
+	workers, err := s.bringUp(ctx, st.profile.Spawn, pending, jevStatus != jevDeliveryUnknown)
 	for i := range workers {
 		routedResult(&workers[i], d)
 	}
@@ -461,7 +461,7 @@ func (s *Service) abandon(ctx context.Context, ws []opened, left *herdr.Created)
 	if left != nil {
 		wg.Go(func() { leftErr = s.closeQuietly(settle, left.RootPane.PaneID, left.RootPane.TerminalID) })
 	}
-	errs := s.failAll(settle, ws)
+	errs, _ := s.failAll(settle, ws)
 	wg.Wait()
 	return errors.Join(append(errs, leftErr)...)
 }
@@ -483,17 +483,22 @@ func settling(ctx context.Context) (context.Context, context.CancelFunc) {
 // error, in ws's order. The row comes first: the store answers in
 // milliseconds, while a slow herdr can hold the close past the whole budget,
 // and a row left starting would hold its slot until the boss retires it.
-func (s *Service) failAll(ctx context.Context, ws []opened) []error {
+// Only an acknowledged write and close count toward a prompt refusal.
+// An already ended row or vanished terminal is harmless but proves neither.
+func (s *Service) failAll(ctx context.Context, ws []opened) ([]error, bool) {
+	confirmed := make([]bool, len(ws))
 	errs := make([]error, len(ws))
 	var wg sync.WaitGroup
 	for i, w := range ws {
 		wg.Go(func() {
-			failed := ignoreGone(s.Store.SetWorkerStatus(ctx, w.row(), store.StatusFailed, s.now()))
-			errs[i] = errors.Join(failed, s.closeQuietly(ctx, w.paneID, w.terminalID))
+			failed := s.Store.SetWorkerStatus(ctx, w.row(), store.StatusFailed, s.now())
+			gone, err := s.closeProven(ctx, target{paneID: w.paneID, terminal: w.terminalID})
+			confirmed[i] = failed == nil && !gone && err == nil
+			errs[i] = errors.Join(ignoreGone(failed), err)
 		})
 	}
 	wg.Wait()
-	return errs
+	return errs, !slices.Contains(confirmed, false)
 }
 
 // row is the workers row w bound.
@@ -507,8 +512,9 @@ func (s *Service) closeQuietly(ctx context.Context, paneID, terminal string) err
 }
 
 // bringUp starts every opened worker's agent at once and waits for each.
-// The ones up are marked active; each other is failed.
-func (s *Service) bringUp(ctx context.Context, cfg settings.Spawn, ws []opened) ([]Spawned, error) {
+// The ones up are marked active; each other is failed. Only worker spawn
+// with known Jev delivery allows a prompt refusal after complete cleanup.
+func (s *Service) bringUp(ctx context.Context, cfg settings.Spawn, ws []opened, allowPrompt bool) ([]Spawned, error) {
 	errs := make([]error, len(ws))
 	var wg sync.WaitGroup
 	for i, w := range ws {
@@ -536,9 +542,15 @@ func (s *Service) bringUp(ctx context.Context, cfg settings.Spawn, ws []opened) 
 	if len(down) == 0 {
 		return out, nil
 	}
-	failed := s.failAll(settle, down)
+	failed, confirmed := s.failAll(settle, down)
+	prompt := allowPrompt && len(out) == 0 && confirmed && ctx.Err() == nil
 	for i, w := range down {
+		_, named := errors.AsType[codexPromptError](why[i])
+		prompt = prompt && named
 		failed[i] = fmt.Errorf("%s: %w", w.id, errors.Join(why[i], failed[i]))
+	}
+	if prompt {
+		return out, fmt.Errorf("%w: %w; spawn again only after the user answers the prompt", ErrSpawnPrompt, errors.Join(failed...))
 	}
 	return out, fmt.Errorf("%w: %w", ErrSpawnFailed, errors.Join(failed...))
 }
@@ -809,8 +821,13 @@ const (
 	hookPrompt   = `Hooks need review|Trust all and continue`
 	prompts      = updatePrompt + "|" + trustPrompt + "|" + hookPrompt
 	// codexStep ends every Codex startup stop: the one step past all its prompts (A65).
-	codexStep = "; start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder, then spawn again"
+	codexStep = "; ask the user to start `codex --no-daemon` once in a herdr pane in the repo, choose \"Skip until next version\", trust the hooks and the folder"
 )
+
+// codexPromptError identifies a matched question, never an unreadable or unknown screen.
+type codexPromptError string
+
+func (p codexPromptError) Error() string { return "Codex is at its " + string(p) + codexStep }
 
 var startupPrompts = map[string]string{"update prompt": updatePrompt, "directory-trust prompt": trustPrompt, "hook review": hookPrompt}
 
@@ -839,7 +856,7 @@ func (s *Service) watchCodex(ctx context.Context, w opened, pattern string, d ti
 	}
 	for name, p := range startupPrompts {
 		if ok, _ := regexp.MatchString(p, line); ok {
-			return false, fmt.Errorf("Codex is at its %s"+codexStep, name) //nolint:staticcheck // Codex is a proper noun
+			return false, codexPromptError(name)
 		}
 	}
 	return true, nil

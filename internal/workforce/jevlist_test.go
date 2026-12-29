@@ -63,7 +63,7 @@ func rewrite(t *testing.T, f *fixture, old, next string) {
 // TestSkillJevListMatchesTheCode: the skill's Jev bullet names the refusals
 // a coder spawn can answer after it asked Jev, a billed request (A57, #219).
 // Each listed code is reached after exactly one ask, by a change made while
-// Jev is asked; every other refusal of spawn the skill lists is reached with
+// Jev is asked or a startup prompt. Every other refusal is reached with
 // none, the call's conditions met where the code allows.
 func TestSkillJevListMatchesTheCode(t *testing.T) {
 	t.Parallel()
@@ -78,6 +78,11 @@ func TestSkillJevListMatchesTheCode(t *testing.T) {
 		during func(t *testing.T, f *fixture)
 		want   error
 	}{
+		"spawn_prompt": {
+			req:  workforce.SpawnRequest{Provider: "codex"},
+			prep: func(_ *testing.T, f *fixture) { f.h.screen = "Trust this folder?" },
+			want: workforce.ErrSpawnPrompt,
+		},
 		"slot_cap": {
 			req: workforce.SpawnRequest{Count: 3},
 			during: func(_ *testing.T, f *fixture) {

@@ -25,7 +25,7 @@ import (
 // result" classifies the workforce table and the codes found by emittedCodes
 // as refusals or unknown outcomes (#219). Each command's refusal list, with what
 // it inherits, is exactly the permitted set below, the hand-kept derivation
-// of the codes the binary answers before anything in the team changes
+// of the codes answered before team changes or after confirmed prompt cleanup
 // (Addendum 3; Addendum 7 for the Jev call before some of spawn's).
 func TestSkillClassifiesEveryWorkforceCode(t *testing.T) {
 	t.Parallel()
@@ -52,13 +52,18 @@ func TestSkillClassifiesEveryWorkforceCode(t *testing.T) {
 	upCodes := []string{"unknown_project", "config_invalid", "bypasses_agentisan", "preflight_failed", "invalid_id", "unknown_role", "override_refused", "routing_blocked", "provider_mismatch"}
 	permitted := map[string][]string{
 		"team up":        upCodes,
-		"worker spawn":   append(slices.Clone(upCodes), "unknown_group", "slot_cap", "provider_refused"),
+		"worker spawn":   append(slices.Clone(upCodes), "unknown_group", "slot_cap", "provider_refused", "spawn_prompt"),
 		"worker retire":  {"bad_request", "config_invalid", "bypasses_agentisan", "unknown_worker", "not_a_worker", "handoff_timeout"},
 		"message status": {"message_unavailable", "bad_request", "caller_unverified", "unknown_sender", "herdr_failed", "herdr_gone", "config_invalid", "bypasses_agentisan"},
 		"send":           {"message_id_conflict", "bad_request", "too_large", "caller_unverified", "unknown_sender", "unknown_recipient", "herdr_failed", "herdr_gone", "config_invalid", "bypasses_agentisan"},
 	}
 	codes := emittedCodes(t)
 	assert.Subset(t, codes, every)
+	guide := strings.Join(strings.Fields(string(page)), " ")
+	assert.Contains(t, guide, "Only the user answers the prompt.")
+	assert.Contains(t, guide, "Pass them the steps in the message and wait for their confirmation before spawning again.")
+	assert.Contains(t, guide, "A prompt named in `spawn_failed` still means an unknown outcome.")
+	assert.Contains(t, codesIn("Every other code is an unknown outcome"), "spawn_failed")
 	classified := codesIn("Every other code is an unknown outcome")
 	for command, refusals := range permitted {
 		refused := codesIn("\n- `" + command + "`:")
