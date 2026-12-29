@@ -15,9 +15,9 @@
 
 **The one rule that changes.** *For a worker that fetches, a message is never sent to a terminal. It stays in the daemon's database until the worker's own agent process asks for it, and the daemon decides, on every request, whether that process may have it.* A wake-up carries no text and gives no right to read.
 
-**What is decided** (28 December 2026). The rule is accepted as a proposal, and nothing is built. Two deciding live checks, rows 1 and 3 of **step 0** (4.2), run first. Step 0 as planned is about 295 tries, most with real Claude sessions, and throwaway stand-ins, before any code of ours. They cost usage that we have not measured. The rest is described here, and asked again with the results.
+**What is decided** (28 December 2026). The rule is accepted as a proposal, and nothing is built. The two deciding live checks, rows 1 and 3 of **step 0**, ran first and passed: 100 of 100 tries (4.2). Step 0 as planned is about 295 tries, most with real Claude sessions, and throwaway stand-ins, before any code of ours. The other rows have not run. The rest is described here, and asked again with the results.
 
-**The open points about proof.** The design stops if step 0 cannot tie the Claude we see to the start we asked for, or cannot tell its mail helper from a copy. And nothing today proves which *conversation* asks: after `/clear`, a fork or a resume in the same process, the daemon cannot know it if the hook's report is lost. We lean to starting with the process, which is still this worker's own agent.
+**The open points about proof.** The design would have stopped if step 0 could not tie the Claude we see to the start we asked for, or could not tell its mail helper from a copy. In the tries of 4.2 it could do both. That is shown with stand-ins, not with our daemon. And nothing today proves which *conversation* asks: after `/clear`, a fork or a resume in the same process, the daemon cannot know it if the hook's report is lost. We lean to starting with the process, which is still this worker's own agent.
 
 **The smallest milestone, later.** One real Claude worker, started by `worker spawn`, is woken, finds the mail tool by itself, fetches one message, and confirms it. A second worker and a stranger in the same pane get nothing. A lost reply is repeated safely. A replaced worker's mail goes back to the boss. It is built inside today's daemon and database, for newly started Claude workers, switched on per project. NATS, which passes short "look again" notes between programs, comes later; mail works without it.
 
@@ -126,9 +126,9 @@ FACT: the row today holds terminal, shell and generation, and no agent process, 
 
 **How a binding begins**
 1. Spawn opens the pane, notes its terminal and its shell, and has Herdr start Claude there, as today. The arguments hold our MCP configuration, and in it a launch ID made for this one start. Herdr types this launch command into the new shell (A23:15). It holds no mail.
-2. The daemon looks into that terminal. It accepts one process only: a child of that shell, started after the request, running Claude's program file, with exactly the arguments the daemon sent. If there is none, or more than one, the spawn fails and nothing is bound. **Not enough yet:** Herdr answers before it knows the process (HA `internal/herdr/workforce.go:172-188, 205-227`, FACT). If the Claude we asked for ended at once and somebody ran the same line again, the second one would fit. Step 0, row 1, must find a sign that ties the process to our start; without one the design stops.
+2. The daemon looks into that terminal. It accepts one process only: a child of that shell, started after the request, running Claude's program file, with exactly the arguments the daemon sent. If there is none, or more than one, the spawn fails and nothing is bound. **Not enough yet:** Herdr answers before it knows the process (HA `internal/herdr/workforce.go:172-188, 205-227`, FACT). If the Claude we asked for ended at once and somebody ran the same line again, the second one would fit. Step 0, row 1, found a sign that ties the process to our start: the shell's count of page faults from children that have ended (4.2). Right after a start the argument list can still read empty. That means "not yet", not "wrong": the daemon looks again until its time is up, and binds nothing if the list stays empty.
 3. It stores the launch record: the machine's boot ID, the Herdr server, the terminal, the shell, and the agent's PID, start time and program file. The file is kept as device and inode, because an update can put another file at the same path. The boot ID is needed because start times count from the boot (HA `internal/report/lineage.go:36-43`, FACT). The binding revision becomes 1. If the daemon stops before this is stored, the spawn has failed; the record is never made up afterwards from arguments that match.
-4. The helper calls the daemon as soon as Claude starts it, before the first turn. Hook and helper are the same program under the same parent; the arguments the kernel shows and a registration call that only the helper makes tell those two apart. While a stored helper lives, no second one is accepted. **An empty place is the weak spot,** before the first registration and after the helper ended: a copy that took over the process of a tool shell has the same parent, program and arguments. So a helper is stored only if something the kernel shows ties it to Claude's own start of that MCP server, such as the two pipes it shares with Claude. OPEN whether such a sign exists. Row 3 of step 0 tries it with the place empty; if a stranger cannot be told from the helper there, the design stops. Until a helper is stored, nobody reads.
+4. The helper calls the daemon as soon as Claude starts it, before the first turn. Hook and helper are the same program under the same parent; the arguments the kernel shows and a registration call that only the helper makes tell those two apart. While a stored helper lives, no second one is accepted. **An empty place is the weak spot,** before the first registration and after the helper ended: a copy that took over the process of a tool shell has the same parent, program and arguments. The kernel must show that Claude holds the other ends of the helper’s standard input and output. With the place empty, only those connections and Claude’s kernel session and terminal distinguished the helper from the copy (4.2). The daemon must check both. Until a helper is stored, nobody reads.
 5. A handoff's successor is recognised in the same way, but bound only in the commit that completes the handoff.
 6. Nobody can ask to be bound. A Claude started by hand, by a resume, after an update or by Herdr's own agent resume is a new process and gets nothing. Its worker's mail is held and the boss is told. In the pilot the way out is to retire the worker and spawn a new one.
 
@@ -156,12 +156,12 @@ The launch ID is no secret and grants nothing; what counts is the whole record. 
 | The agent replaced itself with a shell (same PID and start) | step 3: another program file |
 | A second Claude, or a nested `claude -p` | step 2: its helper has another parent |
 | Copied environment, launch ID, worker ID or claim ID | not used as proof |
-| The wake hook, or another program Claude starts directly | step 2, while the real helper lives. With the place empty: only the sign of step 4 of "How a binding begins", OPEN, and a stop if there is none |
+| The wake hook, or another program Claude starts directly | step 2, while the real helper lives. With the place empty, the checks in step 4 of "How a binding begins" refused the tested hook and copy. A direct child that matches every check remains indistinguishable (4.2). |
 | An old session after handoff | steps 3 and 5 |
 | `/clear`, reported | the revision rises; an open claim becomes uncertain (1.7) |
 | `/clear`, report lost | **nothing.** The same process goes on; see below |
 | Daemon restart | the stored record is checked again; the same process keeps its binding |
-| A change between step 6 and the last byte | nothing. The bytes go to the helper's own pipe, never to a terminal |
+| A change between step 6 and the last byte | nothing. The bytes go to the helper's own connection, never to a terminal |
 
 **The conversation: tried in step 0, asked after it**
 - **What we know.** A stdio server keeps the session ID it was started with, also after `/clear` ([environment variables](https://code.claude.com/docs/en/env-vars), DOC). So the helper cannot tell us. The `SessionStart` hook can, but it runs beside the request, may come late and may be lost.
@@ -173,7 +173,7 @@ The launch ID is no secret and grants nothing; what counts is the whole record. 
 - **Same user is no boundary.** A program of the same Unix user can open `state.db` or debug the agent. A60:30 says it: "Policy, not a boundary." This design stops mistakes, stale processes and strangers that use the daemon. "Zero unauthorized reads" in Part 4 means reads through the daemon.
 - **The helper's place must not be open to a copy.** This is not a risk to accept. It is a stop, if row 3 of step 0 finds no way to tell them apart.
 - **Linux names who connected,** at the moment of connecting ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html), DOC), not who holds the socket now. So the helper opens one connection per call, starts no program and passes the connection to nobody. macOS cannot make this whole check, so the pilot is Linux only.
-- **OPEN:** that Claude Code really starts the MCP helper and the hook as direct children, without a shell between. The docs promise it for hooks in "exec form" (DOC); the MCP document says only "subprocess". If a shell stands between, there is no exception: the proof fails and the question goes back to the owner.
+- On the tested build Claude started the MCP helper directly in all 15 plain starts and reconnects (4.2). **OPEN:** the separate hook check in row 2. The docs promise it for hooks in "exec form" (DOC); the MCP document says only "subprocess". If a shell stands between, there is no exception: the proof fails and the question goes back to the owner.
 - **OPEN:** that compaction keeps the session ID, and whether a subagent inside the same process can call our tools. A compaction with a new ID counts as a new revision, which is safe and only more troublesome. A subagent would count as the worker.
 
 ### 1.6 When a read is authorized
@@ -702,7 +702,7 @@ sequenceDiagram
 | 9 | **Start a handoff** (milestone 2): `worker spawn --replaces`, named by ADR-001 D7 and A33 | 8, and an untyped first order (1.7) | `internal/workforce/spawn.go`, `ack.go`, `retire.go`, `internal/store/handoffs.go`, `internal/daemon/mailcaller.go`, `internal/cli/workforce.go` | `BeginHandoff` exists | Lost replies across a handoff, live | 250 to 500, 1 to 2 |
 | 10 | **Broker slice** (milestone 3) | 8 | `proto/`, `buf.yaml`, `internal/bus`, `internal/store/outbox.go`, a migration, `internal/daemon` | Ideas of 2.8 | Faults at each settlement; broker off | 650 to 1,200, 3 to 4 |
 
-Nothing merges here without a caller in the program. So packages 1 to 3 are reviewed one by one on a branch and merge together with package 4. The numbers of tries are planned repetitions; what they cost in time and usage is not measured.
+Nothing merges here without a caller in the program. So packages 1 to 3 are reviewed one by one on a branch and merge together with package 4. The cost of the full plan is unknown. Time and usage were measured for rows 1 and 3 only.
 
 ### 3.3 Milestone 1, file by file
 All under `internal/`; # is the package of 3.2.
@@ -801,7 +801,7 @@ Not to be run now. **Fake:** test host, test client, real SQLite. **Live:** need
 2. **Launch.** A driver makes a tab, notes its shell, writes down what it will ask, and calls Herdr's `agent.start` with kind `claude`, as spawn does. It never starts Claude itself. Herdr takes `claude` from the shell's path, so the observer checks that the program file seen is the pinned build. The arguments, with a new `<launch>` for each start: `--name step0 --model <model> --strict-mcp-config --mcp-config <A> --settings <B> --allowedTools mcp__aworkforce__search,mcp__aworkforce__describe,mcp__aworkforce__execute` ([CLI reference](https://code.claude.com/docs/en/cli-reference), DOC). `<model>` is the cheapest Claude model that gives a fair result, named with the results.
 3. **Configuration.** `<A>` and `<B>` as below. The `PreToolUse` entry is there in row 6 only. Row 3 also allows `Bash`, and row 11 `Write`, so that no permission dialog spoils the try.
 4. **The stand-in**, one program `step0`: `helper` has the three tools, invented messages, and the keys, claims and receipts of 1.9 in a file; `report` passes on what `SessionStart` says; `wait` ends with code 2 when told to; `ticket` fetches a ticket and puts it into the call; a verifier, apart from them, accepts or refuses tickets.
-5. **The observer** is another program, started from another terminal before the launch. It believes nobody. On each connection it takes the PID from the kernel, and reads parent, start time, program file, a hash of the arguments and the pipes from `/proc`. It takes the conversation from the transcript that Claude writes in its configuration folder, never from the hook under test. If a call cannot be found there with its session, row 6 cannot pass.
+5. **The observer** is another program, started from another terminal before the launch. It believes nobody. On each connection it takes the PID from the kernel, and reads parent, start time, program file, a hash of the arguments and the connections from `/proc`. It takes the conversation from the transcript that Claude writes in its configuration folder, never from the hook under test. If a call cannot be found there with its session, row 6 cannot pass.
 6. **Records.** One line for each try, failed ones too: row, number, launch, the observer's facts for shell, agent and caller, the session, question, answer, verdict. Times are milliseconds since boot, from one clock. No raw arguments. The owner gets the lines with the summary.
 
 ```json
@@ -826,6 +826,20 @@ Not to be run now. **Fake:** test host, test client, real SQLite. **Live:** need
 | 11 | The stand-in commits the claim, or the receipt, and drops its own answer; the helper says `outcome_unknown` within 30 s. The invented order is to write one file, which the observer watches. 10 each, 20 | The same call again, one claim, one receipt, no file before the confirmed receipt, and the file there after it, 20 of 20 | As row 10. A helper that repeats by itself would be a change of design and goes back to the owner |
 
 Rows 1 and 3 come first; a stop ends step 0. Together 295 tries, 40 of them at the verifier without a model. Step 0 tests Claude, Herdr and Linux with stand-ins. Part 5 separates that evidence from the checks on the built daemon in 4.1.
+
+**Results of rows 1 and 3** (28 December 2026). Both passed: 100 tries, none failed, none void. Claude Code 2.1.358 with the model claude-haiku-5-5, Linux 7.2.15-76070215-generic on x86_64, Herdr 0.9.5 on a test server of its own. An observer outside Claude took its facts from the kernel and from Herdr, and a stand-in took the place of our helper and hooks. What counts as a pass was written down before the first try and not changed. An earlier run stopped after five passes on a fault of the test rig. It is not counted; the rig was repaired and looked at again before the 100.
+
+| Row | Tried | Result |
+|---|---|---|
+| 1, plain start | Claude started on request | 10 of 10 bound to the request |
+| 1, swapped start | the first Claude ended and the same line run again by hand | the second taken for the first: 0 of 10. Only the shell's count of page faults from ended children told them apart |
+| 1, reconnect | the MCP server reconnected | the new helper was Claude's own child and was accepted, 5 of 5 |
+| 3, strangers | wake hook, shell command, a copy that replaces the tool shell, a nested Claude; each with the helper alive, before it registered and after it ended | accepted: 0 of 60 |
+| 3, rightful helper | the helper Claude starts, at the same three moments | accepted: 15 of 15 |
+
+With no helper registered, the copy had the right parent, program and arguments. Only its lack of the two Unix socket connections to Claude and its different kernel session and terminal gave it away.
+
+**What this does not show.** The same user is no boundary: a program of that user can debug Claude or the daemon. A process that Claude itself starts directly, with both connections to Claude, in its session and with the helper's exact line, is not told from the helper; a hook or a second MCP entry set up that way would do it. Nothing here is about the conversation (row 6), our daemon (4.1) or other versions.
 
 **The rest of the versions.** `SO_PEERCRED` and a readable `/proc` are enough; `SO_PEERPIDFD` needs a newer kernel (REPORTED) and is not required. Go 1.26.12; SDK v1.9.1; for milestone 3 nats-server v2.15.3. No build with these together was tried. The daemon accepts protocol 22 only, unless somebody overrides it (HA `internal/daemon/daemon.go:26, 281-285`, FACT). **Open after step 0:** the 15, 30 and 45 seconds, and Herdr with restore on (both live, matrix); the triggers as SQL, and the old programs against them (no live session, package 1); Rex with this design, which needs a licence decision (later).
 
@@ -854,7 +868,7 @@ Any one of these: a wrong reader; a byte of fetched mail, of its wake or of a no
 | # | Decided | What it means |
 |---|---|---|
 | 1 | The rule on the first page, as a proposal | That no pilot mail is typed already stands (1.2). This would make it the rule; the ADR stays "Proposed" and changes nothing until milestone 1 is allowed |
-| 2 | The two deciding live checks run first: rows 1 and 3 of step 0 (4.2) | A stop in either ends step 0, and the design goes back to the owner. Step 0 writes none of our program. It costs usage that we have not measured |
+| 2 | The two deciding live checks run first: rows 1 and 3 of step 0 (4.2) | Done: both passed, 100 of 100 tries. The other rows wait for a further go. Step 0 writes none of our program |
 
 **What is asked later, with the results, and what we lean to**
 
