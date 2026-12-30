@@ -12,6 +12,34 @@ Two binaries:
 herdr runs the plugin from `herdr-plugin.toml`; see
 [herdr's plugin docs](https://herdr.dev/docs/plugins/) for the model.
 
+## Install or update on Linux amd64
+
+Pause the teams on this server. In a local herdr pane, download the
+`herdr-agentisan` file from the [release you chose](https://github.com/abanna/herdr-agentisan/releases)
+into an empty directory. Check its GitHub build attestation **before** running it.
+Stop if verification fails or the tag in the proof differs from the one you chose.
+
+```sh
+gh attestation verify ./herdr-agentisan --repo abanna/herdr-agentisan --signer-workflow abanna/herdr-agentisan/.github/workflows/release.yml
+chmod +x ./herdr-agentisan
+./herdr-agentisan install
+herdr-agentisan daemon health --json
+```
+
+Use the same command for updates. The installer keeps a private copy of the
+database beside it before switching. On first start the daemon creates the
+database. On later starts it applies any migrations. The installer links the
+command in `$GOBIN` (default `~/go/bin`) if that directory is on PATH. It
+leaves an existing program alone. Follow any link instructions it prints.
+Check that the commit in health and `herdr-agentisan version --json` matches
+the verified build before resuming teams.
+
+If startup exits before answering and the schema is unchanged, the installer
+tries to start the previous running version. It never rolls back messages.
+If the schema changed, the plugin stays disabled. Verify a compatible fixed
+file and run `./herdr-agentisan install` again. Keep teams paused if health
+doesn't answer. A hung daemon does not trigger automatic rollback.
+
 ## Start a new team
 
 1. With the plugin running, run `herdr-agentisan team check --project P`.

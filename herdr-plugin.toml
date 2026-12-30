@@ -72,3 +72,10 @@ title = "Agentisan dashboard"
 description = "The team dashboard, read from the daemon"
 placement = "split"
 command = ["bin/herdr-agentisan", "dashboard"]
+
+# Only a freshly staged build accepts this one-shot action.
+[[actions]]
+id = "install"
+title = "Agentisan: finish staged install"
+contexts = ["global"]
+command = ["bin/herdr-agentisan", "install"]
