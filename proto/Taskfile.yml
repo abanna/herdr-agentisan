@@ -1,0 +1,13 @@
+# Run task --dir proto check from the repository root.
+# The baseline is the original v1 contract. Keep it fixed when extending v1.
+version: '3'
+vars:
+  BUF: go run github.com/bufbuild/buf/cmd/buf@v1.57.2
+tasks:
+  check:
+    cmds:
+      - '{{.BUF}} lint'
+      - '{{.BUF}} breaking --against baseline'
+  generate:
+    cmds:
+      - '{{.BUF}} generate'
