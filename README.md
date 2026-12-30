@@ -40,6 +40,12 @@ If the schema changed, the plugin stays disabled. Verify a compatible fixed
 file and run `./herdr-agentisan install` again. Keep teams paused if health
 doesn't answer. A hung daemon does not trigger automatic rollback.
 
+If the install action fails to launch or its log disappears, check daemon
+health and retry the verified file with `./herdr-agentisan install`. A busy
+install lock means a switch or another installer is still running. Wait for
+it to finish and retry. Leave `install.lock` in place. The operating system
+releases the lock when the process exits.
+
 ### Keep a backup
 
 From a pane on the same server, run `herdr-agentisan db backup` even while

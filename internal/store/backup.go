@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -72,8 +73,7 @@ func Backups(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("list backups: %w", err)
 	}
 	var rows strings.Builder
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
+	for _, e := range slices.Backward(entries) {
 		if match, _ := filepath.Match("backup-*.db", e.Name()); !match {
 			continue
 		}

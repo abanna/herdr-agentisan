@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -59,6 +60,8 @@ func TestInstallOneBinary(t *testing.T) {
 	_, err := runCtx(ctx, "install")
 	close(release)
 	require.ErrorContains(t, err, "install lock")
+	require.ErrorContains(t, err, "retry install")
+	require.ErrorContains(t, err, "backup not taken")
 	require.NoError(t, <-done)
 	mu.Lock()
 	defer mu.Unlock()
@@ -114,6 +117,7 @@ func TestInstallExit(t *testing.T) {
 			require.NoError(t, err)
 			root := filepath.Join(p.Dir, "new")
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "bin", "pending"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(e.stateDir, "install.lock"), []byte(root), 0o600))
 			hooks.Spawn = func(ctx context.Context) (daemon.Spawned, error) {
 				// Model process exit even though this test still owns the old PID.
 				require.NoError(t, os.Remove(p.Lock))
@@ -149,4 +153,89 @@ func TestInstallExit(t *testing.T) {
 			require.Equal(t, "new mail", text)
 		})
 	}
+}
+
+// Losing the reply to an invoked action cannot tell us it has stopped.
+func TestInstallLostLog(t *testing.T) {
+	t.Parallel()
+	linked := make(chan string, 2)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	e := newDaemonEnvWith(t, func(r herdrtest.Request) herdrtest.Reply {
+		switch r.Method {
+		case "plugin.link":
+			var p struct{ Path string }
+			if err := json.Unmarshal(r.Params, &p); err != nil {
+				t.Error(err)
+			}
+			linked <- p.Path
+		case "plugin.disable":
+			close(started)
+			<-release
+			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "failed", Message: "cannot disable"}}
+		case "plugin.action.invoke":
+			return herdrtest.Reply{Result: map[string]any{"log": map[string]string{"log_id": "running"}}}
+		case "plugin.log.list":
+			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "log_unavailable", Message: "unreadable log"}}
+		}
+		return herdrtest.Reply{Result: map[string]string{"type": "ok"}}
+	})
+	ctx := daemonCtx(t, e, nil, &bytes.Buffer{})
+	_, err := runCtx(ctx, "install")
+	require.ErrorContains(t, err, "action log")
+	require.Len(t, linked, 1)
+	o := daemon.Options{StateDir: e.stateDir, HerdrSocket: e.herdrSock, Team: &daemon.TeamOptions{Binary: filepath.Join(<-linked, "bin", "herdr-agentisan")}}
+	done := make(chan error, 1)
+	go func() { done <- daemon.Switch(t.Context(), o) }()
+	select {
+	case <-started:
+	case err = <-done:
+		t.Fatalf("switch stopped before disable: %v", err)
+	case <-t.Context().Done():
+		t.Fatal("no switch")
+	}
+	_, err = runCtx(ctx, "install")
+	close(release)
+	require.ErrorContains(t, err, "install lock")
+	require.ErrorContains(t, err, "retry install")
+	require.ErrorContains(t, err, "backup not taken")
+	require.ErrorContains(t, <-done, "cannot disable")
+	require.Empty(t, linked)
+	_, err = runCtx(ctx, "install")
+	require.ErrorContains(t, err, "action log")
+	require.Len(t, linked, 1)
+}
+
+// A rejected invocation never starts Switch. A retry must get all the way
+// through linking, and the first build must no longer be able to take over.
+func TestInstallRetryAfterRejectedInvoke(t *testing.T) {
+	t.Parallel()
+	linked := make(chan string, 2)
+	var disables atomic.Int32
+	e := newDaemonEnvWith(t, func(r herdrtest.Request) herdrtest.Reply {
+		switch r.Method {
+		case "plugin.link":
+			var p struct{ Path string }
+			if err := json.Unmarshal(r.Params, &p); err != nil {
+				t.Error(err)
+			}
+			linked <- p.Path
+		case "plugin.action.invoke":
+			return herdrtest.Reply{Error: &herdrtest.ErrorBody{Code: "unavailable", Message: "action unavailable"}}
+		case "plugin.disable":
+			disables.Add(1)
+		}
+		return herdrtest.Reply{Result: map[string]string{"type": "ok"}}
+	})
+	ctx := daemonCtx(t, e, nil, &bytes.Buffer{})
+	for range 2 {
+		_, err := runCtx(ctx, "install")
+		require.ErrorContains(t, err, "action unavailable")
+	}
+	require.Len(t, linked, 2)
+	first := <-linked
+	require.NotEqual(t, first, <-linked)
+	o := daemon.Options{StateDir: e.stateDir, HerdrSocket: e.herdrSock, Team: &daemon.TeamOptions{Binary: filepath.Join(first, "bin", "herdr-agentisan")}}
+	require.ErrorContains(t, daemon.Switch(t.Context(), o), "staged")
+	require.Zero(t, disables.Load())
 }

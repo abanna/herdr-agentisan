@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -474,6 +475,13 @@ type StartResult struct {
 // is ErrDaemonExited. Start never takes the lock itself, so the daemon it
 // spawns cannot end up waiting on its parent.
 func Start(ctx context.Context, o Options) (StartResult, error) {
+	// A freshly linked installation may be awaiting confirmation of the
+	// server directory. Even startup on a server restart must wait.
+	if o.Team != nil && o.Team.Binary != "" {
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(o.Team.Binary), "pending")); !errors.Is(err, os.ErrNotExist) {
+			return StartResult{}, fmt.Errorf("%w: staged install incomplete", ErrInstall)
+		}
+	}
 	o = o.withDefaults()
 	paths, err := PathsFor(o.StateDir, o.HerdrSocket)
 	if err != nil {

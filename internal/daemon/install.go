@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,14 +28,19 @@ func Install(ctx context.Context, o Options, lookup func(string) (string, bool))
 	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
 		return "", fmt.Errorf("install directory: %w", err)
 	}
-	f, err := openLock(filepath.Join(o.StateDir, "install.lock"))
+	// Keep callers serialized through publication. Transfer the second lock
+	// to Switch by recording the only build allowed to claim it. A retry
+	// supersedes a delayed invocation, but never a switch already in flight.
+	caller, err := installLock(os.Open(o.StateDir)) // #nosec G304 -- plugin state directory
 	if err != nil {
-		return "", err
+		return "not taken", err
 	}
-	defer f.Close() //nolint:errcheck // lock only
-	if err := tryLock(f); err != nil {
-		return "", fmt.Errorf("install lock: %w", err)
+	defer caller.Close() //nolint:errcheck // lock only
+	action, err := installLock(openLock(filepath.Join(o.StateDir, "install.lock")))
+	if err != nil {
+		return "not taken", err
 	}
+	defer action.Close() //nolint:errcheck // lock only
 	backup := "no prior database"
 	if _, err := os.Lstat(p.DB); !errors.Is(err, os.ErrNotExist) {
 		backup, err = store.Backup(ctx, p.DB)
@@ -46,10 +52,27 @@ func Install(ctx context.Context, o Options, lookup func(string) (string, bool))
 	if err != nil {
 		return backup, err
 	}
+	if err := os.WriteFile(action.Name(), []byte(root), 0o600); err != nil { // #nosec G703 -- private lock file
+		return backup, fmt.Errorf("reserve install: %w", err)
+	}
+	if err := unlock(action); err != nil {
+		return backup, err
+	}
 	if err := activate(ctx, herdr.Client{SocketPath: o.HerdrSocket}, root, "install", o.Team.Dashboard.PluginID); err != nil {
 		return backup, err
 	}
 	return backup, publish(o.StateDir, root, lookup)
+}
+
+func installLock(f *os.File, err error) (*os.File, error) {
+	if err != nil {
+		return nil, fmt.Errorf("open install lock: %w", err)
+	}
+	if err := tryLock(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("install lock: %w, retry install when it finishes", err)
+	}
+	return f, nil
 }
 
 func stage(dir string) (string, error) {
@@ -114,15 +137,27 @@ func Switch(ctx context.Context, o Options) error {
 		return err
 	}
 	root := filepath.Dir(filepath.Dir(o.Team.Binary))
-	if filepath.Dir(root) != p.Dir || os.Remove(filepath.Join(root, "bin", "pending")) != nil {
+	action, err := installLock(openLock(filepath.Join(o.StateDir, "install.lock")))
+	if err != nil {
+		return fmt.Errorf("staged install: %w", err)
+	}
+	defer action.Close() //nolint:errcheck // release on every exit, even if the caller lost the log
+	target, err := io.ReadAll(action)
+	if err != nil || string(target) != root || filepath.Dir(root) != p.Dir {
 		return fmt.Errorf("%w: no staged install for this server", ErrInstall)
 	}
+	defer action.Truncate(0) //nolint:errcheck // a retry overwrites the reservation under lock
 	c := herdr.Client{SocketPath: o.HerdrSocket}
 	id := map[string]string{pluginKey: o.Team.Dashboard.PluginID}
 	old, healthErr := Health(ctx, p.Socket)
-	exe, readErr := os.Readlink(fmt.Sprintf("/proc/%d/exe", old.PID))
+	proc := fmt.Sprintf("/proc/%d/exe", old.PID)
+	exe, readErr := os.Readlink(proc)
+	original, _ := os.Stat(proc)
 	if err := c.Call(ctx, "plugin.disable", id, &struct{}{}); err != nil {
 		return fmt.Errorf("disable: %w", err)
+	}
+	if err := os.Remove(filepath.Join(root, "bin", "pending")); err != nil {
+		return fmt.Errorf("consume staged install: %w", err)
 	}
 	if err := Stop(ctx, o); err != nil && !errors.Is(err, ErrNotRunning) {
 		return err
@@ -135,7 +170,7 @@ func Switch(ctx context.Context, o Options) error {
 		return nil
 	}
 	if errors.Is(err, ErrDaemonExited) && healthErr == nil && readErr == nil {
-		if v, e := store.Layout(ctx, p.DB); e == nil && v == old.StoreVersion {
+		if v, e := store.Layout(ctx, p.DB); e == nil && v == old.StoreVersion && sameBuild(exe, original) {
 			if e := activate(ctx, c, filepath.Dir(filepath.Dir(exe)), "daemon-restart", o.Team.Dashboard.PluginID); e != nil {
 				return errors.Join(err, e)
 			}
@@ -177,4 +212,11 @@ func publish(state, root string, lookup func(string) (string, bool)) error {
 		}
 	}
 	return nil
+}
+
+// sameBuild refuses a deleted or replaced executable. In particular a checkout
+// rebuilt since the old daemon started no longer names the running inode.
+func sameBuild(exe string, original os.FileInfo) bool {
+	current, err := os.Stat(exe)
+	return err == nil && original != nil && os.SameFile(current, original)
 }
