@@ -393,6 +393,23 @@ func paneOf(id, tab string) map[string]any {
 	return map[string]any{"pane_id": id, "workspace_id": "w1", "tab_id": tab, "terminal_id": "term_" + id}
 }
 
+// The poll and pane.get agree on the terminals in the placement fixtures.
+func placeTerminals() map[string]string {
+	terminals := make(map[string]string)
+	for _, id := range []string{"w1:pB", "w1:pD", "w1:pE", "w1:pF", "w1:pS", "w1:p2", "w1:pX"} {
+		terminals[id] = "term_" + id
+	}
+	return terminals
+}
+
+func placedPane(r herdrtest.Request, tab string) herdrtest.Reply {
+	var params struct {
+		PaneID string `json:"pane_id"`
+	}
+	_ = json.Unmarshal(r.Params, &params)
+	return herdrtest.Reply{Result: map[string]any{"type": "pane_info", "pane": paneOf(params.PaneID, tab)}}
+}
+
 // placeHerdr is a herdr whose panes run the processes procs gives them: a
 // shell pid and foreground argv by pane. failing fails every process read.
 func placeHerdr(t *testing.T, failing bool) herdr.Client {
@@ -407,6 +424,8 @@ func placeHerdr(t *testing.T, failing bool) herdr.Client {
 	argv := map[string][]string{"w1:pD": dashboard, "w1:pE": {"/opt/bin/herdr-agentisan", "board", "read"}, "w1:pF": {"other-tool", "dashboard"}, "w1:pX": dashboard, "w1:pS": dashboard}
 	srv := herdrtest.Start(t, func(r herdrtest.Request) herdrtest.Reply {
 		switch r.Method {
+		case "pane.get":
+			return placedPane(r, "t1")
 		case "pane.list":
 			return herdrtest.Reply{Result: map[string]any{"type": "pane_list", "panes": panes}}
 		case "pane.process_info":
@@ -459,7 +478,7 @@ func boardStat(pid int) (report.Stat, error) {
 // kernel told nothing of, and the check fails closed.
 func TestPlaceBoardCaller(t *testing.T) {
 	t.Parallel()
-	model := &team.Model{Projects: []team.Project{{
+	model := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{
 		Name: "ha",
 		// w1:pS is an unlabelled split in the boss's tab, so the tabs
 		// resolver includes it among the boss's panes.
@@ -691,10 +710,12 @@ func edgeHerdr(t *testing.T, tab string, argv []string) herdr.Client {
 	t.Helper()
 	srv := herdrtest.Start(t, func(r herdrtest.Request) herdrtest.Reply {
 		switch r.Method {
+		case "pane.get":
+			return placedPane(r, tab)
 		case "pane.list":
 			return herdrtest.Reply{Result: map[string]any{"type": "pane_list", "panes": []map[string]any{
-				{"pane_id": "w1:pB", "workspace_id": "w1", "tab_id": tab, "terminal_id": "term_B"},
-				{"pane_id": "w1:pD", "workspace_id": "w1", "tab_id": tab, "terminal_id": "term_D"},
+				paneOf("w1:pB", tab),
+				paneOf("w1:pD", tab),
 			}}}
 		case "pane.process_info":
 			var params struct {
@@ -723,7 +744,7 @@ func TestPlaceBoardCallerEdges(t *testing.T) {
 	uid := os.Getuid()
 	me := daemon.Peer{PID: 200, UID: uint32(uid), Known: true} //nolint:gosec // G115: a test's uid fits
 	bossIn := func(tab string) func() (*team.Model, map[string]string) {
-		m := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{ID: "ha-boss", Pane: team.Pane{ID: "w1:pB", TabID: tab}}}}}}
+		m := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{ID: "ha-boss", Pane: team.Pane{ID: "w1:pB", TabID: tab}}}}}}
 		return func() (*team.Model, map[string]string) { return m, nil }
 	}
 	dashboard := []string{"herdr-agentisan", "dashboard"}
@@ -741,7 +762,7 @@ func TestBoardPeekFromSecondBossSplitLeavesOutgoingUnread(t *testing.T) {
 	t.Parallel()
 	st := boardStore(t)
 	p := boardPost(t, st, "ha", "keep")
-	model := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
+	model := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
 		{Pane: team.Pane{ID: "w1:pB", TabID: "t1"}},
 		{Pane: team.Pane{ID: "w1:pE", TabID: "t1"}},
 	}}}}

@@ -127,7 +127,7 @@ func (h *besideHerdr) ListAgents(context.Context) ([]herdr.AgentInfo, error) {
 func besideTeam(t *testing.T, other team.Worker) (*besideHerdr, func(pid int) (daemon.BoardCaller, error)) {
 	t.Helper()
 	other.ID, other.Pane.ID, other.Pane.TabID = "w1:pE", "w1:pE", "t1"
-	m := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
+	m := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
 		{ID: "w1:pB", Pane: team.Pane{ID: "w1:pB", TabID: "t1", Name: "ha-boss", Agent: "claude"}},
 		other,
 		{Bound: true, Pane: team.Pane{ID: "w1:pF", TabID: "t1", Agent: "claude"}},
@@ -256,7 +256,7 @@ func TestNoNameBesideTheBoss(t *testing.T) {
 // before the first poll and the labelled dashboard split running a command.
 func TestHookBesideTheBossOutsideTheModel(t *testing.T) {
 	t.Parallel()
-	m := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{Pane: team.Pane{ID: "w1:pB", TabID: "t1", Agent: "claude"}}}}}}
+	m := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{Pane: team.Pane{ID: "w1:pB", TabID: "t1", Agent: "claude"}}}}}}
 	place := daemon.PlaceBoardCaller(func() (*team.Model, map[string]string) { return m, map[string]string{"ha": "ha-boss"} }, placeHerdr(t, false), boardStat, 42)
 	sock, _, _ := daemon.ServeBoard(t, shortDir(t), boardStore(t), func(ctx context.Context, p daemon.Peer) (daemon.BoardCaller, error) {
 		p.UID, p.PID, p.Known = 42, 501, true
@@ -277,7 +277,7 @@ func TestHookBesideTheBossRechecks(t *testing.T) {
 			h := &besideHerdr{Client: placeHerdr(t, false)}
 			boss := &herdr.Agent{PaneID: "w1:pB", Name: "ha-boss"}
 			h.holder.Store(boss)
-			m := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
+			m := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{
 				{Pane: team.Pane{ID: "w1:pB", Agent: "claude"}}, {Pane: team.Pane{ID: "w1:pE", Agent: "claude"}},
 			}}}}
 			place := daemon.PlaceBoardCaller(func() (*team.Model, map[string]string) { return m, map[string]string{"ha": "ha-boss"} }, h, boardStat, 42)
@@ -356,7 +356,7 @@ func TestProbeBossUnseenInModel(t *testing.T) {
 
 func TestLoneBossSkipsNameLookup(t *testing.T) {
 	t.Parallel()
-	m := &team.Model{Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{Pane: team.Pane{ID: "w1:pB", Agent: "claude"}}}}}}
+	m := &team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{Name: "ha", Boss: []team.Worker{{Pane: team.Pane{ID: "w1:pB", Agent: "claude"}}}}}}
 	h := &besideHerdr{Client: placeHerdr(t, false)}
 	place := daemon.PlaceBoardCaller(func() (*team.Model, map[string]string) { return m, map[string]string{"ha": "ha-boss"} }, h, boardStat, 42)
 	who, err := place(t.Context(), daemon.Peer{Known: true, UID: 42, PID: 101})

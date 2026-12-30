@@ -57,6 +57,8 @@ type Model struct {
 	MaybeWorker map[string]bool
 
 	MissingLabels map[string]string // diagnostic only, by boss tab ID
+	// PaneTerminals records the poll's terminal IDs even for excluded dashboard splits.
+	PaneTerminals map[string]string
 }
 
 // Project is one configured project's team.

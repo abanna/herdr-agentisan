@@ -16,7 +16,7 @@ import (
 // meanwhile (#359): one now placed otherwise, or nowhere, is not allowed. The
 // daemon's stop or a later wait that came by then ends it first. Where the
 // caller cannot be placed, or not in time to answer inside the op's budget,
-// nothing says it moved, and the wait answers (#365).
+// the wait answers (#365), except when its terminal is unconfirmed (#427).
 func (b *board) stillPlaced(ctx context.Context, who boardCaller, gone <-chan struct{}) error {
 	end, _ := ctx.Deadline() // every op has one
 	probe, cancel := context.WithDeadline(ctx, end.Add(-ioTimeout/2))
@@ -33,7 +33,7 @@ func (b *board) stillPlaced(ctx context.Context, who boardCaller, gone <-chan st
 	if err == nil && now != who {
 		err = ErrNotAllowed
 	}
-	if errors.Is(err, ErrNotAllowed) {
+	if errors.Is(err, ErrNotAllowed) || errors.Is(err, errBoardTerminal) {
 		return fmt.Errorf("the caller's place changed during the wait: %w", err)
 	}
 	return nil

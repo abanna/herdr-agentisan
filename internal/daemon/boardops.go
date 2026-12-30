@@ -36,7 +36,7 @@ const (
 
 const (
 	// BoardBudget bounds a read: the caller's placement, at most
-	// a pane.list and a pane.process_info a pane in a boss's tab, and one
+	// a pane.get, a pane.list and a pane.process_info a pane in a boss's tab, and one
 	// name check for a split (with a fallback list), then one transaction.
 	BoardBudget = 10 * time.Second
 	// DefaultBoardWait is how long a board wait waits when it is given no
@@ -60,6 +60,8 @@ var (
 	// ErrCannotPlace means herdr could not be asked where a caller runs, so
 	// it is refused as herdr_failed, not as not_allowed.
 	ErrCannotPlace = errors.New("cannot read where the caller runs")
+	// A wait must not answer on a stale terminal, even though the caller can retry.
+	errBoardTerminal = fmt.Errorf("%w: retry once the poll confirms the caller's terminal", ErrNotReady)
 )
 
 // The board ops' refusal codes.
@@ -459,6 +461,7 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 
 // paneProber is what placing a caller asks herdr.
 type paneProber interface {
+	GetPane(ctx context.Context, paneID string) (herdr.PaneInfo, error)
 	GetAgent(ctx context.Context, target string) (herdr.Agent, error)
 	ListAgents(ctx context.Context) ([]herdr.AgentInfo, error)
 	ListPanes(ctx context.Context) ([]herdr.PaneInfo, error)
@@ -514,11 +517,20 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 			probes[pane] = got
 			return got
 		}
+		// A new workspace may reuse both pane and tab IDs (A35). Check
+		// after matching the caller's process, including a dashboard split.
+		confirm := func(who boardCaller) (boardCaller, error) {
+			pane, err := c.GetPane(ctx, who.Pane)
+			if err != nil || pane.PaneID != who.Pane || pane.TerminalID == "" || pane.TerminalID != m.PaneTerminals[who.Pane] {
+				return boardCaller{}, errBoardTerminal
+			}
+			return who, nil
+		}
 		for _, pr := range m.Projects {
 			for _, b := range pr.Boss {
 				switch got := probe(b.Pane.ID); {
 				case got.in && got.dashboard:
-					return boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: b.Pane.ID}, nil
+					return confirm(boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: b.Pane.ID})
 				case got.in && !b.Bound: // a live worker's pane is not the boss's (#264)
 					if m.WorkerRowsUnread {
 						return boardCaller{}, fmt.Errorf("%w: the team poll could not read the worker rows", ErrNotReady)
@@ -530,7 +542,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 					other := func(w team.Worker) bool { return !w.Bound && w.Pane.ID != b.Pane.ID }
 					who := boardCaller{Project: pr.Name, Reader: store.ReaderBoss, Pane: b.Pane.ID}
 					if !slices.ContainsFunc(pr.Boss, other) {
-						return who, nil
+						return confirm(who)
 					}
 					boss := bosses[pr.Name]
 					holder, err := c.GetAgent(ctx, boss)
@@ -547,7 +559,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 					if slices.ContainsFunc(pr.Boss, func(w team.Worker) bool { return other(w) && w.Pane.ID == holder.PaneID }) {
 						return boardCaller{}, fmt.Errorf("%w: another session holds %q in pane %q", ErrNotAllowed, boss, holder.PaneID)
 					}
-					return who, nil
+					return confirm(who)
 				}
 			}
 		}
@@ -562,7 +574,7 @@ func placeBoardCaller(view func() (*team.Model, map[string]string), c paneProber
 						continue
 					}
 					if got := probe(pane.PaneID); got.in && got.dashboard {
-						return boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: pane.PaneID}, nil
+						return confirm(boardCaller{Project: pr.Name, Reader: store.ReaderUser, Pane: pane.PaneID})
 					}
 				}
 			}
