@@ -1,8 +1,151 @@
-# ADR-002 — Workers fetch their own mail
+# ADR-002: aworkforce, workers fetch their mail independent of the terminal host
 
-**Status** Proposed. A build has been tried on a test server.
+**Status** Proposed. Milestone 1 has a build that was tried on a test server. Milestones 2 and 3 have none that is part of this proposal.
+Each milestone needs its own decision before it is built for real, merged, installed or used.
 
-## 1. The problem and the decision
+## 1. The direction
+
+aworkforce is the Go command line and daemon that today is herdr-agentisan.
+It owns the lasting things about a team: who the workers are, their roles and lifecycle, routing and scheduling,
+assignments, mailboxes, handoffs, context and rotation, dashboards, notices and traces.
+A terminal host shows the workers. It does not decide who they are or what mail they get.
+Renaming the repository or the program is not part of this decision.
+
+Today mail depends on the host. The daemon looks at a terminal, then types into it, and the receiver can change in between.
+We forced that change in tests with stand-ins, 120 tries on each host. The text reached the wrong receiver in 40 of 120 on Herdr and 60 of 120 on Rex.
+These are forced cases. They give no rate for ordinary use and do not rank the hosts.
+A better check narrows the gap but cannot close it, because looking and typing stay two steps.
+
+**The rule that changes.** For a worker that fetches, a message is never sent to a terminal.
+It stays in the daemon's database until the worker's own agent process asks for it. The daemon decides on every request whether that process may have it.
+A wake carries no text and gives no right to read.
+
+Five decisions follow from it.
+
+1. **SQLite decides.** The daemon's `state.db` holds every message, who may read it and what happened to it. There is one database and one mailbox for each worker.
+2. **NATS carries hints.** An event says "look again". It never holds the text and never chooses the reader. Mail works with NATS off.
+3. **The host is replaceable.** Herdr is the host today. Rex or another can follow without a change to the mailbox.
+4. **Three tools for the worker.** An MCP server offers `search`, `describe` and `execute` over a list of operations. New operations need no new tool.
+5. **Agentisan Skills stays separate.** A worker should run with or without it. Today the daemon requires it, so that is work to do.
+
+### The milestones
+
+| | What it proves | State |
+|---|---|---|
+| **1. A Claude worker fetches its own mail** | Nothing is typed, strangers are refused, receipts work, unread mail reaches the boss | Built and tried on a test server (section 4) |
+| **2. A replacement takes over** | A successor gets the waiting mail of the worker it replaces, and the old session gets nothing more | Not built (section 2) |
+| **3. Events through NATS** | A message leaves a lasting event, which survives a crash and wakes the right worker | Not built (section 3) |
+| **Later** | Codex workers, other hosts, pooled work, mail over HTTP, running without Skills | Not designed in full (section 5) |
+
+## 2. Milestone 2: a replacement takes over
+
+A worker's place outlives its session. When a session is replaced, its successor should receive the mail that still waits.
+
+- While a handoff is pending, no new message is shown. The old session can still confirm the one it was shown.
+- A handoff completes only when no message is left shown but unconfirmed. Otherwise the boss decides about that message first.
+- After completion only the successor's process can fetch. The old one is refused, even with the same name and terminal.
+- If the handoff is called off, the old session continues, provided it is still the same process. Otherwise the mail waits and the boss is told.
+- A retired worker's mail never passes to a new worker with a new ID.
+
+One question is open. Somebody has to tell the successor which handoff file to read, and that first order must not be typed either.
+The first way to try is the wake of milestone 1 with an instruction of its own.
+In the build of milestone 1 the database refuses a handoff for a fetching worker. This milestone lifts that.
+
+## 3. Milestone 3: events through NATS
+
+NATS passes short messages between parts of a program or between programs. JetStream is the part of it that stores them,
+so that a reader that was away can catch up. Both run inside the daemon. There is no server to install and no open port.
+
+### How a message travels
+
+```mermaid
+sequenceDiagram
+    participant B as Boss
+    participant D as Daemon
+    participant S as SQLite
+    participant N as NATS JetStream
+    participant W as Worker
+    B->>D: send
+    D->>S: message and outbox row, in one transaction
+    D-->>B: queued
+    D->>N: event with IDs only
+    N-->>D: stored
+    D->>S: outbox row marked published
+    N->>D: event delivered to the daemon's consumer
+    D->>S: is mail waiting for this worker?
+    D-->>W: wake with a count, no text
+    D->>N: event acknowledged
+    W->>D: inbox.claim
+    D->>S: check the process, take the oldest message
+    D-->>W: the text
+    W->>D: inbox.ack
+    D->>S: receipt recorded
+```
+
+1. **Outbox.** The daemon writes the message and an outbox row in the same transaction. Either both exist or neither does.
+   So a crash after the commit cannot lose the event: the row is still there and still due.
+2. **Relay.** It reads due rows at start, after a reconnect and on a timer, and publishes them.
+   It marks a row published only after JetStream has confirmed that the event is stored. After five failed tries it parks the row and reports it.
+3. **Stream.** JetStream keeps the event in files beside `state.db`, limited by age and size.
+   The subject is `aw.mail.v1.ready.<project>.<worker>.<generation>`.
+4. **Consumer.** One lasting consumer inside the daemon receives the event. It reads SQLite again, wakes the waiting worker and only then acknowledges.
+   If it cannot tell whether that worked, it does not acknowledge, and JetStream delivers the event again. After ten tries the failure is stored.
+5. **Repair.** Every five minutes the daemon compares waiting mail with the outbox and adds what is missing.
+
+Workers never connect to NATS. They ask the daemon, which checks the process each time as in milestone 1.
+
+### The event
+
+```proto
+message MailReady {
+  string event_id   = 1; // the same on every retry
+  string project_id = 2;
+  string worker_id  = 3;
+  int64  generation = 4;
+  string message_id = 5;
+  string trace_id   = 6;
+}
+```
+
+It holds no text, sender, reason or credential. Neither do its headers, logs, traces or failure records.
+Protobuf defines the shape and Buf checks that a later version stays compatible.
+
+### When something fails
+
+| What fails | What happens |
+|---|---|
+| The daemon stops after the commit, before publishing | The outbox row is still due and is published at the next start |
+| JetStream's answer is lost | The event is published again with the same ID. JetStream drops the copy within two minutes. A later copy causes one more look at SQLite |
+| Events arrive late, twice or out of order | Each one only causes a look. SQLite serves the oldest message |
+| The worker was replaced or retired | The event names an older generation and wakes nobody. The message stays where SQLite has it |
+| NATS is down or its files are gone | Mail still arrives, because the worker's hook also looks at SQLite on a timer. The age of the oldest unpublished event is reported |
+
+Three answers stay apart. JetStream's answer means the event is stored. The worker's receipt means it has the text.
+Only the worker's own report says that the work is done. None of this promises that work is done exactly once.
+
+### What it is for
+
+Milestone 1 works without NATS. One daemon and a timer are enough to deliver mail to a worker.
+NATS adds a stored stream that several readers can follow at their own pace: dashboards, traces and workflows across workers.
+It is also the base for pooled work, where any free worker may take a job.
+Pooled work can use a NATS queue group. Direct mail never does, because its reader is fixed in SQLite before the event exists.
+
+The price is a broker inside the daemon, a tool chain for Protobuf and new ways to fail. An early estimate is 650 to 1,200 program lines.
+The embedded server must fit the Go version this project pins. That is part of the proof.
+
+### What must be shown first
+
+- The daemon and the broker are each stopped at every step of the path. No message is lost, repeated in silence or left without a visible state.
+- With NATS off, mail still arrives and somebody is told.
+- A marked text sent through the whole path appears in no event, broker file, log or trace.
+- The daemon opens no port.
+- Time to wake, start time, memory and program size are measured with and without NATS.
+
+## 4. Milestone 1: a Claude worker fetches its own mail
+
+This section describes the build that was tried.
+
+### 4.1 The problem and the decision
 
 Today the daemon checks a worker's terminal, then asks Herdr to type the message there.
 Between those steps a dialog can open or a new pane can take the worker's name.
@@ -14,9 +157,9 @@ It recognises the Claude process it saw start. It cannot tell which conversation
 The worker confirms receipt before doing the job.
 Unconfirmed mail stays on the project's list. After about five minutes the daemon posts a count on the project's board.
 
-## 2. How it works
+### 4.2 How it works
 
-### Start
+#### Start
 
 Fetching needs Linux, an open team workspace and board delivery for the boss.
 Spawn checks the board setting and the agent last seen in the boss's pane. It does not check whether the boss's wake hook is running.
@@ -37,7 +180,7 @@ It then follows the shell's sole child as it starts.
 It checks the program file, arguments, session and terminal.
 It records the boot ID, process number, start time and program file of the Claude it saw start.
 
-### Reader
+#### Reader
 
 Claude runs the `herdr-mail` helper over standard input and output using the Model Context Protocol (MCP).
 On each inbox call the daemon checks the calling program and arguments.
@@ -51,7 +194,7 @@ The helper handles one request at a time. It supports the MCP handshakes of 2025
 `describe` takes an operation ID. `execute` takes that ID, arguments and an optional `dry_run`.
 Unless `dry_run` is false, the helper previews the effect without calling the daemon.
 
-### Receipt
+#### Receipt
 
 | Operation | Arguments | What it does |
 |---|---|---|
@@ -82,7 +225,7 @@ If the daemon cannot verify the caller, the helper reports `caller_unproven`.
 A worker still starting can get `not_ready`. A missing answer can mean `outcome_unknown`.
 The helper never replays a lost answer. Repeat a confirmation with the same ID. After confirmation a claim can show the next message.
 
-### Wait
+#### Wait
 
 At session start and turn end the mail plugin runs `mail wait`.
 It uses the board's way of waking Claude. The hook gets the count and the time of the newest message.
@@ -96,15 +239,15 @@ The daemon checks for overdue mail at startup and once a minute.
 Once a message has waited five minutes, the next successful scan posts a count directly on the project's board.
 It bypasses notice batching, groups messages due together for that worker and counts each once. The post contains no mail text.
 
-### End
+#### End
 
 The boss retires the worker. `worker retire --after-handoff` can still wait for the handoff token.
-There is no replacement handoff for a fetching worker. Its queue stays with it. A new worker gets a new ID.
+There is no replacement handoff for a fetching worker yet. That is milestone 2. Until then its queue stays with it and a new worker gets a new ID.
 
 Retirement leaves the pane open. So does a failed start or a failed write of the worker's row after the tab opens.
 The boss checks the pane and closes it by hand. A running agent can still occupy a slot.
 
-### What the boss does
+#### What the boss does
 
 Only the project's boss can list and close unconfirmed mail for fetching workers.
 
@@ -114,7 +257,7 @@ Only the project's boss can list and close unconfirmed mail for fetching workers
 - After a minute, `team status` distinguishes “not fetched yet” from “shown, not confirmed” for the oldest waiting message.
 - Once the worker has ended and you have read the message, run `mail close --id <id>`. It marks the message `failed` with the reason `read by the boss`.
 
-## 3. What this does not protect against
+### 4.3 What this does not protect against
 
 After `/clear`, a new conversation in the same Claude process can fetch and confirm the open message.
 A call from that process cannot prove who prompted it.
@@ -124,10 +267,10 @@ If no helper is registered, the daemon cannot distinguish a copy that Claude sta
 There is no deadline for waking Claude. A busy worker may get an order later than with typed delivery.
 After Esc or an API error an older wait may still wake Claude. A new wait is not guaranteed.
 
-## 4. What changes for whom
+### 4.4 What changes for whom
 
 Existing workers and new workers started without `--fetch` keep typed delivery and their usual cleanup.
-For Codex, Herdr still types the message and presses Enter. Spawn refuses `--fetch` for Codex.
+For Codex, Herdr still types the message and presses Enter. Spawn refuses `--fetch` for Codex for now (section 5).
 The name check, warnings, advice to rename and rules for a prompt timeout or crash still apply to typed mail.
 A missing name does not hold up fetched mail. A sender that chose a message ID can still use `message status`.
 
@@ -138,12 +281,12 @@ ADR-001 amendment A92 lists the exceptions for fetching workers.
 The cost is maintaining both delivery paths and closing fetching workers' panes by hand.
 The build adds about 1,760 program lines (Go, one SQL migration, two plugin files) and about 2,500 test lines.
 
-## 5. Results
+### 4.5 Results
 
 A receipt tells us the worker confirmed the message. We checked separately whether it did the work.
 Counts are passes out of tries. A dash means the check did not run.
 
-### Step 0 with stand-ins
+#### Step 0 with stand-ins
 
 On 28 and 29 December 2026 these tests used Claude Code 2.1.358, Haiku 5.5, Herdr 0.9.5 and Linux on a test server.
 The helper and hooks stood in for the proposed ones.
@@ -169,7 +312,7 @@ After Esc and after a network error, an existing wait still woke Claude in 5/5 o
 No new wait started in either test window. In the takeover check the stand-in deliberately left the old wait alive.
 It could still wake the current conversation in 20/20 tries, including 5/5 after clear. After Esc the new wait needed another prompt.
 
-### What failed and what changed
+#### What failed and what changed
 
 **Launch.** When we repeated the launch check, a legitimate start failed on the first try (0/1).
 A history helper had run and exited before Claude. The check mistook that for an earlier agent.
@@ -185,7 +328,7 @@ Haiku 5.5 did the work in 10/10 tries and Sonnet 5.6 in 3/3. In one try Haiku al
 The build narrows the instruction. Only mail the daemon marks `from_boss: true` gives an order.
 The worker confirms other mail as information.
 
-### Live starts and mail
+#### Live starts and mail
 
 We ran the live trials on a test server on 29 December 2026.
 The launch checks and first mail trials used a build that differed from the final test build only in the wording of mail refusals.
@@ -227,7 +370,7 @@ The real worker then got the message in 5/5 tries where it was still running.
 **Without `--fetch`.** The arguments, shell, environment variable names, tab and single pane matched the base build.
 With Agentisan installed, one worker of each build also matched for Agentisan hooks, turn-end hooks and typed text.
 
-### Not tested
+#### Not tested
 
 The live trials covered one computer, one day, Claude Code 2.1.358 and Herdr 0.9.5.
 We did not try Codex, a real code project or a newer main branch than the one the build started from.
@@ -235,7 +378,7 @@ We did not test a long or busy session, simultaneous messages, a repeated order,
 or a stranger started by the worker's own agent. We read the notice with `board read` without testing whether it woke the boss.
 The trials establish no failure rate, wake deadline, proof of conversation or protection against control of the agent.
 
-## 6. Switching it off and the way back
+### 4.6 Switching it off and the way back
 
 Stop sending new work. Check `mail list`, retire the fetching workers and inspect and close their panes by hand.
 Read and close what they left. To use typed mail again, start new workers without `--fetch`.
@@ -243,9 +386,22 @@ Read and close what they left. To use typed mail again, start new workers withou
 Changing the next launch does not undo the migration. A daemon that knows only the older schema refuses the migrated database.
 Merging, installation and live use each need a separate decision.
 
-## 7. Not built
+### 4.7 Not built
 
 - No project switch or change of delivery method for a running worker.
-- No automatic return to the boss or transfer to a successor.
+- No automatic return to the boss. Transfer to a successor is milestone 2.
 - No way to put mail on hold or resolve a disputed receipt.
 - No check that ties a mail call to a particular conversation.
+
+## 5. Later
+
+| Work | What stands in the way |
+|---|---|
+| Codex workers fetch their own mail | A finished Codex turn cannot be woken by a background hook today. The ways to try are a supervisor around its app server and a hook that waits before the turn ends |
+| Rex or a third host | A connector has to start a command in a new terminal and report the terminal and its processes. Rex also needs a licence decision beyond the proof of concept |
+| Safe closing | Neither host can close a terminal only if the expected process is still in it. In forced tests both closed the wrong one in 60 of 60 tries. Until a host can, panes of fetching workers are closed by hand |
+| Pooled work | An assignment needs its own states and owner first |
+| Mail over HTTP | A request over HTTP does not prove which process asks. Until it can, HTTP carries no mail |
+| Running without Agentisan Skills | The daemon's launch check has to accept a project without it |
+
+Typed delivery can go only when Codex workers fetch too and every boss reads the board.
