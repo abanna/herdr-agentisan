@@ -158,6 +158,7 @@ BOSS: #100 fix pushed 273f69f; QA re-checks
 - `.devcontainer/` — the reproducible dev environment: Go 1.26.12 plus Task and uv.
 - `docs/architecture.md` — why the pieces are shaped this way, and the deliberate limits.
 - `docs/adr/` — accepted architecture decisions; ADR-001 with its amendments in `docs/adr/0001/` (read them all) is the design source of truth, and a change that contradicts it needs a superseding ADR.
+- `docs/specs/` — detailed requirements behind an ADR, each with its state in the build and its test; `0002-worker-mail.md` belongs to ADR-002.
 
 Tests live beside the code they cover, in `package <name>_test`, so they
 exercise the exported surface an agent would actually call.

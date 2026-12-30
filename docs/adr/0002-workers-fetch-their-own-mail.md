@@ -1,7 +1,7 @@
 # ADR-002: aworkforce, workers fetch their mail independent of the terminal host
 
-**Status** Proposed. Milestone 1 has a build that was tried on a test server. Milestones 2 and 3 have none that is part of this proposal.
-Each milestone needs its own decision before it is merged, installed or used.
+**Status** Accepted 2026-12-30. Milestone 1 has a build that was tried on a test server. Milestones 2 and 3 are not built, apart from a foundation for 3 that nothing uses yet.
+Accepting this document merges, installs and enables nothing. Each milestone still needs its own decision for that.
 
 This document holds the decisions. The [engineering specification](../specs/0002-worker-mail.md) holds the detailed requirements,
 says which of them the build meets, and lists where the build differs from the earlier proposal on purpose.
