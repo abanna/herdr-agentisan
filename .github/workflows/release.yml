@@ -40,17 +40,14 @@ jobs:
               (["lint","test","security","docs","tidy","hooks","modernize"] - [.jobs[].name] == [])'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
-      - name: Build and pack linux/amd64
+      - name: Build linux/amd64
         run: |
           test "$(go env GOVERSION)" = "$(awk '$1 == "toolchain" {print $2}' go.mod)"
           config=github.com/abanna/herdr-agentisan/internal/config
-          mkdir bin dist
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/ \
+          mkdir dist
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o dist/herdr-agentisan \
             -ldflags "-X $config.Version=${GITHUB_REF_NAME#v} -X $config.Commit=$GITHUB_SHA" \
-            ./cmd/herdr-agentisan ./cmd/devctl
-          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-            -czf dist/herdr-agentisan_linux_amd64.tar.gz bin herdr-plugin.toml claude-plugin roles
-          cd dist && sha256sum -- *.tar.gz > SHA256SUMS
+            ./cmd/herdr-agentisan
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with: {subject-path: 'dist/*', create-storage-record: false}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,4 +74,4 @@ jobs:
             jq -e 'all(.[][]; .tag_name != env.GITHUB_REF_NAME)'
           trap - ERR
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes -- \
-            herdr-agentisan_linux_amd64.tar.gz SHA256SUMS
+            herdr-agentisan

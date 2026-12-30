@@ -92,13 +92,10 @@ func TestReleaseBuildContract(t *testing.T) {
 	assert.Empty(t, b[3].Shell, "keep the default shell's stop-on-error behavior")
 	assert.Equal(t, `test "$(go env GOVERSION)" = "$(awk '$1 == "toolchain" {print $2}' go.mod)"
 config=github.com/abanna/herdr-agentisan/internal/config
-mkdir bin dist
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/ \
+mkdir dist
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o dist/herdr-agentisan \
   -ldflags "-X $config.Version=${GITHUB_REF_NAME#v} -X $config.Commit=$GITHUB_SHA" \
-  ./cmd/herdr-agentisan ./cmd/devctl
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  -czf dist/herdr-agentisan_linux_amd64.tar.gz bin herdr-plugin.toml claude-plugin roles
-cd dist && sha256sum -- *.tar.gz > SHA256SUMS`, strings.TrimSpace(b[3].Run))
+  ./cmd/herdr-agentisan`, strings.TrimSpace(b[3].Run))
 }
 
 // A retry uses the original event and SHA. A draft-only retry must use
@@ -132,7 +129,7 @@ gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
   jq -e 'all(.[][]; .tag_name != env.GITHUB_REF_NAME)'
 trap - ERR
 gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes -- \
-  herdr-agentisan_linux_amd64.tar.gz SHA256SUMS`, strings.TrimSpace(save.Run))
+  herdr-agentisan`, strings.TrimSpace(save.Run))
 }
 
 func TestReleaseGuardDiagnostics(t *testing.T) {
