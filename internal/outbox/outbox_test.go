@@ -55,6 +55,9 @@ func TestTransaction(t *testing.T) {
 		require.Empty(t, r.ID)
 		now = now.Add(time.Second << i)
 	}
+	backlog, err := outbox.Inspect(ctx, db, now)
+	require.NoError(t, err)
+	require.Equal(t, outbox.Backlog{Parked: 1, OldestParked: 31 * time.Second}, backlog)
 	tx, err = db.Begin()
 	require.NoError(t, err)
 	n, err = outbox.Repair(ctx, tx, []bus.Event{e}, now)
@@ -62,7 +65,9 @@ func TestTransaction(t *testing.T) {
 	require.Zero(t, n)
 	require.NoError(t, outbox.Restart(ctx, tx, "a", now))
 	require.NoError(t, tx.Commit())
-	r, err := outbox.Relay(ctx, db, publish(func(context.Context, bus.Event) (bus.Ack, error) { return bus.Ack{Sequence: 1}, nil }), now)
+	_, err = outbox.Relay(ctx, db, publish(func(context.Context, bus.Event) (bus.Ack, error) { return bus.Ack{Sequence: 1}, nil }), now)
+	require.ErrorIs(t, err, outbox.ErrOutbox)
+	r, err := outbox.Relay(ctx, db, publish(func(context.Context, bus.Event) (bus.Ack, error) { return bus.Ack{Sequence: 1, Created: now}, nil }), now.Add(time.Second))
 	require.NoError(t, err)
 	require.Equal(t, "a", r.ID)
 }

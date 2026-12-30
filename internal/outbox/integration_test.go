@@ -12,6 +12,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/mailready"
 	"github.com/abanna/herdr-agentisan/internal/outbox"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The fixture represents the authoritative source. The test application,
@@ -31,13 +32,14 @@ func TestReadAgain(t *testing.T) {
 		require.NoError(t, db.QueryRow("SELECT id FROM source WHERE target='one' AND generation=0 AND ready ORDER BY rowid LIMIT 1").Scan(&id))
 		return id
 	}
+	parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
 	var page []bus.Event
 	for i, id := range []string{"second", "first", "old", "retired"} {
 		w := "one"
 		if id == "retired" {
 			w = "two"
 		}
-		e, err := mailready.Encode(ctx, mailready.Ref{EventID: fmt.Sprint(i), Project: "p", Worker: w, Message: id})
+		e, err := mailready.Encode(trace.ContextWithSpanContext(ctx, parent), mailready.Ref{EventID: fmt.Sprint(i), Project: "p", Worker: w, Message: id})
 		require.NoError(t, err)
 		page = append(page, e)
 	}
@@ -61,6 +63,7 @@ func TestReadAgain(t *testing.T) {
 	var signalled []string
 	var seen []string
 	read := func(ctx context.Context, e bus.Event) (bus.Result, error) {
+		require.True(t, parent.WithRemote(true).Equal(trace.SpanContextFromContext(ctx)))
 		r, err := mailready.Decode(e)
 		if err != nil {
 			return bus.Retry, err

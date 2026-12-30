@@ -5,7 +5,6 @@ package outbox
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"strconv"
@@ -15,9 +14,37 @@ import (
 )
 
 // Schema is applied explicitly by the prototype's test application.
-//
-//go:embed schema.sql
-var Schema string
+const Schema = `
+-- Prototype only. Apply alongside the test application's business tables.
+CREATE TABLE outbox (
+    id TEXT PRIMARY KEY,
+    subject TEXT NOT NULL,
+    data BLOB NOT NULL,
+    parent TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+    published INTEGER,
+    first_mark INTEGER,
+    stream_created INTEGER,
+    sequence TEXT,
+    duplicate INTEGER,
+    parked INTEGER,
+    CHECK (published IS NULL OR (first_mark IS NOT NULL AND stream_created IS NOT NULL AND sequence IS NOT NULL AND duplicate IS NOT NULL)),
+    CHECK (published IS NULL OR parked IS NULL)
+) STRICT;
+CREATE INDEX due_outbox ON outbox(due, id) WHERE published IS NULL AND parked IS NULL;
+CREATE TABLE failures (
+    event TEXT NOT NULL,
+    sequence TEXT NOT NULL,
+    failed INTEGER NOT NULL,
+    PRIMARY KEY(event, sequence)
+) STRICT;
+
+-- Keep the loss boundary visible even across a second loss of broker state.
+CREATE TABLE replay_history (singleton INTEGER PRIMARY KEY CHECK(singleton=1), expired INTEGER NOT NULL) STRICT;
+INSERT INTO replay_history VALUES(1,0);
+`
 
 // ErrOutbox identifies a rejected operation or storage failure.
 var ErrOutbox = errors.New("notification outbox")
@@ -75,7 +102,10 @@ func Restart(ctx context.Context, tx *sql.Tx, id string, at time.Time) error {
 	return change(ctx, tx, "UPDATE outbox SET parked=NULL,attempts=0,due=? WHERE id=? AND parked IS NOT NULL", at.UnixNano(), id)
 }
 
-func change(ctx context.Context, tx *sql.Tx, q string, args ...any) error {
+func change(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, q string, args ...any,
+) error {
 	r, err := tx.ExecContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("%w: update: %w", ErrOutbox, err)
@@ -98,14 +128,12 @@ type Report struct {
 	Parked  bool
 }
 
-const pending = "published IS NULL AND parked IS NULL"
-
 // Relay processes at most one due row. Use one runner. A lost reply or
 // interrupted mark leaves the same ID available for a later attempt.
 func Relay(ctx context.Context, db *sql.DB, p bus.Publisher, now time.Time) (Report, error) {
 	var e bus.Event
 	var attempts int
-	err := db.QueryRowContext(ctx, "SELECT id,subject,data,parent,attempts FROM outbox WHERE "+pending+" AND due<=? ORDER BY due,id LIMIT 1", now.UnixNano()).Scan(&e.ID, &e.Subject, &e.Data, &e.Traceparent, &attempts)
+	err := db.QueryRowContext(ctx, "SELECT id,subject,data,parent,attempts FROM outbox WHERE published IS NULL AND parked IS NULL AND due<=? ORDER BY due,id LIMIT 1", now.UnixNano()).Scan(&e.ID, &e.Subject, &e.Data, &e.Traceparent, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Report{}, nil
 	}
@@ -114,24 +142,25 @@ func Relay(ctx context.Context, db *sql.DB, p bus.Publisher, now time.Time) (Rep
 	}
 	r := Report{ID: e.ID, Attempt: attempts + 1}
 	ack, pubErr := p.Publish(ctx, e)
-	if pubErr == nil && ack.Sequence == 0 {
-		pubErr = fmt.Errorf("%w: missing publication sequence", ErrOutbox)
+	if pubErr == nil && (ack.Sequence == 0 || ack.Created.IsZero()) {
+		pubErr = fmt.Errorf("%w: missing publication receipt", ErrOutbox)
 	}
 	if pubErr != nil {
 		pubErr = fmt.Errorf("%w: publish: %w", ErrOutbox, pubErr)
+		ack = bus.Ack{}
 	}
-	err = record(ctx, db, r, pubErr == nil, now)
+	err = record(ctx, db, r, ack, now)
 	r.Parked = err == nil && pubErr != nil && r.Attempt == 5
 	return r, errors.Join(pubErr, err)
 }
 
-func record(ctx context.Context, db *sql.DB, r Report, published bool, now time.Time) error {
+func record(ctx context.Context, db *sql.DB, r Report, ack bus.Ack, now time.Time) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("%w: begin mark: %w", ErrOutbox, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // clean up an uncommitted update.
-	if err = mark(ctx, tx, r, published, now); err != nil {
+	if err = mark(ctx, tx, r, ack, now); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -140,18 +169,20 @@ func record(ctx context.Context, db *sql.DB, r Report, published bool, now time.
 	return nil
 }
 
-func mark(ctx context.Context, tx *sql.Tx, r Report, published bool, now time.Time) error {
+func mark(ctx context.Context, tx *sql.Tx, r Report, ack bus.Ack, now time.Time) error {
 	var sent, parked sql.NullInt64
 	due := now
 	switch {
-	case published:
+	case ack.Sequence != 0:
 		sent = sql.NullInt64{Int64: now.UnixNano(), Valid: true}
 	case r.Attempt == 5:
 		parked = sql.NullInt64{Int64: now.UnixNano(), Valid: true}
 	default:
 		due = now.Add(time.Second << (r.Attempt - 1))
 	}
-	return change(ctx, tx, "UPDATE outbox SET attempts=?,due=?,published=?,parked=? WHERE id=? AND attempts=? AND "+pending, r.Attempt, due.UnixNano(), sent, parked, r.ID, r.Attempt-1)
+	return change(ctx, tx, `UPDATE outbox SET attempts=?,due=?,published=?,parked=?,
+ first_mark=coalesce(first_mark,?),stream_created=?,sequence=?,duplicate=? WHERE id=? AND attempts=? AND published IS NULL AND parked IS NULL`,
+		r.Attempt, due.UnixNano(), sent, parked, sent, ack.Created.UnixNano(), strconv.FormatUint(ack.Sequence, 10), ack.Duplicate, r.ID, r.Attempt-1)
 }
 
 // Backlog summarizes unresolved events without any payload.
