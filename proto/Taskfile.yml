@@ -1,0 +1,15 @@
+# Run task --dir proto check from the repository root.
+# The baseline is the original v1 contract. Keep it fixed when extending v1.
+version: '3'
+vars:
+  BUF: go run github.com/bufbuild/buf/cmd/buf@v1.57.2
+tasks:
+  check:
+    cmds:
+      - '{{.BUF}} lint'
+      - '{{.BUF}} breaking --against baseline'
+  generate:
+    cmds:
+      - '{{.BUF}} generate'
+      # The pinned generator still emits reflect.TypeOf on a zero value.
+      - $(go env GOROOT)/bin/gofmt -w -r 'reflect.TypeOf(x{}) -> reflect.TypeFor[x]()' ../internal/mailready/aworkforce/mail/v1/mail.pb.go

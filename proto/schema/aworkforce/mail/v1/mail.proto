@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package aworkforce.mail.v1;
+
+option go_package = "github.com/abanna/herdr-agentisan/internal/mailready/aworkforce/mail/v1;mailv1";
+
+// MailReady requests a fresh read. It grants no authority.
+message MailReady {
+  string event_id = 1;
+  string project_id = 2;
+  string worker_id = 3;
+  int64 generation = 4;
+  string message_id = 5;
+  string trace_id = 6;
+}
