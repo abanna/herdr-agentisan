@@ -407,6 +407,13 @@ func (b *board) wait(ctx context.Context, req BoardWaitRequest) (BoardStateResul
 			case waits:
 				changed, after = own.(chan struct{}), st.Newest
 			case req.After != nil:
+				// A restore can put the board behind the hook's note.
+				// If a post already reused that exact number before our
+				// first look, it stays on the board but only the next
+				// post or session start wakes the boss (#425).
+				if after > st.Newest {
+					after, req.After = 0, new(int64)
+				}
 				told, _ := b.told.LoadOrStore(who.Project, int64(0))
 				after = max(after, st.Mark, told.(int64))
 			}
