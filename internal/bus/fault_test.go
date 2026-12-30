@@ -29,8 +29,8 @@ func TestNoListener(t *testing.T) {
 			continue
 		}
 		require.NoError(t, err)
-		if strings.HasPrefix(target, "socket:[") {
-			ours[strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")] = true
+		if inode, ok := strings.CutPrefix(target, "socket:["); ok {
+			ours[strings.TrimSuffix(inode, "]")] = true
 		}
 	}
 	for _, name := range []string{"tcp", "tcp6", "udp", "udp6"} {
