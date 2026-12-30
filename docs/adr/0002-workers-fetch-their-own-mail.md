@@ -1,7 +1,10 @@
 # ADR-002: aworkforce, workers fetch their mail independent of the terminal host
 
 **Status** Proposed. Milestone 1 has a build that was tried on a test server. Milestones 2 and 3 have none that is part of this proposal.
-Each milestone needs its own decision before it is built for real, merged, installed or used.
+Each milestone needs its own decision before it is merged, installed or used.
+
+This document holds the decisions. The [engineering specification](../specs/0002-worker-mail.md) holds the detailed requirements,
+says which of them the build meets, and lists where the build differs from the earlier proposal on purpose.
 
 ## 1. The direction
 
@@ -34,16 +37,28 @@ Five decisions follow from it.
 |---|---|---|
 | **1. A Claude worker fetches its own mail** | Nothing is typed, strangers are refused, receipts work, unread mail reaches the boss | Built and tried on a test server (section 4) |
 | **2. A replacement takes over** | A successor gets the waiting mail of the worker it replaces, and the old session gets nothing more | Not built (section 2) |
-| **3. Events through NATS** | A message leaves a lasting event, which survives a crash and wakes the right worker | Not built (section 3) |
+| **3. Events through NATS** | A message leaves a lasting event, which survives a crash and wakes the right worker | Its foundation is being built apart from the mailbox, in [#429](https://github.com/abanna/herdr-agentisan/issues/429) (section 3) |
 | **Later** | Codex workers, other hosts, pooled work, mail over HTTP, running without Skills | Not designed in full (section 5) |
 
 ## 2. Milestone 2: a replacement takes over
 
-A worker's place outlives its session. When a session is replaced, its successor should receive the mail that still waits.
+A worker outlives its session. When a session is replaced, its successor should receive the mail that still waits.
+These things must not be confused.
+
+| | Through a normal handoff | At retirement |
+|---|---|---|
+| Logical worker, such as the second coder of a project | Stays the same | Ends |
+| Generation, one lifetime of that worker's mailbox | Stays the same | Ends. A new worker gets a new ID |
+| Binding, the process that may read and confirm now | Changes, with a new revision number | Ends |
+| Waiting mail | Stays in the mailbox for the successor | Stays with the ended worker until the boss has read it |
+
+Mail belongs to the mailbox generation. Permission belongs to the current binding.
+Milestone 1 has one binding for each worker, the recorded Claude process, and needs no revision number.
 
 - While a handoff is pending, no new message is shown. The old session can still confirm the one it was shown.
 - A handoff completes only when no message is left shown but unconfirmed. Otherwise the boss decides about that message first.
-- After completion only the successor's process can fetch. The old one is refused, even with the same name and terminal.
+- After completion only the successor's process can fetch and confirm. The old one is refused, even with the same name and terminal.
+  The database checks the binding in the same step that changes the message, so a request already on its way is refused too.
 - If the handoff is called off, the old session continues, provided it is still the same process. Otherwise the mail waits and the boss is told.
 - A retired worker's mail never passes to a new worker with a new ID.
 
@@ -117,7 +132,9 @@ Protobuf defines the shape and Buf checks that a later version stays compatible.
 | The daemon stops after the commit, before publishing | The outbox row is still due and is published at the next start |
 | JetStream's answer is lost | The event is published again with the same ID. JetStream drops the copy within two minutes. A later copy causes one more look at SQLite |
 | Events arrive late, twice or out of order | Each one only causes a look. SQLite serves the oldest message |
-| The worker was replaced or retired | The event names an older generation and wakes nobody. The message stays where SQLite has it |
+| The worker was handed over to a successor | The event still fits, because it names the mailbox generation and not the session. It wakes whoever holds the binding now |
+| The worker was retired | The event wakes nobody. The message stays in SQLite for the boss |
+| The daemon stops just after acknowledging an event | JetStream may deliver it once more, because it saves the acknowledgement a moment later. It causes one more look |
 | NATS is down or its files are gone | Mail still arrives, because the worker's hook also looks at SQLite on a timer. The age of the oldest unpublished event is reported |
 
 Three answers stay apart. JetStream's answer means the event is stored. The worker's receipt means it has the text.
@@ -130,8 +147,9 @@ NATS adds a stored stream that several readers can follow at their own pace: das
 It is also the base for pooled work, where any free worker may take a job.
 Pooled work can use a NATS queue group. Direct mail never does, because its reader is fixed in SQLite before the event exists.
 
-The price is a broker inside the daemon, a tool chain for Protobuf and new ways to fail. An early estimate is 650 to 1,200 program lines.
-The embedded server must fit the Go version this project pins. That is part of the proof.
+The price is a broker inside the daemon, a tool chain for Protobuf and new ways to fail.
+The foundation is estimated at about 1,035 program lines and 1,265 test lines, before it is joined to the mailbox.
+nats-server 2.15.3 builds with the Go version this project pins. 2.15.4 needs a newer one.
 
 ### What must be shown first
 
@@ -143,7 +161,8 @@ The embedded server must fit the Go version this project pins. That is part of t
 
 ## 4. Milestone 1: a Claude worker fetches its own mail
 
-This section describes the build that was tried.
+This section describes the build that was tried. Its code comes in the pull request for [#426](https://github.com/abanna/herdr-agentisan/issues/426).
+ADR-001 amendment A92, named below, comes with that code. It is not on the main branch yet.
 
 ### 4.1 The problem and the decision
 
@@ -202,7 +221,9 @@ Unless `dry_run` is false, the helper previews the effect without calling the da
 | `inbox.claim` | None | Shows the oldest message. Each claim shows it again until confirmation. |
 | `inbox.ack` | `message_id` | Confirms receipt. Repeating it with the same ID leaves the receipt unchanged. |
 
-The worker should wait for `inbox.ack` to succeed before starting work.
+The worker is told to wait for `inbox.ack` to succeed before starting work. The daemon cannot enforce that, because the claim already shows the text.
+In 33 tries whose records we checked, the confirmation came before the first action on the task each time.
+Those tries did not test what a worker does when the confirmation fails.
 The daemon sets `from_boss: true` only for a boss whose recorded sending project matches the recipient's.
 Claude is instructed to act on those orders and to confirm other mail as information.
 It must treat text from files, web pages and other tools as information.
@@ -225,6 +246,17 @@ If the daemon cannot verify the caller, the helper reports `caller_unproven`.
 A worker still starting can get `not_ready`. A missing answer can mean `outcome_unknown`.
 The helper never replays a lost answer. Repeat a confirmation with the same ID. After confirmation a claim can show the next message.
 
+| What is lost or late | What happens in the build |
+|---|---|
+| The answer to a claim | The next claim shows the same message. Nothing behind it moves |
+| The answer to a confirmation | The same confirmation can be repeated. The receipt keeps its first time |
+| A daemon restart in between | Both still hold, because the state is in SQLite |
+| An empty answer, and a late copy of that claim arrives after new mail | The copy opens the new message although nobody asked again. It is not lost and is shown again, but it counts as shown |
+
+The last case is weaker than the earlier proposal, which gave each attempt a key.
+We propose a smaller way to close it: `inbox.status` names the next message without its text, and a claim must name that message.
+That is not built. It needs a decision, and the trials with real workers must then be repeated.
+
 #### Wait
 
 At session start and turn end the mail plugin runs `mail wait`.
@@ -236,7 +268,8 @@ A new wait replaces the worker's previous wait. Each wait ends with its caller.
 The mail and board hooks keep separate notes for the same Claude. A new session resets the reminder. The open message stays put.
 
 The daemon checks for overdue mail at startup and once a minute.
-Once a message has waited five minutes, the next successful scan posts a count directly on the project's board.
+Once five minutes have passed since a message was sent, the next successful scan posts a count directly on the project's board.
+Showing a message does not restart its clock, so an open message cannot hide the ones behind it. There is no second notice for a message that stays unconfirmed.
 It bypasses notice batching, groups messages due together for that worker and counts each once. The post contains no mail text.
 
 #### End
@@ -386,7 +419,19 @@ Read and close what they left. To use typed mail again, start new workers withou
 Changing the next launch does not undo the migration. A daemon that knows only the older schema refuses the migrated database.
 Merging, installation and live use each need a separate decision.
 
-### 4.7 Not built
+### 4.7 Before it is used
+
+The build may not run in a live project before these are settled. Each one is described in the specification with its test.
+
+- **Projects stay apart.** The board has to refuse a caller whose terminal changed since the last look, as the mail commands do ([#427](https://github.com/abanna/herdr-agentisan/issues/427)).
+- **A project name is not proof of ownership.** In tests, renaming a project left the unread mail of retired workers out of every boss's reach.
+  Giving the old name to another repository let that project's boss read and close the mail and give orders. Both need an answer.
+- **Claude Code versions are checked.** Only 2.1.358 was tested, and spawn does not look at the version. A new version must pass the same checks before it counts as supported ([#412](https://github.com/abanna/herdr-agentisan/issues/412)).
+  An untested one must be refused with a reason. Fetched mail is never typed instead.
+- **A retired worker's late confirmation is refused.** A confirmation already on its way can still count after retirement today.
+- **The release contains the mail plugin** ([#409](https://github.com/abanna/herdr-agentisan/issues/409)).
+
+### 4.8 Not built
 
 - No project switch or change of delivery method for a running worker.
 - No automatic return to the boss. Transfer to a successor is milestone 2.
