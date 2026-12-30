@@ -69,7 +69,9 @@ func BoardWake(ctx context.Context, socket, claude string, payload io.Reader, pa
 		data, err := callWith(ctx, socket, OpBoardWait, raw, OpBudget(OpBoardWait, raw)+ioTimeout)
 		err = errors.Join(err, json.Unmarshal(data, &st))
 		// A restored board starts the reminder count afresh (#425).
-		if err == nil && st.Newest < heard {
+		// A wake at the twice-told number also proves the daemon saw
+		// a lower one while it waited. A timeout there proves nothing.
+		if err == nil && (st.Newest < heard || !st.TimedOut && st.Newest == told) {
 			told, heard = 0, 0
 		}
 		var refused *RequestError

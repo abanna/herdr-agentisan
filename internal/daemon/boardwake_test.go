@@ -839,14 +839,23 @@ func (r *wakeRig) checkReminder(session string) {
 // The wake note survives restoring an older database (#425).
 func TestBoardWakeAfterRestore(t *testing.T) {
 	t.Parallel()
-	for _, waiting := range []bool{true, false} {
-		t.Run(fmt.Sprintf("waiting_%t", waiting), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		waiting, catchUp bool
+	}{
+		{"post before hook", false, false},
+		{"hook before post", true, false},
+		{"catch up after hook saw rollback", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := &wakeRig{t: t, dir: shortDir(t)}
-			db := filepath.Join(t.TempDir(), "state.db")
+			dir, err := os.OpenRoot(t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = dir.Close() })
 			open := func() *store.Store {
 				t.Helper()
-				st, err := store.Open(t.Context(), db)
+				st, err := store.Open(t.Context(), filepath.Join(dir.Name(), "state.db"))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = st.Close() })
 				return st
@@ -855,37 +864,39 @@ func TestBoardWakeAfterRestore(t *testing.T) {
 			boardPost(t, r.st, "ha", "read before backup")
 			r.read()
 			require.NoError(t, r.st.Close())
-			backup, err := os.ReadFile(db)
+			backup, err := dir.ReadFile("state.db")
 			require.NoError(t, err)
 
 			r.st = open()
 			r.serve()
 			boardPost(t, r.st, "ha", "before restore")
-			boardPost(t, r.st, "ha", "newest before restore")
+			if !tc.catchUp {
+				boardPost(t, r.st, "ha", "newest before restore")
+			}
 			stop := func() <-chan error { return r.processHook(t.Context(), "claude 7 9", "s1", "Stop") }
 			for range 2 {
 				require.ErrorIs(t, ended(t, stop(), "before restore"), daemon.ErrPostsWait)
 			}
 			r.stop()
 			require.NoError(t, r.st.Close())
-			require.NoError(t, os.WriteFile(db, backup, 0o600))
+			require.NoError(t, dir.WriteFile("state.db", backup, 0o600))
 			r.st = open()
 			r.serve()
 			var hook <-chan error
-			if waiting {
+			if tc.waiting {
 				hook = stop()
 				r.inForce(1)
 				silent(t, hook, "nothing unread after restore")
 			}
 			post := boardPost(t, r.st, "ha", "after restore")
 			require.Equal(t, int64(2), post.Seq)
-			if !waiting {
+			if !tc.waiting {
 				hook = stop()
 			}
 			err = ended(t, hook, "new post after restore woke nobody")
 			require.ErrorIs(t, err, daemon.ErrPostsWait)
 			require.ErrorContains(t, err, "1 unread")
-			if waiting {
+			if tc.waiting && !tc.catchUp {
 				// The next post arrives before the reminder. The old
 				// number must no longer suppress this wake.
 				boardPost(t, r.st, "ha", "another after restore")
