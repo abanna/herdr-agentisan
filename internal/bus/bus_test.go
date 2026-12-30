@@ -79,7 +79,10 @@ func TestSettlement(t *testing.T) {
 				return tc.storeErr
 			})
 			require.Equal(t, tc.attempt >= 10, called)
+			require.Equal(t, called && tc.storeErr == nil, b.Stats().Failed == 1, "persisted before Term")
 			require.Equal(t, []int{tc.ack, tc.nak, tc.term}, []int{s.ack, s.nak, s.term})
+			require.Equal(t, tc.storeErr != nil, b.Stats().FailureErrors == 1)
+			require.Equal(t, tc.term == 1 && fault == nil, b.Stats().Terminated == 1)
 			if fault != nil {
 				require.ErrorIs(t, err, boom)
 				require.EqualValues(t, 1, b.Stats().SettlementErrors)
@@ -122,7 +125,7 @@ func TestUnavailable(t *testing.T) {
 	}
 	_, err = b.Publish(ctx, bus.Event{ID: "one", Subject: "tests.a", Data: make([]byte, 8192)})
 	require.ErrorIs(t, err, bus.ErrBus)
-	require.EqualValues(t, 5, b.Stats().PublishErrors)
+	require.Equal(t, bus.Stats{Attempts: 5, PublishErrors: 5}, b.Stats())
 	b.Close()
 	_, err = b.Publish(ctx, bus.Event{ID: "two", Subject: "tests.b"})
 	require.ErrorIs(t, err, bus.ErrBus)
@@ -140,7 +143,9 @@ func TestRetry(t *testing.T) {
 	require.NoError(t, b.Receive(ctx, func(context.Context, bus.Event) (bus.Result, error) { panic("no text") }, fail))
 	require.EqualValues(t, 1, b.Stats().Retries)
 	require.Zero(t, b.Stats().Acked)
-	require.NoError(t, b.Receive(ctx, func(_ context.Context, e bus.Event) (bus.Result, error) {
+	pull := trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}))
+	require.NoError(t, b.Receive(pull, func(ctx context.Context, e bus.Event) (bus.Result, error) {
+		require.False(t, trace.SpanContextFromContext(ctx).IsValid(), "no producer span")
 		require.Equal(t, "event", e.ID)
 		return bus.Done, nil
 	}, fail))

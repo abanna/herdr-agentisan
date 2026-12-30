@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Result is explicit. The zero value and unrecognized values request retry.
@@ -26,19 +27,15 @@ type Handler func(context.Context, Event) (Result, error)
 // Fail durably records the event ID and sequence before termination.
 type Fail func(context.Context, string, uint64) error
 
-type counters struct {
-	attempts, errors, duplicates, acked, retries, failed, settlementErrors atomic.Uint64
-}
-
-// Stats counts transport outcomes since Open.
+// Stats counts outcomes since Open. Failed counts successful failure writes,
+// including repeats after unsuccessful Term calls. Terminated counts successful Terms.
 type Stats struct {
-	Attempts, PublishErrors, Duplicates, Acked, Retries, Failed, SettlementErrors uint64
+	Attempts, PublishErrors, Duplicates, Acked, Retries, Failed, FailureErrors, Terminated, SettlementErrors uint64
 }
 
 // Stats reads the counters without stopping delivery.
 func (b *Bus) Stats() Stats {
-	c := &b.counters
-	return Stats{c.attempts.Load(), c.errors.Load(), c.duplicates.Load(), c.acked.Load(), c.retries.Load(), c.failed.Load(), c.settlementErrors.Load()}
+	return Stats{b.attempts.Load(), b.errors.Load(), b.duplicates.Load(), b.acked.Load(), b.retries.Load(), b.failed.Load(), b.failureErrors.Load(), b.terminated.Load(), b.settlementErrors.Load()}
 }
 
 type settlement interface {
@@ -71,9 +68,11 @@ func (b *Bus) Receive(ctx context.Context, handle Handler, fail Fail) error {
 	h := msg.Headers()
 	e := Event{ID: h.Get(jetstream.MsgIDHeader), Subject: msg.Subject(), Data: msg.Data(), Traceparent: h.Get("traceparent")}
 	d := delivery{msg, e.ID, meta.NumDelivered, meta.Sequence.Stream}
+	// An untraced event must not inherit the reader's span.
+	ctx = extract(trace.ContextWithSpanContext(ctx, trace.SpanContext{}), e.Traceparent)
 	var result Result
 	if e.Valid() && d.attempt <= 10 {
-		result, err = invoke(extract(ctx, e.Traceparent), handle, e)
+		result, err = invoke(ctx, handle, e)
 	}
 	return b.settle(ctx, d, result, err, fail)
 }
@@ -93,24 +92,26 @@ func (b *Bus) settle(ctx context.Context, d delivery, r Result, workErr error, f
 	defer cancel()
 	switch {
 	case r == Done && workErr == nil:
-		return b.checked(d.DoubleAck(ctx), &b.counters.acked)
+		return b.checked(d.DoubleAck(ctx), &b.acked)
 	case d.attempt >= 10:
 		if err := fail(ctx, d.id, d.sequence); err != nil {
+			b.failureErrors.Add(1)
 			return errors.Join(fmt.Errorf("%w: record failure: %w", ErrBus, err), b.retry(d, time.Minute))
 		}
-		return b.checked(d.Term(), &b.counters.failed)
+		b.failed.Add(1)
+		return b.checked(d.Term(), &b.terminated)
 	default:
 		return b.retry(d, min(time.Minute, time.Second<<min(d.attempt-1, 6)))
 	}
 }
 
 func (b *Bus) retry(msg settlement, delay time.Duration) error {
-	return b.checked(msg.NakWithDelay(delay), &b.counters.retries)
+	return b.checked(msg.NakWithDelay(delay), &b.retries)
 }
 
 func (b *Bus) checked(err error, count *atomic.Uint64) error {
 	if err != nil {
-		b.counters.settlementErrors.Add(1)
+		b.settlementErrors.Add(1)
 		return fmt.Errorf("%w: settle: %w", ErrBus, err)
 	}
 	count.Add(1)

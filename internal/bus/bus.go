@@ -2,6 +2,8 @@
 package bus
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -38,6 +41,7 @@ type Event struct {
 
 // Ack is evidence of acceptance by the configured stream.
 type Ack struct {
+	Created   time.Time
 	Sequence  uint64
 	Duplicate bool
 }
@@ -49,28 +53,24 @@ type Publisher interface {
 
 // Bus owns all resources. Stop publishers and the reader before Close.
 type Bus struct {
-	srv      *server.Server
-	conn     *nats.Conn
-	js       jetstream.JetStream
-	reader   jetstream.Consumer
-	stream   string
-	once     sync.Once
-	counters counters
+	srv    *server.Server
+	conn   *nats.Conn
+	js     jetstream.JetStream
+	reader jetstream.Consumer
+	stream jetstream.Stream
+	once   sync.Once
+
+	attempts, errors, duplicates, acked, retries        atomic.Uint64
+	failed, failureErrors, terminated, settlementErrors atomic.Uint64
 }
 
 const deadline = 3 * time.Second
 
 // Open sets up file-backed storage without client, cluster or monitor ports.
 func Open(ctx context.Context, c Config) (*Bus, error) {
-	if c.AckWait == 0 {
-		c.AckWait = 30 * time.Second
-	}
-	if c.MaxBytes == 0 {
-		c.MaxBytes = 64 << 20
-	}
-	if c.Window == 0 {
-		c.Window = 2 * time.Minute
-	}
+	c.AckWait = cmp.Or(c.AckWait, 30*time.Second)
+	c.MaxBytes = cmp.Or(c.MaxBytes, 64<<20)
+	c.Window = cmp.Or(c.Window, 2*time.Minute)
 	if c.AckWait < 0 || !filepath.IsAbs(c.Dir) || c.Dir == "/" || c.Stream == "" || c.Durable == "" || c.Filter == "" || c.MaxBytes <= 0 || c.MaxBytes > 128<<20 || c.Window < 0 || c.Window > 24*time.Hour {
 		return nil, fmt.Errorf("%w: invalid configuration", ErrBus)
 	}
@@ -87,7 +87,7 @@ func Open(ctx context.Context, c Config) (*Bus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: server: %w", ErrBus, err)
 	}
-	b := &Bus{srv: s, stream: c.Stream}
+	b := &Bus{srv: s}
 	go s.Start()
 	if !s.ReadyForConnections(deadline) {
 		b.Close()
@@ -112,7 +112,7 @@ func (b *Bus) connect(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("jetstream: %w", err)
 	}
-	stream, err := b.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+	b.stream, err = b.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name: c.Stream, Subjects: []string{c.Filter}, Storage: jetstream.FileStorage,
 		Replicas: 1, Retention: jetstream.LimitsPolicy, MaxAge: 24 * time.Hour, MaxBytes: c.MaxBytes,
 		Discard: jetstream.DiscardNew, Duplicates: c.Window,
@@ -120,7 +120,7 @@ func (b *Bus) connect(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("stream: %w", err)
 	}
-	b.reader, err = stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+	b.reader, err = b.stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
 		Durable: c.Durable, FilterSubject: c.Filter, DeliverPolicy: jetstream.DeliverAllPolicy,
 		AckPolicy: jetstream.AckExplicitPolicy, AckWait: c.AckWait, MaxAckPending: 1, MaxDeliver: -1,
 	})
@@ -160,9 +160,9 @@ func (e Event) Valid() bool {
 
 // Publish disables client retries. The caller owns the retry budget.
 func (b *Bus) Publish(ctx context.Context, e Event) (Ack, error) {
-	b.counters.attempts.Add(1)
+	b.attempts.Add(1)
 	if !e.Valid() {
-		b.counters.errors.Add(1)
+		b.errors.Add(1)
 		return Ack{}, fmt.Errorf("%w: invalid event", ErrBus)
 	}
 	msg := nats.NewMsg(e.Subject)
@@ -175,15 +175,40 @@ func (b *Bus) Publish(ctx context.Context, e Event) (Ack, error) {
 	defer cancel()
 	a, err := b.js.PublishMsg(ctx, msg, jetstream.WithRetryAttempts(0))
 	if err != nil {
-		b.counters.errors.Add(1)
+		b.errors.Add(1)
 		return Ack{}, fmt.Errorf("%w: publish: %w", ErrBus, err)
 	}
-	if a == nil || a.Stream != b.stream || a.Sequence == 0 {
-		b.counters.errors.Add(1)
+	if a == nil || a.Stream != b.stream.CachedInfo().Config.Name || a.Sequence == 0 {
+		b.errors.Add(1)
 		return Ack{}, fmt.Errorf("%w: unconfirmed publish", ErrBus)
 	}
 	if a.Duplicate {
-		b.counters.duplicates.Add(1)
+		b.duplicates.Add(1)
 	}
-	return Ack{Sequence: a.Sequence, Duplicate: a.Duplicate}, nil
+	return Ack{Created: b.stream.CachedInfo().Created, Sequence: a.Sequence, Duplicate: a.Duplicate}, nil
+}
+
+// Retained checks a published receipt against this instance's private stream.
+// A new store can reuse a sequence. An older snapshot can even reuse the
+// stream creation time. Check the complete event as well as the position.
+// An unavailable broker returns an error, never evidence of a missing event.
+func (b *Bus) Retained(ctx context.Context, e Event, a Ack) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	info, err := b.stream.Info(ctx)
+	if err != nil {
+		return false, fmt.Errorf("%w: stream info: %w", ErrBus, err)
+	}
+	if !info.Created.Equal(a.Created) || a.Sequence == 0 || a.Sequence > info.State.LastSeq {
+		return false, nil
+	}
+	m, err := b.stream.GetMsg(ctx, a.Sequence)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: receipt lookup: %w", ErrBus, err)
+	}
+	return m.Sequence == a.Sequence && m.Subject == e.Subject && m.Header.Get(jetstream.MsgIDHeader) == e.ID &&
+		m.Header.Get("traceparent") == e.Traceparent && bytes.Equal(m.Data, e.Data), nil
 }
