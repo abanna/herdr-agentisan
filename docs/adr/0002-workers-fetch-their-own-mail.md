@@ -23,13 +23,14 @@ A better check narrows the gap but cannot close it, because looking and typing s
 It stays in the daemon's database until the worker's own agent process asks for it. The daemon decides on every request whether that process may have it.
 A wake carries no text and gives no right to read.
 
-Five decisions follow from it.
+Six decisions follow from it.
 
 1. **SQLite decides.** The daemon's `state.db` holds every message, who may read it and what happened to it. There is one database and one mailbox for each worker.
 2. **NATS carries hints.** An event says "look again". It never holds the text and never chooses the reader. Mail works with NATS off.
 3. **The host is replaceable.** Herdr is the host today. Rex or another can follow without a change to the mailbox.
-4. **Three tools for the worker.** An MCP server offers `search`, `describe` and `execute` over a list of operations. New operations need no new tool.
-5. **Agentisan Skills stays separate.** A worker should run with or without it. Today the daemon requires it, so that is work to do.
+4. **A project has an identity of its own.** Its name, the path of its repository and its terminals can change or be reused, so none of them proves who owns mail.
+5. **Three tools for the worker.** An MCP server offers `search`, `describe` and `execute` over a list of operations. New operations need no new tool.
+6. **Agentisan Skills stays separate.** A worker should run with or without it. Today the daemon requires it, so that is work to do.
 
 ### The milestones
 
@@ -137,6 +138,20 @@ Protobuf defines the shape and Buf checks that a later version stays compatible.
 | The daemon stops just after acknowledging an event | JetStream may deliver it once more, because it saves the acknowledgement a moment later. It causes one more look |
 | NATS is down or its files are gone | Mail still arrives, because the worker's hook also looks at SQLite on a timer. The age of the oldest unpublished event is reported |
 
+### When the stream is lost after publishing
+
+An outbox row can say "published" while the stream that held the event is gone, for example after a damaged disk. Two things then recover in different ways.
+
+- **Mail to a worker** needs nothing from the stream. The message is in SQLite, and the timed look finds it.
+- **Other consumers**, such as a dashboard, did rely on the stream. The outbox keeps published rows for a set time.
+  When the daemon sees that the stream is new or shorter than what it published, it sends the kept events again with the same IDs.
+
+A consumer can therefore see an event twice and has to bear that. It is promised every kept event at least once.
+Events older than the kept rows are not sent again, and the consumer is told that there is a gap.
+The time rows are kept, and how a loss is noticed, are settled in [#429](https://github.com/abanna/herdr-agentisan/issues/429) and written into the specification.
+
+### What the answers mean
+
 Three answers stay apart. JetStream's answer means the event is stored. The worker's receipt means it has the text.
 Only the worker's own report says that the work is done. None of this promises that work is done exactly once.
 
@@ -155,6 +170,7 @@ nats-server 2.15.3 builds with the Go version this project pins. 2.15.4 needs a 
 
 - The daemon and the broker are each stopped at every step of the path. No message is lost, repeated in silence or left without a visible state.
 - With NATS off, mail still arrives and somebody is told.
+- The stream's files are lost after rows were marked as published. Mail still arrives, and another consumer gets every kept event.
 - A marked text sent through the whole path appears in no event, broker file, log or trace.
 - The daemon opens no port.
 - Time to wake, start time, memory and program size are measured with and without NATS.
@@ -249,13 +265,21 @@ The helper never replays a lost answer. Repeat a confirmation with the same ID. 
 | What is lost or late | What happens in the build |
 |---|---|
 | The answer to a claim | The next claim shows the same message. Nothing behind it moves |
-| The answer to a confirmation | The same confirmation can be repeated. The receipt keeps its first time |
+| The answer to a confirmation | The same confirmation can be repeated while the message is kept, at least 14 days. The receipt keeps its first time |
 | A daemon restart in between | Both still hold, because the state is in SQLite |
 | An empty answer, and a late copy of that claim arrives after new mail | The copy opens the new message although nobody asked again. It is not lost and is shown again, but it counts as shown |
 
-The last case is weaker than the earlier proposal, which gave each attempt a key.
-We propose a smaller way to close it: `inbox.status` names the next message without its text, and a claim must name that message.
-That is not built. It needs a decision, and the trials with real workers must then be repeated.
+The last case is not good enough. A message ID alone cannot close it, because a sender may use an old ID again after that message was removed.
+So four things keep their own identity, and SQLite stores the first three across a restart.
+
+| Identity | What it names |
+|---|---|
+| Message | One text from one sender |
+| Attempt | One decision to look for mail. A repeated or late copy of it never opens anything new |
+| Claim | One showing of one message. A receipt names it, so an old receipt cannot confirm a later showing |
+| Binding revision | Which process holds the worker now. It comes with handoff in milestone 2 |
+
+This is being added to the build. The trials with real workers are then repeated.
 
 #### Wait
 
@@ -425,10 +449,11 @@ The build may not run in a live project before these are settled. Each one is de
 
 - **Projects stay apart.** The board has to refuse a caller whose terminal changed since the last look, as the mail commands do ([#427](https://github.com/abanna/herdr-agentisan/issues/427)).
 - **A project name is not proof of ownership.** In tests, renaming a project left the unread mail of retired workers out of every boss's reach.
-  Giving the old name to another repository let that project's boss read and close the mail and give orders. Both need an answer.
+  Giving the old name to another repository let that project's boss read and close the mail and give orders.
+  A lasting project identity has to close both. How existing projects get theirs is decided separately.
 - **Claude Code versions are checked.** Only 2.1.358 was tested, and spawn does not look at the version. A new version must pass the same checks before it counts as supported ([#412](https://github.com/abanna/herdr-agentisan/issues/412)).
-  An untested one must be refused with a reason. Fetched mail is never typed instead.
-- **A retired worker's late confirmation is refused.** A confirmation already on its way can still count after retirement today.
+  An untested one must be refused with a reason. Fetched mail is never typed instead. The check and the qualification both have to be shown.
+- **Late answers change nothing.** A late copy of a claim opens no new mail, and a confirmation that arrives after retirement is refused.
 - **The release contains the mail plugin** ([#409](https://github.com/abanna/herdr-agentisan/issues/409)).
 
 ### 4.8 Not built

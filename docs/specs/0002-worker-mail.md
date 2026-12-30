@@ -494,7 +494,7 @@ checks first and stop qualification on a mismatch.
 | Interruption | Five each after Esc and API failure and with permission and question dialogs. Record renewal and old waits, with zero dialog responses. |
 | Takeover | Five each at Esc, clear, compaction and resume. Account for each old and new wait and any repeat reminders. |
 | Discovery | 10/10 fresh turns find the three operations and confirm without a permission prompt. Requalify after wording changes. |
-| Lost answers | Drop ten claim and ten receipt replies. Require an unknown outcome within 30 seconds, one logical receipt and no observed work before confirmation in 20/20 trials. |
+| Lost answers | Drop ten claim and ten receipt replies. Require an unknown outcome within 30 seconds, an identical retry, one logical claim and receipt, no observed work before confirmation, and the right work observed exactly once after it, in 20/20 trials. |
 
 ## 11. Acceptance matrix
 
