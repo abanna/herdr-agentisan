@@ -91,10 +91,12 @@ sequenceDiagram
     D->>S: is mail waiting for this worker?
     D-->>W: wake with a count, no text
     D->>N: event acknowledged
-    W->>D: inbox.claim
+    W->>D: inbox.status
+    D-->>W: a count and an attempt ID, no text
+    W->>D: inbox.claim with the attempt ID
     D->>S: check the process, take the oldest message
-    D-->>W: the text
-    W->>D: inbox.ack
+    D-->>W: the text and a claim ID
+    W->>D: inbox.ack with the claim ID
     D->>S: receipt recorded
 ```
 
@@ -146,7 +148,8 @@ An outbox row can say "published" while the stream that held the event is gone, 
 - **Other consumers**, such as a dashboard, did rely on the stream. The outbox keeps published rows for a set time.
   When the daemon sees that the stream is new or shorter than what it published, it sends the kept events again with the same IDs.
 
-A consumer can therefore see an event twice and has to bear that. It is promised every kept event at least once.
+A consumer can therefore see an event twice and has to bear that. It is promised every kept event at least once,
+as long as the outbox can compare and publish again before the row's time runs out. A parked event waits for an operator.
 Events older than the kept rows are not sent again, and the consumer is told that there is a gap.
 The time rows are kept, and how a loss is noticed, are settled in [#429](https://github.com/abanna/herdr-agentisan/issues/429) and written into the specification.
 
@@ -306,7 +309,7 @@ The boss checks the pane and closes it by hand. A running agent can still occupy
 
 #### What the boss does
 
-Only the project's boss can list and close unconfirmed mail for fetching workers.
+Only the project's boss may list and close unconfirmed mail for fetching workers. Section 4.7 names the case where the build does not hold that yet.
 
 - Run `mail list` at any time, even after retirement. It shows the text and how often each message was shown.
   Messages come oldest first, up to 20 per page. The board's 12 MiB reply limit applies.

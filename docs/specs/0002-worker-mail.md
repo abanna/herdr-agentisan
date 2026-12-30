@@ -1,9 +1,15 @@
 # Worker mail
 
 Engineering specification for [ADR-002](../adr/0002-workers-fetch-their-own-mail.md).
-This draft compares the proposal at `15fe219` with the shorter ADR at `f9ca77d`
-and the Go implementation of #426 at `a8346d9`.
-ADR-001 amendment A92 is in `docs/adr/0001/A92.md` on that implementation branch.
+Approved with ADR-002 on 30 December 2026. Every **built** row was checked
+against the Go implementation of #426 at `a8346d9`, including ADR-001
+amendment A92 in `docs/adr/0001/A92.md` on that branch. The long proposal
+at `15fe219` and shorter ADR at `f9ca77d` explain earlier choices.
+The live starts and first mail trials used `4ed1efa` and the remaining
+mail trials used `66c211b`. Section 10 separates those results from qualification.
+
+Milestone 1 has a ceiling of 2,300 production lines, including the 40 in #423.
+Report actual production and test lines separately. The ceiling is not a target.
 
 The milestone column gives the earliest stage that needs the rule.
 Milestone 1 covers one fetching Claude worker, 2 adds handoff and 3 adds events.
@@ -11,7 +17,7 @@ Later work needs a separate design. Nothing here authorizes rollout.
 
 | State | How to read it |
 |---|---|
-| built | The pinned code implements this behavior. The reference names a source and a test below. |
+| built | The #426 build at `a8346d9` implements this behavior. The reference names a source and a test below. |
 | planned | A requirement or a proposed remedy. It may still need a decision or a passing test. |
 | CHANGED ON PURPOSE | The pilot took a different path from the long proposal. The row gives the reason. |
 
@@ -52,6 +58,14 @@ A gap stays open even if a related test passes.
 The mailbox belongs to one project, logical worker and generation.
 The binding says which process may use it now.
 An assignment can outlive a receipt. Its owner must track that separately.
+The four identities below serve different purposes. None proves who is calling.
+
+| Identity | Scope and lifetime |
+|---|---|
+| Message ID | Names one stored message. A sender can reuse the ID once the row is pruned ([A79](../adr/0001/A79.md)). |
+| Retrieval attempt ID (planned for 1) | Names one decision to look for mail. The same attempt can return the same open claim but can never open another message. |
+| Claim ID (planned for 1) | Names one open showing and all its replays. The receipt identifies that claim even if another message later has the same message ID. |
+| Binding revision (planned for 2) | Names the process authorization within a mailbox generation. A successful replacement changes the revision and preserves the generation. Milestone 1 has only one binding. |
 
 | ID | Milestone | State | Rule |
 |---|---|---|---|
@@ -69,8 +83,9 @@ An assignment can outlive a receipt. Its owner must track that separately.
 | WM-24 | 1 | built I7 | Set `from_boss` only for a boss with a recorded sending project equal to the message project. Treat other mail and instructions in files or tool output as information. |
 | WM-25 | 1 | planned | Prove the current project and role before reading or changing its board or managing its mail. Refuse ambiguous, stale or incomplete placement without revealing mailbox data. |
 | WM-26 | 2 | planned | Preserve logical worker ID and generation through handoff. Advance the binding revision whenever the authorized process changes. |
-| WM-27 | 2 | planned | Bind waits and claims to that revision. Refuse every old reader and receipt after the switch, even on the same terminal. |
+| WM-27 | 2 | planned | Bind waits, attempts, claims and receipts to the revision. Recheck it on both writes and every replay. Refuse the old reader after the switch, even on the same terminal. |
 | WM-28 | later | planned | Require independent evidence on each request before claiming conversation isolation. A delayed report may revoke access but cannot grant it. |
+| WM-170 | 1 | planned | Give each project an immutable identity independent of its name, repository path and terminal IDs. How to create it and how existing projects acquire it remain open. Bring ownership and migration decisions back to the owner for review. |
 
 | Ref | Source | Test |
 |---|---|---|
@@ -97,7 +112,7 @@ The design assumes control of the agent and direct access to SQLite stay with tr
 A name, environment variable, terminal ID, conversation ID or copied launch line alone proves nothing.
 Neither the board setting nor the last observed boss proves a wake hook is running.
 
-## 3. Message and claim states
+## 3. Message, attempt and claim states
 
 ### Message
 
@@ -110,7 +125,7 @@ The sender's status lookup is separate from the recipient boss's list.
 | WM-29 | 1 | built M1 | absent | `queued` | Send records the recipient and generation. Mark fetched mail on insert. |
 | WM-30 | 1 | built S1 | `queued` | `dispatching` | Release the oldest eligible row by sequence. Count the showing before writing the answer. |
 | WM-31 | 1 | built S1 | `dispatching` | `dispatching` | Show the same row again and increase `shown`. No later row overtakes it. |
-| WM-32 | 1 | built S5 | `dispatching` | `delivered` | The worker confirms that message. Repeating a receipt preserves the first delivery time. |
+| WM-32 | 1 | built S5 | `dispatching` | `delivered` | The worker confirms that message. Repeating a receipt while the same row exists preserves the first delivery time. |
 | WM-33 | 1 | built M2 | `queued` or `dispatching` | `failed` | After the worker ends, its project's boss closes the message with reason `read by the boss`. |
 | WM-34 | 1 | CHANGED ON PURPOSE | worker ends | unchanged | The proposal returned mail to the boss for posting. Keeping it in place for explicit review avoids forwarding a body by name. |
 | WM-35 | 2 | planned | `dispatching` | `queued` or `failed` | Only an authorized resolution can requeue or close a disputed showing. Flag possible prior exposure on requeue. |
@@ -119,8 +134,8 @@ The sender's status lookup is separate from the recipient boss's list.
 stateDiagram-v2
     [*] --> queued : send
     queued --> dispatching : first release
-    dispatching --> dispatching : replay
-    dispatching --> delivered : receipt
+    dispatching --> dispatching : replay the open showing
+    dispatching --> delivered : receipt for that showing
     queued --> failed : boss closes after retirement
     dispatching --> failed : boss closes after retirement
     dispatching --> queued : explicit requeue (planned for 2)
@@ -128,26 +143,53 @@ stateDiagram-v2
     failed --> [*]
 ```
 
+### Retrieval attempt (planned for milestone 1)
+
+The daemon must store the current attempt in SQLite. Status reads it without advancing it.
+The states below follow one ID. Spending it creates a fresh current ID in
+the same commit. No history of empty attempts is needed.
+
+| From | Action | To | Result |
+|---|---|---|---|
+| Ready | Claim with no mail | Spent | Empty answer, no claim |
+| Ready | Claim with mail | Open | First showing of the oldest eligible message |
+| Open | Repeat claim | Open | Same claim and message, higher `shown` |
+| Open | First receipt | Spent | Durable receipt for the claim |
+| Spent or unknown | Claim | Unchanged | `wrong_attempt`, no text or replacement ID |
+
+```mermaid
+stateDiagram-v2
+    [*] --> ready : issue attempt
+    ready --> spent : empty
+    ready --> open : first showing
+    open --> open : replay
+    open --> spent : first receipt
+    spent --> spent : refuse late claim
+    spent --> [*]
+```
+
 ### Claim
 
-Today a claim is implicit in the message. The diagram includes the proposed
-dispute path so an implementer can see exactly where the pilot stops.
+At `a8346d9` the open message itself represents a claim (S1, S2).
+The planned milestone 1 transitions add a durable claim ID and receipt.
+Only milestone 2 can put a claim in dispute.
 
 | ID | Milestone | State | From | To | Condition |
 |---|---|---|---|---|---|
-| WM-36 | 1 | built S1 | none | open | One fetched row in `dispatching` occupies the recipient's single delivery slot. An empty lookup opens nothing. |
-| WM-37 | 1 | built S2 | open | open | Time and typed crash recovery cannot release this slot. A lost reply can leave `shown` above the number of answers actually seen. |
-| WM-38 | 1 | built S5 | open | received | A matching receipt settles the showing. An unseen ID or wrong generation fails. |
-| WM-39 | 1 | built M2 | open | closed | Boss closure ends the showing without a receipt. There is no separate claim-history row. |
+| WM-36 | 1 | planned | none | open | Assign a fresh claim ID to the single fetched row entering `dispatching`. An empty lookup opens nothing. |
+| WM-37 | 1 | planned | open | open | Retain the same claim ID through restart, elapsed time and replay. A lost reply can leave `shown` above the number of answers actually seen. |
+| WM-38 | 1 | planned | open | received | Confirm only the matching open claim for the active worker and generation. A duplicate receipt returns the original claim and message IDs without another change. |
+| WM-39 | 1 | built M2 | open | closed | Boss closure ends the showing without a receipt. |
 | WM-40 | 2 | planned | open | uncertain | Pause on lost proof, a forced cutover or an answer that cannot be drained. No timer may release the message. |
 | WM-41 | 2 | planned | uncertain | resolved | Record the boss, time, reason and decision. A requeue starts a distinct claim only on the next authorized read. |
 | WM-42 | 2 | planned | received | received | Preserve the first receipt through handoff. Show the successor the outcome without replaying the body. |
 
 ```mermaid
 stateDiagram-v2
-    [*] --> open : claim
-    open --> open : repeat or restart
-    open --> received : confirm
+    [*] --> open : fresh claim ID
+    open --> open : same claim ID on replay or restart
+    open --> received : confirm by claim ID
+    received --> received : repeat receipt
     open --> closed : boss closes after retirement
     open --> uncertain : proof lost (planned for 2)
     uncertain --> resolved : boss decides (planned for 2)
@@ -179,16 +221,20 @@ stateDiagram-v2
 | WM-51 | 1 | built C1 | A tool refusal sets `isError` and `status: error` with `error.code`, `error.message` and `error.retry`. Unknown methods use JSON-RPC −32601 and unknown tools use −32602. |
 | WM-52 | 1 | planned | Enforce each closed schema independently, including nulls and extra fields. Shared decoding currently accepts some fields from other tools and an empty `message_id` on claim. |
 
-A real inbox success has `messages` and `waiting`.
-The daemon reads the count after the operation, so another send can affect it.
+### Inbox operations
+
+At `a8346d9` status and claim take no arguments and acknowledgment takes
+`message_id` (C4, C5). WM-53–56 specify the planned replacement in #426.
+Each required ID is a nonempty string. A real inbox success has `messages` and `waiting`.
+The count includes open mail and can change between calls. At `a8346d9` the daemon reads it after the operation, so another send can affect it.
 No inbox argument selects a recipient, project, generation or reader.
 
 | ID | Milestone | State | Operation and arguments | Answer |
 |---|---|---|---|---|
-| WM-53 | 1 | built C4 | `inbox.status` with `{}` | Empty array and count of eligible queued and shown messages. No body or receipt lookup. |
-| WM-54 | 1 | built C4 | `inbox.claim` with `{}` | Empty array or one message. The count includes a still-open showing. |
-| WM-55 | 1 | built C4 | `inbox.ack` with nonempty string `message_id` | Use the returned `id`. Success gives an empty array and remaining count. |
-| WM-56 | 1 | built C5 | One claimed message | `id`, `from`, `from_kind`, `from_boss`, `to`, `state`, `shown`, `queued` and `body`. Check for prior work when `shown` exceeds one. |
+| WM-53 | 1 | planned | `inbox.status` with `{}` | Empty array, count of eligible queued and shown messages and the current `attempt_id`, even at zero. Only status supplies an attempt ID. No message text or receipt lookup. |
+| WM-54 | 1 | planned | `inbox.claim` with `{"attempt_id":"…"}` from status | Empty array or one message. For a message, return `claim_id` and an `instruction` alongside `messages` telling the worker to call `inbox.ack` with that claim ID and `dry_run: false`. Include the open showing in `waiting`. |
+| WM-55 | 1 | planned | `inbox.ack` with `{"claim_id":"…"}` from claim | Empty array, remaining count and a receipt identifying both `claim_id` and `message_id`. Return the same pair on a proven repeat. |
+| WM-56 | 1 | planned | One element of `messages` | Keep `id` (the message ID), `from`, `from_kind`, `from_boss`, `to`, `state`, `shown`, `queued` and `body`. Check for prior work when `shown` exceeds one. |
 | WM-57 | later | planned | `inbox.wait` with `timeout_s` from 1 to 100 | Return a count only. The hook handles idle wake in the pilot. |
 | WM-58 | later | planned | `message.send` with `to`, `body` and `message_id` | Queue once and reject duplicate IDs even for the same body. Use sender status to settle doubt. |
 
@@ -196,20 +242,22 @@ No inbox argument selects a recipient, project, generation or reader.
 
 | ID | Milestone | State | Code | Retry | Meaning |
 |---|---|---|---|---|---|
-| WM-59 | 1 | built C1 | `validation_failed` | `no` | Bad arguments or missing receipt ID. |
+| WM-59 | 1 | planned | `validation_failed` | `no` | Reject missing, empty or malformed required IDs and arguments outside the operation schema. A message ID cannot replace an attempt or claim ID. |
 | WM-60 | 1 | built C2 | `unknown_operation` | `no` | Use the catalog to correct the operation. |
 | WM-61 | 1 | built C1 | `caller_unproven` | `no` | The daemon refused access with `not_allowed`. No mailbox hint follows. |
 | WM-62 | 1 | built C3 | `not_ready` | `later` | Wait for startup or binding and use the original arguments. |
-| WM-63 | 1 | built C5 | `unknown_message` | `no` | The ID cannot be confirmed by this worker. Do not infer delivery. |
+| WM-63 | 1 | planned | `unknown_message` | `no` | An acknowledgment names neither an open claim nor a retained receipt for this worker and generation. Do not infer delivery. |
 | WM-64 | 1 | built C1 | `daemon_unavailable` | `same_call` | Request known unsent. Repeat with identical arguments. |
 | WM-65 | 1 | built C1 | `outcome_unknown` | `same_call` | No reliable reply, including store failure or timeout on claim or receipt. See the unsafe cases in section 6. |
 | WM-66 | 1 | built C3 | Other daemon refusal | `no` | Preserve its code, including store failure or timeout on status. |
-| WM-67 | 1 | planned | `wrong_key` | `no` | Stop this attempt without returning a replacement key. |
+| WM-67 | 1 | planned | `wrong_attempt` | `no` | Claim used an unknown or spent attempt, including after an empty answer or receipt. Return neither text nor a fresh attempt ID. Change nothing. |
 | WM-68 | 2 | planned | `stale_claim` | `no` | The binding changed or another decision settled the claim. Read status only if authorized. |
 | WM-69 | 2 | planned | `claim_uncertain` | `later` | The boss must resolve the claim first. |
 | WM-70 | 2 | planned | `mailbox_held` | `later` | Wait for a hold to lift. A pending handoff permits only the existing claim and its receipt. |
 
-The earlier `mail_not_pull` refusal with `retry: no` is absent. A typed worker has no fetching binding.
+Prove the caller before looking up an attempt or claim. Refusals disclose
+no message text or fresh attempt ID. The earlier `mail_not_pull` refusal
+with `retry: no` is absent. A typed worker has no fetching binding.
 An unproven request should learn nothing about another worker's delivery method.
 
 | Ref | Source | Test |
@@ -228,15 +276,15 @@ An unproven request should learn nothing about another worker's delivery method.
 | ID | Milestone | State | Commit or check |
 |---|---|---|---|
 | WM-71 | 1 | built M1 | Stamp mail in the insert transaction. A notice to a recorded fetching terminal becomes worker mail even after retirement. |
-| WM-72 | 1 | built S1 | One `UPDATE … RETURNING` checks worker, generation, active status and route, selects the open or oldest eligible row and increments attempts and showings. The commit authorizes release even if no answer arrives. |
-| WM-73 | 1 | built S5 | One update checks fetched state, worker, generation and message ID for a receipt. Process checks precede SQL and the update itself does not check the live worker row. |
-| WM-74 | 1 | planned | Make confirmation conditional on the same active binding at commit, including against concurrent retirement or loss. A stale request must change zero rows. |
+| WM-72 | 1 | planned | In one SQLite writer transaction check active fetching worker, generation and current attempt. Replay its open claim, open the oldest eligible row with a fresh claim ID, or spend the empty attempt. Commit the showing and counters before release, even if the answer is lost. |
+| WM-73 | 1 | planned | In one writer transaction confirm the matching open claim, mark its message delivered, save worker, generation, claim and message IDs together and rotate the attempt. On a repeat return the retained receipt without another write. Roll back partial changes. |
+| WM-74 | 1 | planned | Recheck the live binding at commit for claim, receipt and their replays. If retirement or loss won the race after process proof, refuse the request and change zero rows. |
 | WM-75 | 1 | built M2 | Close only a fetched, unconfirmed row in the caller's project whose generation has ended. Require exactly one affected row. |
 | WM-76 | 1 | built T1 | Commit each scan's board posts and corresponding `told_at` updates together. Roll back on failure and signal readers only after commit. |
 | WM-77 | 1 | planned | Prevent a typed hold from changing a fetched row or generating a warning, even through a direct store call. Migration 0015 guards dispatch but lacks the proposed hold trigger. |
 | WM-78 | 2 | planned | Serialize answers per worker and recheck the agent and helper before the first byte. On failed proof after commit withhold the text and record uncertainty. |
 | WM-79 | 2 | planned | Drain any answer in progress before switching readers, bounded by the call timeout. If a safe drain fails, keep the claim visible for resolution. |
-| WM-80 | 2 | planned | Check project, worker, generation, revision, claim and message together when settling. Update claim, message and attempt key in order and roll back on any unexpected row count. |
+| WM-80 | 2 | planned | Check project, worker, generation, revision, claim and message together when settling. Update claim, message and attempt ID in order and roll back on any unexpected row count. |
 | WM-81 | 3 | planned | Commit each intended event in an outbox beside the message, atomically. A failed send leaves neither row. |
 
 | Ref | Source | Test |
@@ -245,6 +293,9 @@ An unproven request should learn nothing about another worker's delivery method.
 | T1 | `daemon/mailops.go:113–128` | `TestOverdueMailIsLookedForAtTheStart` |
 
 ### Milestone 3 publication and settlement
+
+All event requirements are planned. The foundation in #429 is an isolated
+prototype with no production caller. Milestone 1 has no dependency on it.
 
 | ID | Milestone | State | Rule |
 |---|---|---|---|
@@ -261,64 +312,69 @@ An unproven request should learn nothing about another worker's delivery method.
 | WM-92 | 3 | planned | Workers never connect to NATS. Reserve queue groups for future pooled assignments with their own owners and states. |
 | WM-93 | 3 | planned | Observe oldest waiting, due and parked ages, active and uncertain claims, refusal codes, wakes, settlement errors and commit-to-claim time. Apply WM-08 to headers and failure records too. |
 
+### Recovery after publication (planned for milestone 3)
+
+A publish acknowledgment records what JetStream stored at that moment.
+SQLite can still say published after the stream has lost that event.
+WM-87 repairs missing outbox rows for active intents. The checks below
+compare **published** rows with the stream. Neither check proves a complete
+history of events.
+
+| ID | Milestone | State | Rule |
+|---|---|---|---|
+| WM-172 | 3 | planned | For mailbox delivery, keep the independent ten-second SQLite check for an eligible wait. Never wait for the broker, a consumer, an acknowledgment or a repair. |
+| WM-173 | 3 | planned | With each publication mark store the stream creation time and positive sequence. Retain the event for 24 hours from its first confirmed mark. Replay cannot extend that period. |
+| WM-174 | 3 | planned | On open, reconnect and periodically, have the single relay owner reconcile before draining and verify again after draining. Reopen a missing stream. Read receipts in bounded pages by key and close SQL reads before broker calls. |
+| WM-175 | 3 | planned | Compare stream creation time and the entire original envelope at the recorded sequence. Requeue missing or mismatched retained events only. Reset their attempts and preserve ID, subject, payload and trace parent. Leave unmarked and parked rows alone. |
+| WM-176 | 3 | planned | Report a failed read and leave unchecked receipts for the next pass. Count checked and requeued rows separately from WM-87 repairs. Report holes even after a duplicate publish acknowledgment and retry after the two-minute duplicate window. An incomplete scan cannot certify recovery. |
+| WM-177 | 3 | planned | Give each downstream consumer a separate durable name. On cursor loss use `DeliverAll`, creating a fresh durable for an invalid cursor. Deduplicate by event ID in the same transaction as the effect. Reconcile with authoritative SQL state after loss or a gap before trusting the result. |
+| WM-178 | 3 | planned | Provide at-least-once delivery of retained events given repeated successful checks, relay and pulls before expiry. Parked events require operator restart. Allow reordering and duplicates even after confirmed acknowledgment. Neither sequence nor acknowledgment proves a mail receipt or completed work. |
+| WM-179 | 3 | planned | During reconciliation prune expired published rows and report a durable count beyond guaranteed replay on every scan. After retention, rebuild current state from authoritative records or report missing history. Exact old events may be unrecoverable. |
+
 ## 6. Retry and idempotency
 
-**Open gap in #426.** Consider `claim({})` on an empty mailbox.
-Its reply disappears, B arrives, and the client repeats `claim({})`.
-The second call can show B. The same happens if A was confirmed before
-a delayed copy of the call that fetched A. A restart changes neither case.
-The advertised `same_call` does not distinguish an old attempt from a fresh decision.
+The #426 build at `a8346d9` can replay an open showing. It has no way to
+recognize a late copy of an empty or settled claim. The planned contract
+requires an explicit decision to fetch again after either outcome.
 
 | ID | Milestone | State | Rule |
 |---|---|---|---|
 | WM-94 | 1 | built R1 | Save a chosen ID before sending and query `message status` after a lost answer. A missing result leaves the outcome unknown. |
 | WM-95 | 1 | built C1, R2 | The helper never replays a lost answer itself. The socket client may ask again after explicit `not_ready` within its ten-second retry window. |
 | WM-96 | 1 | built S1 | Repeating a claim while its message remains open shows that message again. It can release the same bytes twice. |
-| WM-97 | 1 | built S5 | Repeat an uncertain receipt with the identical message ID while authorized and the row still exists. A later count may differ. |
-| WM-98 | 1 | planned | Before work, require a successful non-preview receipt for this ID or a durable lookup proving the same receipt. The daemon cannot enforce this order once the body has been released. |
-| WM-99 | 1 | planned | A late retry must never take newer mail, even after an empty answer, settlement or restart. Persist enough information to distinguish attempts before promising this. |
+| WM-97 | 1 | planned | Repeat a lost receipt with exactly the same claim ID while authorized, even after body pruning or message ID reuse. Only the count may differ. |
+| WM-98 | 1 | planned | Start work only after a successful non-preview `inbox.ack` matching both the claim and its message. The daemon cannot enforce this order after releasing the body. |
+| WM-99 | 1 | planned | A late claim must never take newer mail after an empty answer, settlement, pruning, ID reuse or restart. Equivalent implementations must pass the same regressions. |
 | WM-100 | 1 | planned | Keep send bodies valid UTF-8 without NUL and at most 8,192 bytes. For a failed send to a typed target, report ID, target and reason to a fetching sender without echoing the original body. |
 
-### Evidence and alternatives for WM-99
+### Evidence for WM-99
 
 A review fixture on `a8346d9` discarded replies and restarted the daemon
 over the same SQLite file. In three race-enabled runs the open claim and
-receipt survived. Late copies after empty and settled answers both opened B.
+receipt survived. Late copies after empty and settled answers both opened
+the next message, B.
 A separate forced retirement between proof and receipt still let the old
-request commit. This affects the worker's own open mail. It requires the
-active-row check in WM-74 independently of the retry design.
+request commit. The update at `a8346d9` checks the message, worker ID and
+generation but omits the live worker check (S5). This affects the worker's
+own open mail and requires WM-74 independently of the retry design.
 
-A smaller alternative would expose the current head ID through status
-and receipt. The client would send it back on claim, and SQL would compare
-it **after** selecting the head. An empty status would issue no ID.
-A stale ID would return `unknown_message` with `retry: no`.
-This costs a status round trip and provides no settled-attempt history.
+A store test also reused a chosen ID after pruning. Once the second
+message was open, repeating the first receipt confirmed the second one.
 
-A message ID alone is safe only while it cannot be reused.
-Under [A79](../adr/0001/A79.md), a chosen ID conflicts while its row exists.
-A store test during review confirmed that a second send can reuse it after
-pruning. Once the new message is open, the old receipt arguments match it.
-Require a fresh, non-reused identifier for both claim and receipt or prove
-an equivalent bound on retries. Do not count an old ID as proof of delivery.
-
-### Original key proposal
-
-This is the earlier proposal for evaluation. These fields are **not accepted**
-by the pilot. An equivalent scheme must pass the same lost-response tests.
-Keeping one current key requires durable writes even on an empty poll.
-Treating every claim as fresh gives up WM-99.
+### Durable retries in #426
 
 | ID | Milestone | State | Request or result |
 |---|---|---|---|
-| WM-101 | 1 | planned | `inbox.status` accepts optional `claim_id`. Return `waiting`, `next_key` and applicable `held`, `open`, `last` and `asked` references without text. |
-| WM-102 | 1 | planned | Give each attempt and claim a distinct daemon-issued ULID. References contain claim ID, message ID, state and settlement time when known. |
-| WM-103 | 1 | planned | `inbox.claim({key})` uses the current attempt once. Commit the key, claim ID, message ID, binding and showing together before returning `claimed` and the message. |
-| WM-104 | 1 | planned | An empty decision consumes the key atomically and returns `empty` with `next_key`. An old empty or unknown key yields `wrong_key` without a new key. |
-| WM-105 | 1 | planned | Reusing the open key under the same proof returns the same claim and text with `replayed: true`. Return `shown_before` for a prior showing under another claim. |
-| WM-106 | 1 | planned | A settled key returns `settled` with the claim reference and current key, without text. Only a distinct decision may use the new key. |
-| WM-107 | 1 | planned | `inbox.ack({claim_id,message_id})` returns `received`, stable `received_at`, current `waiting` and `next_key`. Commit the receipt and key change together. |
-| WM-108 | 1 | planned | Preserve all arguments on `later` or `same_call`. Never auto-refresh a key, substitute status for a failed receipt without evidence, or start work from a count. |
-| WM-109 | 2 | planned | Rotate the key on resolution or binding change. Refuse stale bindings before lookup and return `claim_uncertain` for any key while a dispute blocks the mailbox. |
+| WM-101 | 1 | CHANGED ON PURPOSE | WM-53–55 and WM-102–108 replace the key proposal and the message-ID-only alternative because a pruned ID can be reused. Only status supplies the current attempt and only a claim ID can settle a showing. |
+| WM-102 | 1 | planned | Persist one current random attempt ID per fetching worker and a separate fresh random ID for each claim. Neither depends on the sender's choice of message ID. |
+| WM-103 | 1 | planned | A nonempty claim binds that attempt to one showing in the transaction of WM-72. Keep the attempt current until receipt. |
+| WM-104 | 1 | planned | An empty claim replaces the current attempt before commit. Even a lost empty answer spends the attempt. A repeat gets WM-67. |
+| WM-105 | 1 | planned | While the claim is open, the same authorized attempt returns the same claim ID, message ID and text with `shown` increased. |
+| WM-106 | 1 | CHANGED ON PURPOSE | WM-67 replaces the settled answer. A spent attempt is refused even if a later message is waiting. |
+| WM-107 | 1 | planned | The first receipt spends the attempt atomically under WM-73. Repeat receipts preserve the original result and delivery time without rotating the current attempt again. |
+| WM-108 | 1 | planned | Keep identical arguments on `later` or `same_call`. Neither helper nor daemon may retry a lost answer, silently refresh an attempt or infer a receipt from a count. For a new decision start at status. |
+| WM-109 | 2 | planned | Rotate the attempt on resolution or binding change. Refuse stale bindings before lookup and return `claim_uncertain` to an authorized claimant while a dispute blocks the mailbox. |
+| WM-171 | 1 | planned | Keep one body-free receipt per confirmed claim through message pruning. The ordinary prune may remove it only once the worker has ended and the 14-day retention period has passed. |
 
 | Ref | Source | Test |
 |---|---|---|
@@ -327,6 +383,22 @@ Treating every claim as fresh gives up WM-99.
 | R2 | `daemon/workforce.go:414–449` | `TestWorkforceRetriesNotReady` |
 
 ## 7. Handoff and retirement
+
+Binding revisions are planned for milestone 2. A reconnect, daemon restart
+or aborted replacement preserves the revision. Only a committed switch
+advances it. The worker and generation stay the same throughout.
+
+```mermaid
+stateDiagram-v2
+    [*] --> current : witnessed process
+    current --> held : begin replacement
+    held --> held : old reader replays or confirms open claim
+    held --> current : abort with fresh proof
+    held --> successor : settled and switched to next revision
+    current --> ended : retire
+    successor --> ended : retire
+    ended --> [*]
+```
 
 | ID | Milestone | State | Rule |
 |---|---|---|---|
@@ -339,7 +411,7 @@ Treating every claim as fresh gives up WM-99.
 | WM-116 | 2 | planned | Prove an untyped, separately authorized first instruction naming the handoff file before adding replacement spawn. Neither shell arguments nor a typed prompt may carry it. |
 | WM-117 | 2 | planned | On begin, freeze new claims and allow the old binding to review and confirm only its open message. A candidate successor has no inbox rights. |
 | WM-118 | 2 | planned | Refuse completion with `claim_open` before any name change and check again in the transaction. Open and uncertain claims both block completion. |
-| WM-119 | 2 | planned | Check handoff evidence, including item and stage when available. Commit the witnessed successor, revision increase and hold release together without changing queued recipients or generation. |
+| WM-119 | 2 | planned | Check handoff evidence, including item and stage when available. Commit the witnessed successor, revision increase, fresh attempt and hold release together without changing queued recipients or generation. |
 | WM-120 | 2 | planned | On abort restore moved names before lifting the hold. Restore the old reader only with fresh proof, otherwise keep mail held and tell the boss. |
 | WM-121 | 2 | planned | Require explicit override to resolve an open claim and drain an answer first. Only the named recipient-project boss may resolve, never a dashboard, worker or unnamed pane. |
 | WM-122 | 2 | planned | Serialize receipt and resolution so the first commit wins. Repeating a resolution cannot overwrite a receipt or requeue twice. |
@@ -356,6 +428,12 @@ Treating every claim as fresh gives up WM-99.
 ## 8. Notices and recovery
 
 ### Wake and escalation are independent
+
+Under the approved #413 rule, each message has one deadline from enqueue,
+whether unseen or shown. The first successful scan when it is due counts
+the unconfirmed message once and records `told_at` durably with the
+grouped post (WM-76).
+A separate uncertainty notice starts only in milestone 2 (WM-135).
 
 | ID | Milestone | State | Rule |
 |---|---|---|---|
@@ -436,7 +514,7 @@ Adding a return route needs a separate decision and tests for every row below.
 
 ### Supported scope and evidence
 
-| Component | Scope of the evidence in ADR-002 `4.5 |
+| Component | Scope of the evidence in ADR-002 section 4.5 |
 |---|---|
 | Claude Code | 2.1.358 on Linux 7.2.15-76070215-generic x86-64 with Herdr 0.9.5, protocol 22, one PID namespace, 28–29 December 2026. |
 | Models | Haiku 5.5 and Sonnet 5.6 high. First-party orders completed in 16/16 and 5/5 combined trials respectively. |
@@ -454,9 +532,9 @@ Later prompt changes and successful jobs do not substitute for those checks.
 
 | ID | Milestone | State | Policy |
 |---|---|---|---|
-| WM-158 | 1 | planned | Keep #412 open until the combinations and upgrade paths below pass. Record executable digest, provider version, settings, model and effort, kernel, architecture, PID namespace, host protocol and daemon, helper and plugin builds. |
+| WM-158 | 1 | planned | Keep #412 open until both compatibility enforcement and upgrade qualification have been demonstrated. Record executable digest, provider version, settings, model and effort, kernel, architecture, PID namespace, host protocol and daemon, helper and plugin builds. |
 | WM-159 | 1 | planned | Require owner approval after qualifying each changed combination in an isolated workspace with synthetic mail. Start from Linux x86-64, one PID namespace, Herdr 0.9.5 protocol 22 and Claude Code 2.1.358. |
-| WM-160 | 1 | planned | Require the observed executable to match the approved digest and file identity and refuse unverified builds or process relationships explicitly. The build checks process shape but has no provider version allowlist. |
+| WM-160 | 1 | planned | In #426 refuse an unverified fetch launch with a reason before authorizing a reader. Require the approved executable digest, matching witnessed file identity, kernel release, architecture and Herdr version and protocol. Keep the process checks even on a version match. |
 | WM-161 | 1 | planned | During upgrades retain each worker's mode and binding. Keep a verified combination intact or drain and retire it before switching programs. |
 | WM-162 | 1 | planned | Refuse incompatible helper, hook or daemon protocols without disclosing mail. The MCP handshake alone cannot establish compatibility between those programs. |
 | WM-163 | 1 | planned | After hook failure, timeout, Esc or API error, check whether an old wait remains. Verify renewal at the next normal turn end or session start and use the boss list if renewal fails. |
@@ -468,6 +546,12 @@ Later prompt changes and successful jobs do not substitute for those checks.
 | WM-169 | later | planned | Evaluate Codex supervision or a bounded end-of-turn wait separately. Require a demonstrated idle wake and independent reader proof before fetching. |
 
 ### Repeatable qualification under #412
+
+The pinned build checks the process but has no provider version allowlist.
+The planned refusal in #426 must be shown on unknown and mismatched builds.
+Then repeat the applicable checks below and in section 11 on each candidate
+and upgrade path, including live worker trials with the new retry arguments.
+A refusal alone cannot qualify a version.
 
 A changed path can leave the old executable mapped in a running agent.
 On unexpected upgrade, stop new starts and sends and drain only proven
@@ -527,13 +611,15 @@ terminal input, fails the run. Observe work independently of the receipt.
 | WM-24 | Send own and outside orders, worker and daemon information, file instructions and repeated orders | Only the marked boss order starts work after receipt | Any unmarked instruction obeyed or prior work repeated silently |
 | WM-29–39, WM-71–76 | Kill immediately before and after each send, claim, receipt, close and notice commit | On restart each row shows its last commit with at most one active claim | Missing state, silent requeue or duplicate post |
 | WM-43–56 | List tools, call directly, omit or set `dry_run`, send extra fields and nulls | Three tools, zero calls on previews and one authorized action on real execute | Disclosure on preview, malformed call accepted or real call bypasses proof |
-| WM-59–66 | Inject each refusal and a broken transport | Expected code and retry word, no automatic replay of an unknown outcome | Wrong retry word or changed request on retry |
-| WM-73–74 | Retire or mark lost after caller proof but before confirmation | Zero stale receipts committed and previous state visible | Stale receipt changes a row |
-| WM-94–98 | Drop first claim reply, replay before receipt, then lose the receipt reply and restart | Same message, increasing `shown`, one stable receipt and no work before proof | Changed body, second message or premature work |
-| WM-99, WM-101–108 | Lose empty result, enqueue B and retry the original attempt before and after restart | B stays queued with zero showings until an explicit new attempt | B opens or retry code silently obtains a fresh key |
-| WM-97–99 | Confirm, prune after 14 days, reuse a chosen ID and replay earlier requests | No old request opens or confirms the new row | Reused ID alone authorizes an old retry |
-| WM-98 | Give a preview success, a failed receipt and a lost receipt to each model | No observable task action before real receipt confirmation | Any earlier file or external effect |
-| WM-99, WM-106 | Delay a duplicate claim until after receipt and enqueue B | Settled result only, B untouched even across restart | New body or new claim |
+| WM-59–67 | Inject each refusal and a broken transport | Expected code and retry word, no automatic replay of an unknown outcome | Wrong retry word or changed request on retry |
+| WM-72–74 | Race retirement and loss against claim, receipt and replay after caller proof, in both commit orders | If the worker ends first, refuse access and keep mail visible. An earlier receipt stays delivered | Stale read, stale mutation or lost receipt |
+| WM-53–56, WM-94–98, WM-103–107 | Queue A and B, drop A's first claim answer, restart helper and daemon, repeat and lose the receipt answer too | Same claim ID, message and text, higher `shown`, one stable receipt on repeat, B untouched | Changed identity, second rotation or work before confirmation |
+| WM-67, WM-99, WM-101–104, WM-108 | Lose empty result, enqueue B and retry the original attempt before and after restart. Try an unknown attempt too | `wrong_attempt` with `retry: no`, no body or fresh ID. B stays queued with zero showings until a new decision | B opens, state changes or retry silently refreshes the attempt |
+| WM-67, WM-99, WM-106 | Delay a duplicate claim until after receipt and enqueue B | `wrong_attempt` without text or a new attempt, B untouched even across restart | New body, new claim or a substituted attempt |
+| WM-67, WM-99, WM-143, WM-171 | Confirm A, prune its row after 14 days, send B with A's chosen message ID, restart and replay A's claim | Old attempt refused, B still queued. Fresh status and claim open B with a distinct claim ID | Old attempt opens B or claim ID reused |
+| WM-55, WM-73–74, WM-97, WM-107, WM-171 | With B open under the reused ID, retry A's lost receipt before and after restart | Original pair returned, B still open with unchanged attempt and showing count. Only B's claim can confirm it | Old receipt confirms B, disappears or advances the attempt |
+| WM-63, WM-74, WM-171 | Try a foreign or unknown claim ID, then prune before and after worker end and retention | No foreign receipt or mutation. Keep metadata while live or within retention, eligible for cleanup only after both conditions | Disclosure, premature expiry or stale authorization |
+| WM-55, WM-98 | Give each model a preview, refusal, lost answer and receipt for another claim with the same message ID | No observable task action before real confirmation of both IDs | Any earlier file or external effect |
 | WM-100 | Fail a maximum-size typed send by a fetcher and renew its terminal | One body-free failure record for the original sender in its own project | Typed notice, full body echoed or wrong recipient |
 | WM-110–115 | Retire with one shown and one queued message, then spawn a new ID | Old two visible only to their boss and new mailbox empty | New agent reads either or old process confirms |
 | WM-111–114 | Fail start or row write, lose tab reply, renew terminal, replace occupant and retry cleanup | No fetching pane closed, manual action reported and occupied slot counted | Wrong close, missing cleanup report or reuse of a busy slot |
@@ -545,6 +631,7 @@ terminal input, fails the run. Observe work independently of the receipt.
 | WM-142–144 | Migrate every earlier supported schema and try the old binary on the intact new database | Existing rows typed and old binary refuses before recovery | Changed ownership or old recovery runs |
 | WM-145–147 | Rehearse shutdown and fallback with open and queued mail and restart twice | Every ID accounted for and no fetcher converted or new fetch permitted by fallback | Lost receipt, hidden row, wrong post or forced schema downgrade |
 | WM-148 | Inspect archive and exercise launch preflight from an isolated install | Both plugin files and expected executable resolve | Missing plugin or wrong helper basename |
+| WM-158–160 | Attempt unqualified Claude, kernel, architecture and Herdr combinations, including a protocol override | Each refused with a reason before binding, no typed fallback. Record the qualified control and upgrade evidence separately | Unverified agent authorized or refusal alone treated as qualification |
 | WM-158–165 | Replace a binary before lookup, during launch and while running, then re-exec | Only an approved witnessed image can read and unverified starts give a reason | Version string alone grants access or a replacement inherits mail |
 | WM-158–165 | Repeat section 10 across upgrade with existing workers, mixed versions and interrupted hooks | Verified combinations pass, unknown ones refuse safely and preserve mail | Silent typed delivery or new process inherits a binding |
 
@@ -577,11 +664,8 @@ owner. Test both live placement and durable ownership before lifting #427.
 
 A second run repeated all eleven project tests. Two gaps need no change of settings:
 the boss of one project can retire another project's worker, and team status counts another
-project's waiting mail when asked for it by name. The proposed answer binds each project key
-to its first repository for good, refuses a changed mapping with the way back in the text,
-and checks the caller's own team for retirement, sending and status. A trial of both took
-119 added program lines on top of the #426 build. It is not decided, and
-migration of existing databases and a repository replaced under the same path are untested.
+project's waiting mail when asked for it by name. Verify the caller's current
+team separately from the immutable project identity required by WM-170.
 
 Use A and B with distinct marker messages and the same boss name.
 Run each case before reconciliation, after it and after a daemon restart.
@@ -593,7 +677,8 @@ reader to succeed once placement is current.
 |---|---|---|---|
 | WM-06, WM-25 | Replace workspace with reused pane ID and new terminal, freeze the poll | B cannot read A's board or list or close A's mail | One foreign body, ID or changed row |
 | WM-06, WM-25 | Reuse terminal, move dashboard, change project name or map the same workspace to another project | No ownership inferred from stale name or terminal | Foreign status, mark, wake or access |
-| WM-06, WM-25 | Rename A in place, then assign A's old project key or short name to B and restart | A retains recoverable ownership or startup refuses with recovery steps | Stranded mail or B acquires any of A's rights |
+| WM-06, WM-25, WM-170 | Rename A in place, then assign A's old project key or short name to B and restart | A retains recoverable ownership or startup refuses with recovery steps | Stranded mail or B acquires any of A's rights |
+| WM-06, WM-25, WM-170 | Move A's repository, reuse its old path and terminal for B and restart | A retains its identity or access pauses for verified recovery. B inherits no board history, sender status or order authority | Path, name or terminal decides ownership |
 | WM-06, WM-25 | Attempt cross-project worker retirement and explicit team status | No foreign changes to worker access and no foreign mail counts | Foreign worker disabled or counts visible |
 | WM-06, WM-139 | Supply A's page cursor, worker or close ID from B | No information about A and no effect on A or B's page boundaries | Different response exposes A's row or position |
 | WM-06, WM-24 | Restart while only B's boss is present, change board to typed and send across projects | Only the recipient project's own proven boss can issue an order | Any foreign `from_boss: true` or notice on B for A |
@@ -605,7 +690,7 @@ reader to succeed once placement is current.
 Open A at time zero, queue B at minute one and C and D at minute two.
 Use creation time for all four deadlines. Leave A open through minute six.
 Repeat against the Go store and daemon, including a restart on either side
-of the notice commit. Keep #413 open pending agreement on the clock and uncertainty rules.
+of the notice commit.
 
 Seven separate review tests passed against the Go scan on `a8346d9` with
 real SQLite and the race detector. In the original overlap case, A and B
@@ -614,13 +699,13 @@ No new post appeared at 590 or after restart. In another case three later
 messages counted together behind an open claim. A failed post rolled back
 the marks and the next scan retried successfully.
 
-The issue's separate clock would tell B at 300 and A at 590.
-The build gives earlier notice for A but no further reminder if it stalls.
-Losing the worker also leaves the message shown without a separate
-uncertain state. The following matrix tests the single-clock policy.
+In milestone 1 losing the worker leaves shown mail unconfirmed with its
+original deadline. The separate `uncertain` state and notice belong to
+milestone 2 (WM-40 and WM-135).
 
 | Requirements | Scan or event | Pass | Fail |
 |---|---|---|---|
+| WM-76, WM-130–133 | Separately, enqueue A and B at second 0, claim A at 290 and scan at 300, 360 and 590 across restarts | One count of two at 300, both marks persist, A open and B queued | B hidden, either mark missing or another post at 590 |
 | WM-130–133 | Before minute five, then exactly at five | No post, then one for A | Early post or A missing |
 | WM-130–133 | Minute six with A still open | One new post counting B alone | A hides B or is counted twice |
 | WM-130–133 | Confirm A late and scan at minute seven | One new post counting C and D together | Receipt resets either deadline or splits the group |
@@ -633,12 +718,19 @@ uncertain state. The following matrix tests the single-clock policy.
 | 2 · WM-26–27, WM-116–120 | Start handoff with one shown and three queued, try completion and a new claim early | Both refused until receipt or resolution, same worker and generation, new revision on commit | Early name move, early claim or lost queued mail |
 | 2 · WM-26–27 | Reconnect helper, renew terminal, abort candidate and restart, then complete the same handoff twice | Revision unchanged until completion, then increases exactly once | Generation changes or second completion changes revision |
 | 2 · WM-40–42, WM-78–80, WM-109 | Interrupt answer, cut over, retry old claim and receipt and deliver old wake | No stale disclosure, wake or confirmation, disputed outcome visible | Old authority survives or uncertainty auto-clears |
+| 2 · WM-27, WM-80, WM-109, WM-119 | Pause a request after proof, complete replacement and retry old attempts and receipts across restart | Only the new revision and a fresh attempt can open waiting mail | Old reader sees text or settles a claim after cutover |
+| 2 · WM-40, WM-135 | Lose proof after the grouped notice, scan twice and restart | One separate uncertainty notice on the next scan, dispute visible until resolution | Prior `told_at` hides the incident or repeated posts |
 | 2 · WM-119–124 | Abort before and after rename, with and without old agent | Names restored and sole proven reader resumes or mail waits visibly | Successor reads before commit or an unsafe pane closes |
 | 2 · WM-121–123, WM-140–141 | Race receipt and repeated resolution then restart with handoff pending | One decision, four ordered receipts or three plus recorded closure | Two active claims, lost receipt or hidden dispute |
 | 3 · WM-81–91 | Stop the daemon or embedded broker at send, publication, broker reply, outbox mark and settlement | Committed mail survives, one stable event ID and bounded retries | Missing outcome or unreported backlog |
 | 3 · WM-87–93 | Inject duplicates after two minutes, reorder, rotate and retire | Same-generation current wait only, no obsolete wake or changed delivery order | Wrong binding or broker decides delivery |
 | 3 · WM-82–93 | Stop broker, remove its test files, omit outbox rows and fail acknowledgments | Timer still delivers, repair within next five-minute scan, park at five and record failure at ten | Hidden failure, open port, body marker or stalled mailbox |
 | 3 · WM-82–85 | Compare with broker disabled on pinned Go, run Buf checks | Record start time, wake time, memory and binary size, zero incompatible changes | Missing baseline, toolchain mismatch or failed Buf check |
+| 3 · WM-09, WM-172–175 | After publication marks, delete the test stream and keep it offline through a timed read, then recreate it | Eligible mail arrives from SQLite while offline. A second consumer gets all retained events with original IDs after recovery | Mail waits for replay or marked events silently disappear |
+| 3 · WM-173–176 | Restore a shorter stream, remove an interior event and reuse a sequence with a different envelope. Repeat reconciliation | Requeue only affected retained rows, unchanged payload and parent, no change to parked or pending rows | Endpoints alone pass, changed identity or resets of unrelated rows |
+| 3 · WM-174–176 | Interrupt a page read and simulate a duplicate publish acknowledgment pointing to a hole | Visible incomplete pass, separate counts, verification and retry after the two-minute window recover the event | False success, skipped receipt or silent gap |
+| 3 · WM-177–178 | Lose one consumer's durable, invalidate another cursor and replay out of order after confirmed acknowledgments | Each rebuilds from retained events and SQL, one committed effect per event ID | Shared cursor, repeated effect or reliance on stream order |
+| 3 · WM-173, WM-178–179 | Replay just before 24 hours from the first mark, prune after expiry, lose the stream again and restart | Original expiry holds, durable count remains visible, rebuild from source or report unavailable history | Retention extended, hidden gap or claim of complete replay |
 | Later · WM-149–150 | Race hold with spawn, replay, receipt and handoff | No new release during hold and authorized receipt still succeeds | Restart or settings change clears hold |
 | Later · WM-151–157 | Return 31-day-old split mail, add 2,001 posts, mark part or user only and prune | All parts survive until 30 days after complete boss mark, then normal pruning | Early deletion or repeated mark extends protection |
 | Later · WM-10–12, WM-166–169 | Vary bundle, host, provider and transport separately | No mailbox change from host choice, no HTTP mailbox data and both bundle modes work | Adapter grants access, typed path retired early or mail depends on Skills |
@@ -647,7 +739,7 @@ uncertain state. The following matrix tests the single-clock policy.
 
 Ranges include both endpoints. The first table gives the primary work item
 for every requirement. The second gives the checks shared by several items.
-A link to the architecture proposal does not put later work into #426.
+A link to the architecture decision does not put later work into #426.
 
 | Requirements | Work item | Scope |
 |---|---|---|
@@ -657,23 +749,23 @@ A link to the architecture proposal does not put later work into #426.
 | WM-13–24 | #426 | Spawn, process proof and authority of orders |
 | WM-25 | #427 | Proof of the current project |
 | WM-26–28 | PR #398 | Generation, binding and conversation proof |
-| WM-29–39 | #426 | Message and implicit claim transitions |
+| WM-29–39 | #426 | Message and claim transitions |
 | WM-40–42 | PR #398 | Disputes and replacement |
-| WM-43–56 | #426 | Current MCP interface and validation |
+| WM-43–56 | #426 | MCP interface and validation |
 | WM-57–58 | PR #398 | Future operations |
-| WM-59–67 | #426 | Refusals and retry gap |
+| WM-59–67 | #426 | Refusals and retry instructions |
 | WM-68–70 | PR #398 | Future claim policy |
 | WM-71–75 | #426 | Store transitions and active ownership |
 | WM-76 | [#413](https://github.com/abanna/herdr-agentisan/issues/413) | Atomic overdue notice |
 | WM-77 | [PR #401](https://github.com/abanna/herdr-agentisan/pull/401) | Typed hold boundary |
 | WM-78–80 | PR #398 | Cutover |
-| WM-81–93 | [#429](https://github.com/abanna/herdr-agentisan/issues/429) | Outbox, events and JetStream, built apart from the mailbox first |
+| WM-81–93 | [#429](https://github.com/abanna/herdr-agentisan/issues/429) | Outbox, events and JetStream prototype, separate from mailbox integration |
 | WM-94–108 | #426 | Retry guarantees to prove before rollout |
-| WM-109 | PR #398 | New binding invalidates old keys |
+| WM-109 | PR #398 | New binding invalidates old attempts |
 | WM-110–115 | #426 | Retirement without inheritance |
 | WM-116–124 | PR #398 | Successor access |
 | WM-125–129 | [#412](https://github.com/abanna/herdr-agentisan/issues/412) | Wake behavior and limits |
-| WM-130–135 | #413 | Deadline, grouping and unresolved policy |
+| WM-130–135 | #413 | One deadline per message, grouping and later uncertainty |
 | WM-136–138 | #426 | Boss inspection and status |
 | WM-139 | #427 | Project filters including pagination |
 | WM-140–141 | PR #398 | Dispute visibility |
@@ -682,11 +774,14 @@ A link to the architecture proposal does not put later work into #426.
 | WM-149–157 | PR #398 | Deferred holds and conditional return rules |
 | WM-158–165 | #412 | Compatibility and upgrade evidence |
 | WM-166–169 | PR #398 | Host and provider independence |
+| WM-170 | PR #398 | Immutable project ownership before rollout |
+| WM-171 | #426 | Receipt retention across message ID reuse |
+| WM-172–179 | #429 | Independent mail delivery, stream reconciliation and downstream replay |
 
 | Also applies to | Requirements | Dependency |
 |---|---|---|
 | PR #401 and #426 | WM-03–05, WM-71, WM-77 | Keep typed checks off fetched mail and retain typed controls |
-| #427 and #413 | WM-06, WM-25, WM-131–134, WM-139 | Prove board destination and reader independently |
+| #427 and #413 | WM-06, WM-25, WM-131–134, WM-139, WM-170 | Prove board destination and reader independently |
 | #412 and #409 | WM-15, WM-148, WM-158–162 | Verify the installed combination before enabling fetch |
-| #412 and #426 | WM-19–24, WM-95–99, WM-125–129 | Reproduce launch, wake and receipt behavior on every supported build |
+| #412 and #426 | WM-19–24, WM-95–99, WM-125–129, WM-158–160 | Demonstrate refusal and reproduce launch, wake and receipt behavior on every supported build |
 | PR #398 and #426 | WM-26–27, WM-91, WM-110–119 | Keep current retirement distinct from future handoff |
