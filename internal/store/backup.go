@@ -7,13 +7,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // Backup takes one consistent SQLite snapshot, including committed WAL pages.
 // Publish a private file only after checking the copy. Never replace a name.
 func Backup(ctx context.Context, path string) (string, error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".backup-*.db")
+	f, err := os.CreateTemp(dir, time.Now().UTC().Format(".backup-2006-01-02T15-04-05.000000000Z-*.db"))
 	if err != nil {
 		return "", fmt.Errorf("reserve backup: %w", err)
 	}
@@ -60,4 +62,29 @@ func inspect(ctx context.Context, path, dest string) (int, error) {
 		return 0, fmt.Errorf("%w: %s", ErrStore, check)
 	}
 	return userVersion(ctx, db)
+}
+
+// Backups reports completed snapshots in reverse UTC filename order.
+func Backups(ctx context.Context, path string) (string, error) {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("list backups: %w", err)
+	}
+	var rows strings.Builder
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if match, _ := filepath.Match("backup-*.db", e.Name()); !match {
+			continue
+		}
+		file := filepath.Join(dir, e.Name())
+		schema := "unreadable"
+		if e.Type().IsRegular() && fileSize(file) > 0 {
+			if v, err := Layout(ctx, file); err == nil {
+				schema = fmt.Sprint(v)
+			}
+		}
+		fmt.Fprintf(&rows, "%s  %d bytes  schema %s\n", file, fileSize(file), schema)
+	}
+	return rows.String(), nil
 }

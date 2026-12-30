@@ -20,6 +20,7 @@ import (
 	"github.com/abanna/herdr-agentisan/internal/logging"
 	"github.com/abanna/herdr-agentisan/internal/plugin"
 	"github.com/abanna/herdr-agentisan/internal/report"
+	"github.com/abanna/herdr-agentisan/internal/store"
 )
 
 // lookupEnvKey addresses the environment lookup stashed in the command
@@ -74,6 +75,9 @@ func Root() *cobra.Command {
 		Version:       fmt.Sprintf("%s (%s)", config.Version, config.Commit),
 	}
 	root.AddCommand(newInstallCmd())
+	root.AddCommand(workforceGroup("db", "Manage this server’s SQLite backups",
+		dbCommand("backup", "Save a checked snapshot", "Open with sqlite3 -readonly. Private backup: %s\n", store.Backup),
+		dbCommand("list", "List backups newest first", "%s", store.Backups)))
 	root.AddCommand(newVersionCmd(), newActionCmd(), newReportCmd(), newDaemonCmd(), newConfigCmd(), newDashboardCmd(), newBackCmd(),
 		newTeamCmd(), newWorkerCmd(), newHandoffCmd(), newSendCmd(), newMessageCmd(), newNoticesCmd(), newBoardCmd(), newEventsCmd(), newCodexCmd(), newDebuggerCmd(), newStatusCmd(), newBossCmd(), newStageCmd(), newSkillCmd())
 	return root

@@ -311,3 +311,19 @@ func newDaemonHealthCmd(opts func(*cobra.Command) (daemon.Options, error)) *cobr
 	addJSONFlag(c, &asJSON)
 	return c
 }
+
+func dbCommand(name, help, format string, run func(context.Context, string) (string, error)) *cobra.Command {
+	return &cobra.Command{Use: name, Short: help, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		lookup := lookupEnvFrom(cmd.Context())
+		dir, _ := plugin.StateDir("", lookup)
+		p, err := daemon.PathsFor(dir, plugin.EnvFrom(lookup).SocketPath)
+		if err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+		out, err := run(cmd.Context(), p.DB)
+		if err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+		return printf(cmd.OutOrStdout(), format, out)
+	}}
+}

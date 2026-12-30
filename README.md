@@ -40,6 +40,15 @@ If the schema changed, the plugin stays disabled. Verify a compatible fixed
 file and run `./herdr-agentisan install` again. Keep teams paused if health
 doesn't answer. A hung daemon does not trigger automatic rollback.
 
+### Keep a backup
+
+From a pane on the same server, run `herdr-agentisan db backup` even while
+teams are sending messages. It prints the path of a checked, owner-only
+SQLite snapshot. To inspect a copy, use `sqlite3 -readonly "/path/to/copy"`.
+Keep it private because it contains messages. `herdr-agentisan db list` shows
+manual and install backups newest first. Each filename includes the UTC time.
+Unreadable entries are marked. Copies stay on disk until you remove them.
+
 ## Start a new team
 
 1. With the plugin running, run `herdr-agentisan team check --project P`.
