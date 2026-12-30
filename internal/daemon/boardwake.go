@@ -68,6 +68,10 @@ func BoardWake(ctx context.Context, socket, claude string, payload io.Reader, pa
 		raw, _ := json.Marshal(req)
 		data, err := callWith(ctx, socket, OpBoardWait, raw, OpBudget(OpBoardWait, raw)+ioTimeout)
 		err = errors.Join(err, json.Unmarshal(data, &st))
+		// A restored board starts the reminder count afresh (#425).
+		if err == nil && st.Newest < heard {
+			told, heard = 0, 0
+		}
 		var refused *RequestError
 		switch {
 		case err == nil && st.TimedOut:

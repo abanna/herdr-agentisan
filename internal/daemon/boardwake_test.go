@@ -835,3 +835,80 @@ func (r *wakeRig) checkReminder(session string) {
 	boardPost(r.t, r.st, "ha", "newer post")
 	require.ErrorIs(r.t, ended(r.t, next, "newer post missed"), daemon.ErrPostsWait)
 }
+
+// The wake note survives restoring an older database (#425).
+func TestBoardWakeAfterRestore(t *testing.T) {
+	t.Parallel()
+	for _, waiting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("waiting_%t", waiting), func(t *testing.T) {
+			t.Parallel()
+			r := &wakeRig{t: t, dir: shortDir(t)}
+			db := filepath.Join(t.TempDir(), "state.db")
+			open := func() *store.Store {
+				t.Helper()
+				st, err := store.Open(t.Context(), db)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = st.Close() })
+				return st
+			}
+			r.st = open()
+			boardPost(t, r.st, "ha", "read before backup")
+			r.read()
+			require.NoError(t, r.st.Close())
+			backup, err := os.ReadFile(db)
+			require.NoError(t, err)
+
+			r.st = open()
+			r.serve()
+			boardPost(t, r.st, "ha", "before restore")
+			boardPost(t, r.st, "ha", "newest before restore")
+			stop := func() <-chan error { return r.processHook(t.Context(), "claude 7 9", "s1", "Stop") }
+			for range 2 {
+				require.ErrorIs(t, ended(t, stop(), "before restore"), daemon.ErrPostsWait)
+			}
+			r.stop()
+			require.NoError(t, r.st.Close())
+			require.NoError(t, os.WriteFile(db, backup, 0o600))
+			r.st = open()
+			r.serve()
+			var hook <-chan error
+			if waiting {
+				hook = stop()
+				r.inForce(1)
+				silent(t, hook, "nothing unread after restore")
+			}
+			post := boardPost(t, r.st, "ha", "after restore")
+			require.Equal(t, int64(2), post.Seq)
+			if !waiting {
+				hook = stop()
+			}
+			err = ended(t, hook, "new post after restore woke nobody")
+			require.ErrorIs(t, err, daemon.ErrPostsWait)
+			require.ErrorContains(t, err, "1 unread")
+			if waiting {
+				// The next post arrives before the reminder. The old
+				// number must no longer suppress this wake.
+				boardPost(t, r.st, "ha", "another after restore")
+				require.ErrorIs(t, ended(t, stop(), "old note survived the wake"), daemon.ErrPostsWait)
+			}
+			r.checkReminder("s1")
+		})
+	}
+}
+
+func TestBoardWakeAfterRestartWithoutRestore(t *testing.T) {
+	t.Parallel()
+	r := newWakeRig(t)
+	boardPost(t, r.st, "ha", "still unread")
+	stop := func() <-chan error { return r.processHook(t.Context(), "claude 7 9", "s1", "Stop") }
+	for range 2 {
+		require.ErrorIs(t, ended(t, stop(), "before restart"), daemon.ErrPostsWait)
+	}
+	r.stop()
+	r.serve()
+	hook := stop()
+	r.inForce(1)
+	silent(t, hook, "restart repeated an old wake")
+	boardPost(t, r.st, "ha", "after restart")
+	require.ErrorIs(t, ended(t, hook, "new post after restart"), daemon.ErrPostsWait)
+}
