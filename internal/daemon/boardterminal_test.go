@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,8 +137,8 @@ func TestBoardTerminalRenewal(t *testing.T) {
 	require.True(t, readsOnce(t, sock).OK)
 }
 
-func TestBoardTerminalDuringWait(t *testing.T) {
-	t.Parallel()
+func terminalPlacement(t *testing.T) (*teamHerdr, func(context.Context, daemon.Peer) (daemon.BoardCaller, error)) {
+	t.Helper()
 	th := startTeamHerdr(t, nil, nil, nil)
 	withTeam(th)
 	th.setShell("w14:p1", 100, false)
@@ -148,10 +149,16 @@ func TestBoardTerminalDuringWait(t *testing.T) {
 		}}},
 	}
 	place := daemon.PlaceBoardCaller(func() (*team.Model, map[string]string) { return m, nil }, herdr.Client{SocketPath: th.path}, boardStat, 42)
-	st := boardStore(t)
-	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, func(ctx context.Context, _ daemon.Peer) (daemon.BoardCaller, error) {
+	return th, func(ctx context.Context, _ daemon.Peer) (daemon.BoardCaller, error) {
 		return place(ctx, daemon.Peer{Known: true, UID: 42, PID: 101})
-	})
+	}
+}
+
+func TestBoardTerminalDuringWait(t *testing.T) {
+	t.Parallel()
+	th, place := terminalPlacement(t)
+	st := boardStore(t)
+	socket, _, waiting := daemon.ServeBoard(t, shortDir(t), st, place)
 	// Read the first reply directly: Workforce retries not_ready for ten seconds.
 	conn, err := net.DialTimeout("unix", socket, ready)
 	require.NoError(t, err)
@@ -167,4 +174,46 @@ func TestBoardTerminalDuringWait(t *testing.T) {
 	assert.Empty(t, reply.Data)
 	require.NotNil(t, reply.Error)
 	assert.Equal(t, "not_ready", reply.Error.Code)
+}
+
+// The old filtered wait must not retry past the new boss's wait when its
+// final terminal check fails. A retry would consume the quiet post (#394).
+func TestBoardTerminalSupersededPage(t *testing.T) {
+	t.Parallel()
+	th, place := terminalPlacement(t)
+	r := &wakeRig{t: t, st: boardStore(t), dir: shortDir(t)}
+	var calls atomic.Int32
+	placing, release := make(chan struct{}), make(chan struct{})
+	r.socket, r.stop, r.waiting = daemon.ServeBoard(t, r.dir, r.st, func(ctx context.Context, peer daemon.Peer) (daemon.BoardCaller, error) {
+		switch calls.Add(1) {
+		case 1:
+			return place(ctx, peer)
+		case 2:
+			close(placing)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return place(ctx, peer)
+		default:
+			return theBoss, nil
+		}
+	})
+	quietPost(t, r.st)
+	old := r.own(t.Context(), daemon.BoardWaitRequest{Timeout: 2 * time.Second, Skip: &[]string{"ci_passed"}})
+	select {
+	case <-placing:
+	case <-time.After(ready):
+		t.Fatal("no page recheck")
+	}
+	th.setPane("w14:p1", "terminal_id", "other")
+	// The new wait sees the quiet post and completes before the recheck.
+	_, err := boardOp[daemon.BoardStateResult](t, r.socket, daemon.OpBoardWait, daemon.BoardWaitRequest{Timeout: time.Second})
+	require.NoError(t, err)
+	close(release)
+	oldErr := ended(t, old, "old wait did not end")
+	state, err := r.st.BoardStatus(t.Context(), "ha", store.ReaderBoss)
+	require.NoError(t, err)
+	assert.Zero(t, state.Mark)
+	assert.Equal(t, "superseded", refusedWith(t, oldErr))
 }

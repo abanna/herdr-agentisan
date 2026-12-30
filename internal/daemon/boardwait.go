@@ -66,7 +66,7 @@ pages:
 			err = ErrNotAllowed
 		}
 		// A later wait takes precedence over the old pane's refusal (#394).
-		if errors.Is(err, ErrNotAllowed) {
+		if errors.Is(err, ErrNotAllowed) || errors.Is(err, errBoardTerminal) {
 			select {
 			case <-gone:
 				return BoardStateResult{}, ErrSuperseded
