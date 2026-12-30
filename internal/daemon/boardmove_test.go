@@ -37,7 +37,7 @@ func TestBoardWaitRefusesAMovedCaller(t *testing.T) {
 			st := boardStore(t)
 			var model atomic.Pointer[team.Model]
 			move := func(project string) {
-				model.Store(&team.Model{Projects: []team.Project{{
+				model.Store(&team.Model{PaneTerminals: placeTerminals(), Projects: []team.Project{{
 					Name: project,
 					Boss: []team.Worker{{Pane: team.Pane{ID: theBoss.Pane, TabID: "t1"}}},
 				}}})
