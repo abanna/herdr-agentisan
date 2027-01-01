@@ -5,11 +5,11 @@ go 1.26.7
 toolchain go1.26.12
 
 require (
-	charm.land/bubbletea/v2 v2.4.1
-	charm.land/lipgloss/v2 v2.1.1
+	charm.land/bubbletea/v2 v2.4.2
+	charm.land/lipgloss/v2 v2.1.2
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/fang v1.0.1
-	github.com/charmbracelet/x/ansi v0.12.2
+	github.com/charmbracelet/x/ansi v0.12.4
 	github.com/charmbracelet/x/exp/golden v0.1.0
 	github.com/joho/godotenv v1.5.1
 	github.com/pelletier/go-toml/v2 v2.4.3
@@ -81,7 +81,7 @@ require (
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charithe/durationcheck v0.0.11 // indirect
-	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229025949-248a43a2084f // indirect
 	github.com/charmbracelet/x/exp/charmtone v0.0.0-20250603201427-c31516f43444 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
